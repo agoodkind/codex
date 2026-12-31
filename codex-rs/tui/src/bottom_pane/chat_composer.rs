@@ -4476,8 +4476,11 @@ impl ChatComposer {
                     self.plugins.as_deref(),
                     self.task_mentions.as_deref().unwrap_or_default(),
                 );
-                self.popups.active =
-                    ActivePopup::MentionV2(MentionV2Popup::new(candidates, &query));
+                self.popups.active = ActivePopup::MentionV2(MentionV2Popup::new(
+                    candidates,
+                    &query,
+                    self.task_mentions_enabled(),
+                ));
             }
         }
 
@@ -7958,18 +7961,21 @@ mod tests {
                         /*cloud*/ true,
                         vec![
                             crate::task_mentions::TaskMention {
+                                updated_at: None,
                                 thread_id: "task-123".to_string(),
                                 title: "Review database migration".to_string(),
                                 label_style: crate::thread_label::ThreadLabelStyle::Cloud,
                                 cwd: "/workspace/project".to_string(),
                             },
                             crate::task_mentions::TaskMention {
+                                updated_at: None,
                                 thread_id: "task-456".to_string(),
                                 title: "migration".to_string(),
                                 label_style: crate::thread_label::ThreadLabelStyle::Plain,
                                 cwd: "/another/project".to_string(),
                             },
                             crate::task_mentions::TaskMention {
+                                updated_at: None,
                                 thread_id: "task-789".to_string(),
                                 title: "Unrelated task".to_string(),
                                 label_style: crate::thread_label::ThreadLabelStyle::Plain,

@@ -36,6 +36,9 @@ use crate::bottom_pane::selection_tabs::render_filled_tab_bar;
 /// Two header lines, header/tab gaps, tabs, query, two overflow rows and help.
 pub(super) const POPUP_HEIGHT: u16 = MAX_POPUP_ROWS as u16 + 9;
 
+// [ag] Render chat update times separately from searchable text.
+mod fork;
+
 pub(super) fn render_popup(
     area: Rect,
     buf: &mut Buffer,
@@ -98,10 +101,10 @@ pub(super) fn render_popup(
         );
     }
     let modes = [
+        SearchMode::Chats,
         SearchMode::Results,
         SearchMode::FilesystemOnly,
         SearchMode::Tools,
-        SearchMode::Chats,
     ];
     let active = modes
         .iter()
@@ -173,6 +176,7 @@ fn render_rows(
         }
     }
 
+    let reference = chrono::Utc::now();
     let mut cur_y = area.y;
     let primary_column_width = rows
         .iter()
@@ -185,7 +189,13 @@ fn render_rows(
         }
 
         let selected = Some(idx) == state.selected_idx;
-        let line = build_line(row, selected, usize::from(area.width), primary_column_width);
+        let line = build_line(
+            row,
+            selected,
+            usize::from(area.width),
+            primary_column_width,
+            reference,
+        );
         line.render(
             Rect {
                 x: area.x,
@@ -210,13 +220,15 @@ fn build_line(
     selected: bool,
     width: usize,
     primary_column_width: usize,
+    reference: chrono::DateTime<chrono::Utc>,
 ) -> Line<'static> {
     let base_style = Style::default();
     let dim_style = Style::default().dim();
     let tag = row.mention_type.span(base_style);
     let tag_width = tag.width();
     let gutter = if selected { "› " } else { "  " };
-    let gutter_width = UnicodeWidthStr::width(gutter);
+    let updated = fork::updated_column(row, reference, width);
+    let gutter_width = UnicodeWidthStr::width(gutter) + updated.width();
     let content_width =
         width.saturating_sub(gutter_width.saturating_add(tag_width).saturating_add(2));
     // Keep room for secondary text even when an off-screen result has a long name.
@@ -233,7 +245,7 @@ fn build_line(
         content_width,
     );
     let rendered_content_width = content.width();
-    let mut spans = vec![gutter.into()];
+    let mut spans = vec![gutter.into(), updated];
     spans.extend(content.spans);
     let padding = width.saturating_sub(
         gutter_width

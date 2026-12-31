@@ -248,6 +248,7 @@ fn task_mention_titles_are_normalized_and_bounded_before_insertion() {
     composer.set_task_mentions_enabled(/*enabled*/ true);
     composer.set_text_content("@task".to_string(), Vec::new(), Vec::new());
     let task = crate::task_mentions::TaskMention {
+        updated_at: None,
         thread_id: "task-123".to_string(),
         title: format!("task\n\t{}é{}", "a".repeat(154), "é".repeat(200)),
         label_style: crate::thread_label::ThreadLabelStyle::Plain,

@@ -58,6 +58,7 @@ pub(crate) fn build_search_catalog(
             ("thread://", format!("@{title}"))
         };
         Candidate {
+            updated_at: task.updated_at,
             display_name: title,
             description: (!task.cwd.is_empty()).then(|| task.cwd.clone()),
             search_terms: Vec::new(),
@@ -83,6 +84,7 @@ fn skill_candidate(skill: &SkillMetadata) -> Candidate {
         vec![skill_name.clone(), display_name.clone()]
     };
     Candidate {
+        updated_at: None,
         display_name,
         description,
         search_terms,
@@ -107,6 +109,7 @@ fn plugin_candidate(plugin: &PluginCapabilitySummary) -> Candidate {
     }
 
     Candidate {
+        updated_at: None,
         display_name: plugin.display_name.clone(),
         description: plugin_description(plugin),
         search_terms,
@@ -271,13 +274,14 @@ mod tests {
     fn cloud_task_mention_matches_the_original_title_and_inserts_safe_text() {
         let tasks =
             [ThreadLabelStyle::Plain, ThreadLabelStyle::Cloud].map(|label_style| TaskMention {
+                updated_at: None,
                 thread_id: format!("{label_style:?}"),
                 title: "Budget$50".into(),
                 label_style,
                 cwd: String::new(),
             });
         let candidates = build_search_catalog(/*skills*/ None, /*plugins*/ None, &tasks);
-        let mut popup = super::super::MentionV2Popup::new(candidates, "Budget");
+        let mut popup = super::super::MentionV2Popup::new(candidates, "Budget", true);
         popup.move_down();
         popup.set_query("Budget$50");
         assert_eq!(

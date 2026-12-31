@@ -5,7 +5,7 @@ expression: text(&buffer)
   Mentions
   Files, directories, plugins, skills and chats
 
-   All Results   Filesystem Only   Plugins   Chats
+   Chats   All Results   Filesystem Only   Plugins
 
   Type to search mentions
 

@@ -13,6 +13,7 @@ use ratatui::widgets::WidgetRef;
 
 fn plugin() -> Candidate {
     Candidate {
+        updated_at: None,
         display_name: "Calendar".into(),
         description: None,
         search_terms: Vec::new(),
@@ -38,6 +39,7 @@ fn render(popup: &Popup, width: u16) -> String {
 #[test]
 fn ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference() {
     let tasks = ["Other chat", "resume-engine-ci-cutover"].map(|title| TaskMention {
+        updated_at: None,
         thread_id: title.into(),
         title: title.into(),
         label_style: ThreadLabelStyle::Plain,
@@ -45,8 +47,7 @@ fn ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference() {
     });
     let mut candidates = build_search_catalog(None, None, &tasks);
     candidates.push(plugin());
-    let mut popup = Popup::new(candidates, "");
-    popup.previous_search_mode();
+    let mut popup = Popup::new(candidates, "", true);
     let narrow = render(&popup, 40);
     assert!(narrow.contains("Chats"));
     assert!(narrow.contains("Other chat"));
@@ -67,8 +68,31 @@ fn ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference() {
 }
 
 #[test]
+fn ag_identical_chat_titles_insert_the_selected_thread() {
+    let tasks = ["newer", "older"].map(|id| TaskMention {
+        thread_id: id.into(),
+        title: "benchmark".into(),
+        label_style: ThreadLabelStyle::Plain,
+        cwd: "/project".into(),
+        updated_at: None,
+    });
+    let mut popup = Popup::new(build_search_catalog(None, None, &tasks), "bench", true);
+    for id in ["newer", "older"] {
+        assert_eq!(
+            popup.selected(),
+            Some(Selection::Tool {
+                insert_text: "@benchmark".into(),
+                path: Some(format!("thread://{id}")),
+            })
+        );
+        popup.move_down();
+    }
+}
+
+#[test]
 fn ag_chat_mentions_warning_keeps_other_results_selectable() {
-    let mut popup = Popup::new(vec![plugin()], "");
+    let mut popup = Popup::new(vec![plugin()], "", true);
+    popup.next_search_mode();
     popup.set_chat_unavailable(true);
     let warning = "Chat mentions unavailable";
     let all = render(&popup, 80);

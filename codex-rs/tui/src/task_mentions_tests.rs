@@ -59,7 +59,7 @@ async fn remote_task_search_uses_indexed_title_listing() {
                     let thread = json!({
                         "id": "task-123", "sessionId": "task-123", "preview": "needle",
                         "name": "needle title", "ephemeral": false, "modelProvider": "openai",
-                        "createdAt": 0, "updatedAt": 0, "status": {"type": "notLoaded"},
+                        "createdAt": 1, "updatedAt": 42, "status": {"type": "notLoaded"},
                         "cwd": std::env::temp_dir(), "cliVersion": "test", "source": "cli",
                         "turns": []
                     });
@@ -150,6 +150,7 @@ async fn remote_task_search_uses_indexed_title_listing() {
     assert_eq!(query, "needle");
     assert_eq!(matches.len(), MAX_SEARCH_RESULTS as usize + 1);
     let expected = TaskMention {
+        updated_at: chrono::DateTime::from_timestamp(42, 0),
         thread_id: "task-123".into(),
         title: "needle title".into(),
         label_style: ThreadLabelStyle::Plain,

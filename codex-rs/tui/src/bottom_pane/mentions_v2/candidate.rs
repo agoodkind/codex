@@ -60,6 +60,7 @@ impl MentionType {
 pub(crate) struct Candidate {
     pub(super) display_name: String,
     pub(super) description: Option<String>,
+    pub(super) updated_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) search_terms: Vec<String>,
     pub(super) mention_type: MentionType,
     pub(super) label_style: ThreadLabelStyle,
@@ -70,6 +71,7 @@ pub(crate) struct Candidate {
 pub(super) struct SearchResult {
     pub(super) display_name: String,
     pub(super) description: Option<String>,
+    pub(super) updated_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) mention_type: MentionType,
     pub(super) label_style: ThreadLabelStyle,
     pub(super) selection: Selection,
@@ -82,6 +84,7 @@ impl Candidate {
         SearchResult {
             display_name: self.display_name.clone(),
             description: self.description.clone(),
+            updated_at: self.updated_at,
             mention_type: self.mention_type,
             label_style: self.label_style,
             selection: self.selection.clone(),

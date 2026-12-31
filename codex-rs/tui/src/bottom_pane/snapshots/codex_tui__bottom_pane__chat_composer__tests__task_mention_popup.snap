@@ -1,12 +1,11 @@
 ---
 source: tui/src/bottom_pane/chat_composer.rs
-assertion_line: 5328
 expression: terminal.backend()
 ---
 "  Mentions                                                                                          "
-"   All Results   Filesystem Only   Plugins   Chats                                                  "
+"   Chats   All Results   Filesystem Only   Plugins                                                  "
 "  migr                                                                                              "
-"› ☁️ Review database migration  /workspace/project                                            Chat  " Hidden by multi-width symbols: [(3, " ")]
+"›        -  ☁️ Review database migration  /workspace/project                                  Chat  " Hidden by multi-width symbols: [(13, " ")]
 "  enter/tab insert · esc close · ↑/↓ select · ←/→ filter                                            "
 "                                                                                                    "
 "› @migr                                                                                             "

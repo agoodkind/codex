@@ -117,6 +117,7 @@ pub(super) async fn claude_matches(
         .filter_map(|peer| {
             let id = Uuid::parse_str(peer["sessionId"].as_str()?).ok()?;
             Some(TaskMention {
+                updated_at: None,
                 thread_id: format!("claude-{id}"),
                 title: format!(
                     "Claude: {} ({})",
