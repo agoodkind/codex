@@ -46,6 +46,18 @@ struct Line {
     kind: String,
     payload: Payload,
     daemon_recovery: Option<Value>,
+    metadata: Option<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    sender_user_messages: Option<Delivery>,
+}
+
+#[derive(Deserialize)]
+struct Delivery {
+    receiver_turn_id: String,
+    receiver_message_id: String,
 }
 
 #[derive(Deserialize)]
@@ -53,9 +65,38 @@ struct Payload {
     #[serde(rename = "type")]
     kind: Option<String>,
     role: Option<String>,
+    id: Option<String>,
+    name: Option<String>,
+    namespace: Option<String>,
+    call_id: Option<String>,
     turn_id: Option<String>,
     internal_chat_message_metadata_passthrough: Option<Attribution>,
     turn_attribution: Option<Attribution>,
+}
+
+impl Payload {
+    // Only the host attaches sender evidence when it admits a task message.
+    fn delivery_turn(&self, metadata: Option<Metadata>) -> Option<String> {
+        let delivery = metadata?.sender_user_messages?;
+        let turn = self
+            .internal_chat_message_metadata_passthrough
+            .as_ref()?
+            .turn_id
+            .as_ref()?;
+        if self.call_id.is_some()
+            || delivery.receiver_message_id.is_empty()
+            || self.id.as_ref() != Some(&delivery.receiver_message_id)
+            || turn != &delivery.receiver_turn_id
+        {
+            return None;
+        }
+        match (self.namespace.as_deref()?, self.name.as_deref()?) {
+            ("codex_app" | "codex_tui" | "codex_threads", "send_message_to_thread")
+            | ("codex_app" | "codex_threads", "create_thread")
+            | ("cloud_threads", "send_message") => Some(delivery.receiver_turn_id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -101,6 +142,11 @@ fn scan(reader: impl Read + Seek, thread_id: &str) -> io::Result<Option<Value>> 
                     .internal_chat_message_metadata_passthrough
                     .and_then(|m| m.turn_id)
                 {
+                    input = Some(id);
+                }
+            }
+            ("response_item", Some("function_call_output")) => {
+                if let Some(id) = payload.delivery_turn(line.metadata) {
                     input = Some(id);
                 }
             }

@@ -96,8 +96,8 @@ function prepare() {
       path.join(root, "container.sh"),
       path.join(cwd, "container.sh"),
     );
-    fs.copyFileSync(path.join(root, "echo.sh"), path.join(cwd, "echo.sh"));
   }
+  fs.copyFileSync(path.join(root, "echo.sh"), path.join(cwd, "echo.sh"));
   runtime.prepare();
 }
 let done = false,
@@ -115,7 +115,7 @@ function cliChild(pid) {
   return ids[0];
 }
 const terminals = [];
-async function launch(mode) {
+async function launch(mode, name = "test-" + mode) {
   const screen = new xterm.Terminal({
     cols: 116,
     rows: 36,
@@ -188,7 +188,6 @@ async function launch(mode) {
     "initial thread",
     () => panel().match(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/)?.[0],
   );
-  const name = "test-" + mode;
   client.write("/rename " + name + "\r");
   await until("saved conversation", () => panel().includes("· " + name));
   const launcher = inspect(client.pid);
@@ -232,7 +231,7 @@ async function verifyRestart(terminal, next) {
     assert.equal(counts.get("probe-question"), 1);
   } else if (mode === "messaging") {
     await until("restored side chat", () => panel().includes(terminal.side));
-  } else if (mode === "mentions") {
+  } else if (mode === "mentions" || mode === "recipient") {
     await until("restored main chat", () => panel().includes(terminal.thread));
   } else {
     const preserved = terminal.draft;
@@ -266,9 +265,18 @@ const fixture = createModel({
 });
 const { model, counts, sessions } = fixture;
 let foreground, background, inFlight, codeThread;
-let messenger, mentions;
+let messenger, mentions, recipient;
 
 async function startDestination(phase, name) {
+  if (phase === "before" && !smoke) {
+    recipient = await launch("recipient", name);
+    recipient.client.write("probe-target-before\r");
+    await until("recipient ready", () =>
+      recipient.panel().includes("reply-probe-target-before"),
+    );
+    const [first] = await observer.turns(recipient.thread);
+    return { target: { id: recipient.thread }, first: first.id };
+  }
   const { thread: target } = await observer.rpc("thread/start", { cwd });
   assert.notEqual(target.id, messenger.thread);
   assert.notEqual(target.id, messenger.side);
@@ -379,7 +387,14 @@ async function checkMessaging(phase) {
   const turns = await observer.turns(target.id);
   assert.equal(turns.length, 2);
   assert.equal(turns[0].id, first);
-  await observer.finish(turns[1].id);
+  const interrupt = phase === "before" && !smoke;
+  if (interrupt) {
+    recipient.original = turns[1].id;
+    await until("recipient command", () => fixture.pending(receipt));
+    assert.equal(turns[1].status, "inProgress");
+  } else {
+    await observer.finish(turns[1].id);
+  }
   const [sent] = turns[1].items;
   assert.equal(sent.name, "send_message_to_thread");
   assert.equal(sent.namespace, "codex_threads");
@@ -389,7 +404,7 @@ async function checkMessaging(phase) {
     ),
   );
   assert(sent.output.includes("<input>" + receipt + "</input>"));
-  assert.equal(counts.get(receipt), 1);
+  assert.equal(counts.get(receipt), interrupt ? 2 : 1);
   const parent = await observer.turns(messenger.thread);
   assert.equal(parent.length, phase === "before" ? 1 : 2);
   assert.equal(parent[0].id, messenger.parentTurn);
@@ -614,6 +629,31 @@ async function checkRecovery(index, exits) {
   trace("recovered once", { thread, inFlight, continued: continued.id });
 }
 
+async function checkRecipient() {
+  await until(
+    "recipient recovery without another message",
+    () => recipient.panel().includes("I did not run it again."),
+    30000,
+  );
+  const turns = await observer.turns(recipient.thread);
+  assert.equal(turns.length, 3);
+  assert.equal(turns[1].id, recipient.original);
+  assert.equal(turns[1].status, "interrupted");
+  assert.equal(turns[2].status, "completed");
+  assert.notEqual(turns[2].id, recipient.original);
+  const deliveries = turns.flatMap((turn) =>
+    turn.items.filter((item) => item.name === "send_message_to_thread"),
+  );
+  assert.equal(deliveries.length, 1);
+  assert.equal(counts.get("probe-received-before"), 3);
+  const launches = fs.readFileSync(path.join(cwd, "launches"), "utf8");
+  assert.match(launches, /^\d+ \d+\n$/);
+  trace("recipient recovered once", {
+    original: recipient.original,
+    continued: turns[2].id,
+  });
+}
+
 async function upgrade(index, exits) {
   const next = builds[index];
   const previous = inspectDaemon();
@@ -708,6 +748,14 @@ async function upgrade(index, exits) {
         excludeTurns: true,
       });
     }
+    // The old CLI can exit between displaying the approval and reading Enter.
+    if (!daemonOnly) {
+      await Promise.all([
+        verifyRestart(messenger, next),
+        verifyRestart(mentions, next),
+        verifyRestart(recipient, next),
+      ]);
+    }
     await checkMention("daemon" + index, active);
     if (index === 1) {
       await until("approval from the recovered side chat", () =>
@@ -722,12 +770,9 @@ async function upgrade(index, exits) {
         30000,
       );
     }
+    if (index === 1) await checkRecipient();
     await checkMessaging("daemon" + index);
     if (!daemonOnly) {
-      await Promise.all([
-        verifyRestart(messenger, next),
-        verifyRestart(mentions, next),
-      ]);
       await Promise.all([
         checkMessaging("cli" + index),
         checkMention("cli" + index),
@@ -931,7 +976,11 @@ for (const event of ["SIGINT", "SIGTERM"])
 try {
   await main();
 } finally {
-  await cleanup();
+  try {
+    if (messaging) capture("final");
+  } finally {
+    await cleanup();
+  }
 }
 trace(smoke ? "SMOKE PASS" : daemonOnly ? "DAEMON ONLY PASS" : "PASS", {
   updates: builds.length - 1,

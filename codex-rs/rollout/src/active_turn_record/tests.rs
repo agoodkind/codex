@@ -10,6 +10,61 @@ use std::fs;
 use std::io::Cursor;
 use tempfile::TempDir;
 
+#[test]
+fn ag_resume_turn_started_by_another_session() -> io::Result<()> {
+    let record = json!({"thread_id":"chat","turn_id":"active","writer":"daemon"});
+    let start = json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"active"},
+        "daemon_recovery":record});
+    let context = json!({"type":"turn_context","payload":{"turn_id":"active"}});
+    let delivery = json!({"type":"response_item","payload":{
+        "type":"function_call_output","id":"delivery","namespace":"codex_threads",
+        "name":"send_message_to_thread","output":"Check the job",
+        "internal_chat_message_metadata_passthrough":{"turn_id":"active"}
+    },"metadata":{"sender_user_messages":{
+        "receiver_turn_id":"active","receiver_message_id":"delivery","text":"Sender context"
+    }}});
+    let command = json!({"type":"response_item","payload":{"type":"function_call",
+        "name":"exec_command","call_id":"command"}});
+    let read = |input: &Value, tail: &str| {
+        let history = format!("{start}\n{context}\n{input}\n{command}\n{tail}");
+        scan(Cursor::new(history), "chat")
+    };
+    assert_eq!(read(&delivery, "")?, Some(record));
+    for (pointer, value) in [
+        ("/metadata", Value::Null),
+        (
+            "/metadata/sender_user_messages/receiver_message_id",
+            json!("other"),
+        ),
+        (
+            "/metadata/sender_user_messages/receiver_turn_id",
+            json!("other"),
+        ),
+        (
+            "/payload/internal_chat_message_metadata_passthrough/turn_id",
+            json!("other"),
+        ),
+        ("/payload/name", json!("exec_command")),
+        ("/payload/namespace", json!("other")),
+    ] {
+        let mut invalid = delivery.clone();
+        *invalid.pointer_mut(pointer).unwrap() = value;
+        assert_eq!(read(&invalid, "")?, None, "{pointer}");
+    }
+    let mut tool_result = delivery.clone();
+    tool_result["payload"]["call_id"] = json!("command");
+    assert_eq!(read(&tool_result, "")?, None);
+    for (kind, id) in [
+        ("turn_aborted", "active"),
+        ("task_complete", "active"),
+        ("task_started", "newer"),
+    ] {
+        let tail = json!({"type":"event_msg","payload":{"type":kind,"turn_id":id}});
+        assert_eq!(read(&delivery, &tail.to_string())?, None);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn ag_recovery_metadata_stays_on_the_original_turn_start() -> anyhow::Result<()> {
     let home = TempDir::new()?;
