@@ -7,6 +7,7 @@ require "json"
 module Release
   TARGET = "aarch64-apple-darwin"
   ARCHIVE = "codex-#{TARGET}.tar.gz"
+  IMAGE = "codex-#{TARGET}.dmg"
   LINUX = %w[
     x86_64-unknown-linux-musl
     aarch64-unknown-linux-musl
@@ -71,7 +72,8 @@ module Release
     digest = ENV.fetch("VERIFIED_SHA")
     linux = checksums(LINUX, "VERIFIED_SHA")
     windows = checksums(WINDOWS, "WINDOWS_SHA")
-    sums = ["#{digest}  #{ARCHIVE}"]
+    image = ENV.fetch("DMG_SHA")
+    sums = ["#{digest}  #{ARCHIVE}", "#{image}  #{IMAGE}"]
     linux.each do |target, sha|
       sums << "#{sha}  codex-#{target}.tar.gz"
     end
@@ -84,6 +86,7 @@ module Release
       revision: Integer(revision),
       tag: "v#{version}",
       sha256: digest,
+      dmg_sha256: image,
       linux: linux,
       windows: windows
     }

@@ -2,6 +2,8 @@
 //! Verify fork packages before the CLI or the managed daemon selects a release.
 
 mod config_check;
+#[cfg(target_os = "macos")]
+mod disk_image;
 mod request_failure;
 mod shared;
 // [ag] Keep one installed executable path across macOS updates.
@@ -19,6 +21,7 @@ pub use shared::package_root;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
+#[cfg(not(target_os = "macos"))]
 use flate2::read::GzDecoder;
 use request_failure::ReleaseResolver;
 pub(crate) use request_failure::RequestFailure;
@@ -32,10 +35,12 @@ use std::io::Seek;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
+#[cfg(not(target_os = "macos"))]
 use std::path::Component;
 use std::path::Path;
 use std::time::Duration;
 use std::time::SystemTime;
+#[cfg(not(target_os = "macos"))]
 use tar::Archive;
 
 pub use codex_daemon_updates::ARCHIVE_EXT;
@@ -164,6 +169,8 @@ pub fn download(url: &str) -> Result<File> {
 }
 
 pub enum Check<'a> {
+    #[cfg(target_os = "macos")]
+    DiskImage(&'a Path, &'a mut dyn FnMut(&Path) -> Result<()>),
     Signature(&'a Path, Signer),
     Version(&'a Path, &'a str),
     /// Load the user's configuration with a new package before selecting it.
@@ -176,45 +183,7 @@ fn verify_config(cli: &Path, version: &str) -> Result<()> {
 }
 
 pub fn executable_version(path: &Path) -> Result<String> {
-    use object::Object;
-    use object::ObjectSection;
-    use object::read::ReadCache;
-
-    let data = ReadCache::new(File::open(path)?);
-    #[cfg(target_os = "macos")]
-    let (binary, name) = (
-        object::read::macho::MachOFile64::<object::Endianness, _>::parse(&data)?,
-        "__codex_version",
-    );
-    #[cfg(target_os = "linux")]
-    let (binary, name) = (
-        object::read::elf::ElfFile64::<object::LittleEndian, _>::parse(&data)?,
-        ".codex_version",
-    );
-    #[cfg(target_os = "windows")]
-    let (binary, name) = (object::read::pe::PeFile64::parse(&data)?, ".cdxver");
-    let expected = match crate::FORK_TARGET {
-        "aarch64-apple-darwin" | "aarch64-unknown-linux-musl" | "aarch64-pc-windows-msvc" => {
-            object::Architecture::Aarch64
-        }
-        "x86_64-unknown-linux-musl" | "x86_64-pc-windows-msvc" => object::Architecture::X86_64,
-        _ => anyhow::bail!("Unsupported fork target"),
-    };
-    ensure!(
-        binary.architecture() == expected,
-        "Wrong CLI architecture for {}",
-        crate::FORK_TARGET
-    );
-    let section = binary
-        .section_by_name(name)
-        .context("Missing fork version in the CLI")?;
-    ensure!(section.size() <= 128, "Invalid CLI version length");
-    let version = std::str::from_utf8(section.data()?)?;
-    ensure!(
-        crate::managed_install::release_version(version).is_some(),
-        "Invalid CLI fork version"
-    );
-    Ok(version.to_owned())
+    codex_daemon_updates::executable_version(path, crate::FORK_TARGET)
 }
 
 // [ag] A file can fail to meet its signing requirement if macOS has not
@@ -263,6 +232,7 @@ pub fn verify(check: Check<'_>) -> Result<()> {
     use security_framework::os::macos::code_signing::SecStaticCode;
 
     match check {
+        Check::DiskImage(image, copy) => disk_image::assess_and_mount(image, copy)?,
         Check::Version(cli, expected) => {
             ensure!(
                 executable_version(cli)? == expected,
@@ -311,6 +281,7 @@ pub fn verify(check: Check<'_>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn is_library(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"dylib"))
@@ -389,11 +360,14 @@ pub(crate) fn unpack(
     verify_file(Check::Config(&cli, expected))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use disk_image::extract_archive;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn extract_archive(
     payload: &Path,
     archive: File,
-    verify_file: &impl Fn(Check<'_>) -> Result<()>,
+    _verify_file: &impl Fn(Check<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut tar = Archive::new(GzDecoder::new(archive));
     let mut remaining = 1024 * 1024 * 1024_u64;
@@ -422,10 +396,6 @@ fn extract_archive(
         let mode = if executable { 0o755 } else { 0o644 };
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         drop(file);
-        if cfg!(target_os = "macos") && (executable || is_library(&destination)) {
-            verify_file(Check::Signature(&destination, Signer::for_path(&path)?))
-                .context(VerificationFailure::Signature)?;
-        }
     }
     Ok(())
 }

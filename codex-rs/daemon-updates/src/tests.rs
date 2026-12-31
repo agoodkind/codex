@@ -9,9 +9,13 @@ fn ag_manifest_selects_only_the_requested_archive() -> Result<()> {
     let select = |value: &serde_json::Value, target: &str| {
         serde_json::from_value::<PublishedManifest>(value.clone())?.select(target)
     };
+    assert!(select(&metadata, "aarch64-apple-darwin").is_err());
+    metadata["dmg_sha256"] = serde_json::json!("invalid");
+    assert!(select(&metadata, "aarch64-apple-darwin").is_err());
+    metadata["dmg_sha256"] = serde_json::json!("f".repeat(64));
     assert_eq!(
         select(&metadata, "aarch64-apple-darwin")?.sha256,
-        "a".repeat(64)
+        "f".repeat(64)
     );
     assert!(select(&metadata, "x86_64-unknown-linux-musl").is_err());
     metadata["linux"] = serde_json::json!({

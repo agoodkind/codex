@@ -3,6 +3,7 @@
 # [ag] Assemble fork packages and sign Apple silicon releases.
 require "base64"
 require "fileutils"
+require "open3"
 require "rubygems/package"
 require "tmpdir"
 require "zlib"
@@ -64,14 +65,19 @@ module Package
     end
   end
 
-  def sign
+  def with_identity
     Dir.mktmpdir do |dir|
       identity = "#{dir}/identity.p12"
       unlock = "#{dir}/unlock"
       File.binwrite(identity, Base64.strict_decode64(secret("APPLE_P12_BASE64")))
       File.binwrite(unlock, secret("APPLE_P12_PASSWORD"))
-      Release.run(*RCODESIGN, "sign", "--for-notarization",
-        "--p12-file", identity, "--p12-password-file", unlock,
+      yield ["--p12-file", identity, "--p12-password-file", unlock]
+    end
+  end
+
+  def sign
+    with_identity do |credentials|
+      Release.run(*RCODESIGN, "sign", "--for-notarization", *credentials,
         "--binary-identifier", IDENTIFIER, "--code-signature-flags", "runtime",
         "--entitlements-xml-file", ".github/scripts/macos-signing/codex.entitlements.plist",
         "--timestamp-url", "http://timestamp.apple.com/ts01", "cli/#{CLI}", "signed-codex")
@@ -104,6 +110,30 @@ module Package
     end
   end
 
+  def image
+    Release.run("xorriso", "-as", "mkisofs", "-R", "-hfsplus", "-V", "Codex",
+      "-o", "codex.iso", "-graft-points", "package=package")
+    Release.run("dmg", "dmg", "codex.iso", Release::IMAGE)
+  end
+
+  def sign_image
+    with_identity do |credentials|
+      Release.run(*RCODESIGN, "sign", "--binary-identifier", "com.agoodkind.codex.dmg",
+        *credentials, Release::IMAGE)
+    end
+  end
+
+  def verify_image
+    report, status = Open3.capture2(*RCODESIGN, "print-signature-info", Release::IMAGE)
+    raise "Cannot inspect the disk image signature" unless status.success?
+
+    lines = report.lines.map(&:strip)
+    raise "Invalid disk image signature" if lines.include?("signature_verifies: false")
+    raise "Missing disk image signature" unless lines.include?("signature_verifies: true")
+    raise "Missing Developer ID Application certificate" unless lines.include?("apple_certificate_profile: developer-id-application")
+    raise "Missing notarization ticket" unless lines.include?("- slot: Ticket (65538)")
+  end
+
   def notarize
     Dir.mktmpdir do |dir|
       key = "#{dir}/notary.p8"
@@ -112,7 +142,7 @@ module Package
       Release.run(*RCODESIGN, "encode-app-store-connect-api-key",
         "--output-path", api, secret("APPLE_ISSUER_ID"), secret("APPLE_KEY_ID"), key)
       Release.run(*RCODESIGN, "notary-submit", "--api-key-file", api,
-        "--wait", "--max-wait-seconds", "1800", "notary.zip")
+        "--wait", "--max-wait-seconds", "1800", "--staple", Release::IMAGE)
     end
   end
 end
@@ -124,6 +154,9 @@ if $PROGRAM_NAME == __FILE__
   when "prepare" then Package.prepare
   when "sign" then Package.sign
   when "assemble" then Package.assemble
+  when "image" then Package.image
+  when "sign-image" then Package.sign_image
+  when "verify-image" then Package.verify_image
   when "notarize" then Package.notarize
   end
 end

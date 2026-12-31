@@ -47,7 +47,6 @@ tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 # [ag] Verify and extract fork releases on macOS, Linux, and Windows.
-object = { version = "0.37", default-features = false, features = ["elf", "macho", "pe", "read_core", "std"] }
 flate2 = { workspace = true }
 httpdate = { workspace = true }
 rand = { workspace = true }
