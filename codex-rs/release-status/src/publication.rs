@@ -8,7 +8,7 @@ use regex_lite::Regex;
 #[cfg(unix)]
 use std::mem::MaybeUninit;
 
-pub(super) fn published_at(html: &[u8]) -> Result<DateTime<Utc>> {
+pub fn published_at(html: &[u8]) -> Result<DateTime<Utc>> {
     // GitHub labels the publication time separately from other dates on the release page.
     let publication = Regex::new(r#"released this\s*<relative-time\b[^>]*\sdatetime="([^"]+)""#)?;
     let (_, [timestamp]) = publication
@@ -18,7 +18,7 @@ pub(super) fn published_at(html: &[u8]) -> Result<DateTime<Utc>> {
     timestamp.parse().context("Invalid GitHub publication time")
 }
 
-pub(super) fn fork_published_at(
+pub fn fork_published_at(
     tag: &str,
     fetch: impl FnOnce(&str) -> Result<Vec<u8>>,
 ) -> Result<DateTime<Utc>> {
@@ -27,7 +27,7 @@ pub(super) fn fork_published_at(
     published_at(&fetch(&url)?)
 }
 
-pub(super) fn local_time(timestamp: DateTime<Utc>) -> String {
+pub fn local_time(timestamp: DateTime<Utc>) -> String {
     let local = timestamp.with_timezone(&Local);
     let zone = abbreviation(timestamp).unwrap_or_else(|| format!("UTC{}", local.offset()));
     format!("{} {zone}", local.format("%b %-d, %Y at %-I:%M %p"))

@@ -1,4 +1,6 @@
 use super::*;
+use codex_protocol::models::ContentItem;
+use codex_protocol::models::ResponseInputItem;
 use pretty_assertions::assert_eq;
 
 fn message(role: &str, text: String) -> ResponseItem {
@@ -48,5 +50,5 @@ fn ag_rename_keeps_recent_requests_and_answers_in_order() {
     assert_eq!(texts[6..9], ["Answer 8", "Request 9", "Answer 9"]);
     assert!(texts[9].starts_with("Check "));
     assert!(texts[9].ends_with(" the release"));
-    assert!(texts[9].len() <= MAX_MESSAGE_BYTES);
+    assert!(texts[9].len() <= 2048);
 }

@@ -12,6 +12,7 @@ OpenAI changes its files in every release. A fork edit conflicts when OpenAI cha
 - Group fork fields into one struct field instead of adding several fields.
 - Do not move, rename, reindent, or rewrite upstream code.
 - Put `ag_` tests in separate files.
+- Record the resolution of every upstream merge conflict in [fork/resolutions](fork/resolutions).
 
 ## Keep configuration files compatible
 

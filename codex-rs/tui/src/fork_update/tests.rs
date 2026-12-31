@@ -1,5 +1,6 @@
 // [ag] Check fork installation, cleanup, and startup status.
 use super::*;
+use codex_release_status::State;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use pretty_assertions::assert_eq;
@@ -264,66 +265,6 @@ fn ag_running_cli_installs_the_published_revision_during_the_next_build() -> Res
             ForkNotice::Ready("v0.177.3+ag.10".into())
         );
     }
-    Ok(())
-}
-
-#[test]
-fn ag_published_forks_override_older_build_reports() -> Result<()> {
-    let version = |revision| format!("0.178.0+ag.{revision}");
-    let running = version(5);
-    let mut health = Health {
-        checked: now(),
-        status: serde_json::from_slice(&metadata_for(STATUS, "integrating", &[])?)?,
-        latest: None,
-        waiting_for: None,
-        published_at: None,
-        fork_published_at: None,
-    };
-    health.status.upstream = "0.178.0".into();
-    let ready = || ForkNotice::Ready(format!("v{}", version(6)));
-    for (published, building, expected, manual) in [
-        (5, 5, ForkNotice::Current, "is current"),
-        (5, 4, ForkNotice::Current, "is current"),
-        (
-            5,
-            6,
-            ForkNotice::BuildingRevision(Some(version(6))),
-            "building 0.178.0+ag.6",
-        ),
-        (6, 6, ready(), "ready for the next launch"),
-        (6, 7, ready(), "ready for the next launch"),
-        (
-            4,
-            5,
-            ForkNotice::Outdated,
-            "Release information is out of date",
-        ),
-    ] {
-        health.latest = Some(format!("v{}", version(published)));
-        health.status.detail = format!("Building {}", version(building));
-        let status = health.banner(now(), &running, Mode::Startup);
-        assert_eq!(status.notice, expected);
-        let output = health.display(now(), &running, Mode::Install);
-        assert!(output.contains(manual), "{output}");
-        if published == 6 {
-            assert_eq!(
-                health.banner(now(), &running, Mode::Inspect).notice,
-                ForkNotice::Available(format!("v{}", version(6)))
-            );
-        }
-    }
-
-    health.latest = Some(format!("v{}", version(9)));
-    health.status.detail = format!("Building {}", version(10));
-    assert_eq!(
-        health.banner(now(), &version(9), Mode::Inspect).notice,
-        ForkNotice::BuildingRevision(Some(version(10)))
-    );
-    health.latest = Some(format!("v{}", version(10)));
-    health.status.detail = format!("Building {}", version(9));
-    let complete = health.banner(now() + Duration::hours(7), &version(10), Mode::Inspect);
-    assert_eq!(complete.notice, ForkNotice::Current);
-    assert_eq!(complete.workflow, None);
     Ok(())
 }
 

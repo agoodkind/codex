@@ -1,12 +1,11 @@
 //! Allow local navigation and editing while the server verifies the active workspace.
 
-mod store;
-
 use super::ChatWidget;
 use super::RestartInput;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::bottom_pane::ComposerDraftSnapshot;
+use crate::chatwidget::user_messages::MessageDelivery;
 use crate::startup_draft::workspace_retry::WorkspaceCheck;
 use crate::startup_draft::workspace_retry::WorkspaceStatus;
 use codex_app_server_protocol::ClientRequest;
@@ -20,6 +19,7 @@ use std::path::PathBuf;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+type Store = codex_offline_input::Store<RestartInput>;
 type Verification = watch::Receiver<WorkspaceCheck>;
 
 #[derive(Default)]
@@ -27,7 +27,7 @@ pub(super) struct Offline {
     status: Option<WorkspaceStatus>,
     thread: Option<ThreadId>,
     path: Option<PathBuf>,
-    store: Option<store::Store>,
+    store: Option<Store>,
     last_draft: Option<ComposerDraftSnapshot>,
     dirty: bool,
     persisted: bool,
@@ -144,7 +144,12 @@ impl ChatWidget {
         }
         let opening = self.fork.offline.thread != Some(thread);
         if opening {
-            let path = store::path(self.local_settings.codex_home.as_path(), &check, thread);
+            let path = codex_offline_input::path(
+                self.local_settings.codex_home.as_path(),
+                &check.user,
+                &check.workspace,
+                thread,
+            );
             self.fork.offline = Offline {
                 status: Some(check.status),
                 thread: Some(thread),
@@ -181,13 +186,13 @@ impl ChatWidget {
         if !path.try_exists()? {
             return Ok(());
         }
-        let store = match store::Store::open(path) {
+        let store = match Store::open(path) {
             Ok(store) => store,
             // Another pane will submit the saved queue. This pane can still read the chat.
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
             Err(error) => return Err(error),
         };
-        if let Some(mut input) = store.input() {
+        if let Some(mut input) = store.input().cloned() {
             if input.state.has_unconfirmed_messages() {
                 let history = server
                     .thread_read(thread, true)
@@ -251,7 +256,7 @@ impl ChatWidget {
                 .path
                 .clone()
                 .ok_or_else(|| io::Error::other("Missing offline input path"))?;
-            let store = store::Store::open(path)?;
+            let store = Store::open(path)?;
             if store.input().is_some() {
                 return Err(io::Error::other(
                     "Reopen this chat to restore its pending messages.",
@@ -294,9 +299,15 @@ impl ChatWidget {
         Ok(())
     }
 
+    // Record the receipt before submitting. A restart must reconcile an uncertain send.
     pub(super) fn record_offline_dispatch(&mut self, client_id: &str) -> io::Result<()> {
-        if let Some(store) = self.fork.offline.store.as_mut() {
-            store.dispatch(client_id)?;
+        if let Some(store) = self.fork.offline.store.as_mut()
+            && let Some(mut input) = store.input().cloned()
+            && let Some(message) = input.state.queued_user_messages.front_mut()
+            && message.delivery == MessageDelivery::Unsent
+        {
+            message.delivery = MessageDelivery::Unconfirmed(Some(client_id.to_owned()));
+            store.save(input)?;
         }
         Ok(())
     }

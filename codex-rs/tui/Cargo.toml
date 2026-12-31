@@ -23,7 +23,10 @@ workspace = true
 
 [dependencies]
 codex-image-preview = { workspace = true }
+codex-offline-input = { workspace = true }
 codex-prompt-suggestions = { workspace = true }
+codex-push-links = { workspace = true }
+codex-release-status = { workspace = true }
 codex-settings = { workspace = true }
 codex-status-format = { workspace = true }
 codex-terminal-resume = { workspace = true }

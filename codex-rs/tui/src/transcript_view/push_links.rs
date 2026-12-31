@@ -10,15 +10,11 @@ use codex_app_server_protocol::ThreadItemPayload;
 use codex_command_results::Branch;
 use codex_command_results::Review;
 use codex_http_client::HttpClientFactory;
+use codex_push_links::Key;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use tokio::sync::mpsc;
-
-mod cache;
-mod github;
-#[cfg(test)]
-mod tests;
 
 impl ChatWidget {
     pub(crate) fn record_live_push(&mut self, item: &ThreadItemPayload) {
@@ -33,13 +29,6 @@ impl ChatWidget {
             self.live_pushes.insert(id.clone());
         }
     }
-}
-
-#[derive(Clone, Eq, PartialEq, Hash)]
-struct Key {
-    call: String,
-    repo: String,
-    branch: String,
 }
 
 #[derive(Default)]
@@ -143,9 +132,7 @@ impl Links {
             let send = ctx.send.clone();
             let known = push.known.clone();
             tokio::spawn(async move {
-                let lookup = cache::resolve(&root, &thread, &key, live, known.as_ref(), || {
-                    github::lookup(&factory, &key)
-                });
+                let lookup = key.resolve(&root, &thread, live, known.as_ref(), &factory);
                 match lookup.await {
                     Ok(Some(review)) if Some(&review) != known.as_ref() => {
                         if send.send((key, review)).is_ok() {
