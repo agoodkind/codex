@@ -153,6 +153,7 @@ pub use custom_terminal::Terminal;
 mod assistant_directives;
 mod attachment_files;
 mod auto_review_denials;
+mod automation_cards; // [ag] Render saved automation details in assistant messages.
 mod cwd_prompt;
 mod debug_config;
 mod diff_render;

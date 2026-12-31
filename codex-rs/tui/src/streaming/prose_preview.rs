@@ -45,8 +45,11 @@ impl ProsePreview {
         self.has_pipe |= source[self.scanned_len..].contains('|');
         // Indented and quoted lines may belong to nested code blocks. Keep their
         // existing newline holdback instead of guessing at the missing block context.
+        let card = matches!(mode, PreviewMode::Prose(HistoryRenderMode::Rich))
+            && crate::automation_cards::pending(source);
         let advances = matches!(mode, PreviewMode::Math)
-            || !(self.has_pipe
+            || !(card
+                || self.has_pipe
                 || source.starts_with([' ', '\t', '>'])
                 || source.starts_with("```")
                 || source.starts_with("~~~")

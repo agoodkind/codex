@@ -657,6 +657,9 @@ impl ChatWidget {
                     self.record_live_push(item);
                     self.on_command_execution_completed(item.clone());
                 } else if self.completes_pending_mcp_call(item, &notification.turn.id) {
+                    self.transcript
+                        .automations
+                        .record(&notification.turn.id, item);
                     self.on_mcp_tool_call_completed(item.clone());
                 }
             }

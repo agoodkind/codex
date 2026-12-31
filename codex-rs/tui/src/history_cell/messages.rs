@@ -642,6 +642,7 @@ pub(crate) struct AgentMarkdownCell {
     copy_source: Option<String>,
     cwd: PathBuf,
     inline_visualization_context: Option<crate::inline_visualization::InlineVisualizationContext>,
+    automations: crate::automation_cards::Cards, // [ag] Preserve the original schedule during reflow.
     rendered_lines: Option<MarkdownRenderCache>,
     spoken_artifacts: bool,
     question_titles: Vec<std::ops::Range<usize>>,
@@ -698,10 +699,18 @@ impl AgentMarkdownCell {
             phase: None,
             cwd: cwd.to_path_buf(),
             inline_visualization_context,
+            automations: Default::default(),
             rendered_lines,
             spoken_artifacts: false,
             question_titles: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_automations(mut self, cards: crate::automation_cards::Cards) -> Self {
+        if crate::automation_cards::contains(&self.markdown_source) {
+            self.automations = cards;
+        }
+        self
     }
 
     pub(crate) fn with_completed_item(
@@ -783,10 +792,11 @@ impl AgentMarkdownCell {
             // Re-render markdown from source at the current width. Reserve 2 columns for the "• " /
             // " " prefix prepended below.
             let markdown = |source: &str| {
-                crate::markdown::render_markdown_agent_with_list_spacing(
+                self.automations.render(
                     source,
                     Some(wrap_width),
-                    Some(self.cwd.as_path()),
+                    self.cwd.as_path(),
+                    HistoryRenderMode::Rich,
                     self.inline_visualization_context.as_ref(),
                     list_spacing,
                 )

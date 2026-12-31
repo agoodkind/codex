@@ -432,6 +432,12 @@ Forks and side chats recall their own prompts and any inherited prompts that Cod
 
 Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from other chats.
 
+## Read automation cards in chat
+
+When a reply includes an automation card, Codex shows the task title and any schedule and status it can read from the latest matching tool result before that reply in the same turn. Reopening the chat shows the original details. Codex does not refresh or change the task.
+
+If Codex cannot match the card to a task, it shows **Automation details unavailable**. Raw transcript mode preserves the original markup.
+
 ## Read command results in chat
 
 In full-screen chat, Codex shows up to two results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, ran 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately.
@@ -885,6 +891,7 @@ Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| [Automation cards](../codex-rs/tui/src/chatwidget/tests/automation_cards_tests.rs) | The tests cover streaming, replay, schedule changes, missing results, resizing, raw transcripts and literal examples. |
 | [Tool output](../codex-rs/tool-output-json/src/tests.rs) | `ag_nested_tool_json_keeps_plain_lines_and_deduplicates_the_result` |
 | Reasoning duration | `ag_group_duration_waits_for_the_last_summary` |
 | Release links and provider quotas | `ag_header_selects_the_release_list_and_links_the_upstream_version`, `ag_older_reading_cannot_replace_a_newer_provider_limit` |

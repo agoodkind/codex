@@ -1723,6 +1723,7 @@ pub(crate) enum AppEvent {
         copy_source: Option<String>,
         cwd: PathBuf,
         inline_visualization_context: Option<InlineVisualizationContext>,
+        automations: crate::automation_cards::Cards, // [ag] Preserve the stream's snapshot.
         scrollback_reflow: ConsolidationScrollbackReflow,
         deferred_history_cell: Option<Box<dyn HistoryCell>>,
     },

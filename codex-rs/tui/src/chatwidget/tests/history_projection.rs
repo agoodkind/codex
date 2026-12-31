@@ -8,6 +8,9 @@ use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
 
+#[path = "automation_cards_tests.rs"]
+mod automation_cards_tests; // [ag] Check the saved schedule in streamed and restored replies.
+
 #[path = "inline_reasoning_tests.rs"]
 mod inline_reasoning_tests; // [ag] Verify inline summaries during streaming and replay.
 

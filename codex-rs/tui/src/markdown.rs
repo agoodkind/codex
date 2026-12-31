@@ -133,6 +133,27 @@ pub(crate) fn render_markdown_agent_with_list_spacing(
     inline_visualization_context: Option<&InlineVisualizationContext>,
     list_spacing: ListSpacing,
 ) -> Vec<HyperlinkLine> {
+    render_markdown_agent_with_cards(
+        markdown_source,
+        width,
+        cwd,
+        inline_visualization_context,
+        list_spacing,
+        &Default::default(),
+    )
+}
+
+// [ag] Resolve automation references alongside inline visualizations.
+pub(crate) fn render_markdown_agent_with_cards(
+    markdown_source: &str,
+    width: Option<usize>,
+    cwd: Option<&Path>,
+    inline_visualization_context: Option<&InlineVisualizationContext>,
+    list_spacing: ListSpacing,
+    cards: &crate::automation_cards::Cards,
+) -> Vec<HyperlinkLine> {
+    let (source, placeholders) = cards.rewrite(markdown_source, width);
+    let markdown_source = source.as_ref();
     let rewritten = rewrite_inline_visualizations(markdown_source, inline_visualization_context);
     let mut code_sources = Vec::new();
     let normalized = if crate::markdown_render::preferences::current().tables {
@@ -142,6 +163,7 @@ pub(crate) fn render_markdown_agent_with_list_spacing(
     };
     let is_hidden_link_destination = |destination: &str| {
         rewritten.trusted_file_links.contains_key(destination)
+            || placeholders.contains(destination)
             || crate::markdown_render::preferences::hide_transcript_destination(destination)
     };
     let mut lines = crate::markdown_render::render_with_copy_sources(
@@ -158,7 +180,7 @@ pub(crate) fn render_markdown_agent_with_list_spacing(
             hyperlink.retarget_to_trusted_file(&link.destination);
         }
     }
-    lines
+    placeholders.expand(lines)
 }
 
 /// Render an agent message and collect the block metadata needed for incremental rendering.

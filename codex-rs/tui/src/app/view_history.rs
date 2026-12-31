@@ -183,6 +183,7 @@ impl ThreadView {
                 copy_source,
                 cwd,
                 inline_visualization_context,
+                automations,
                 scrollback_reflow,
                 deferred_history_cell,
             } => {
@@ -191,6 +192,7 @@ impl ThreadView {
                     &cwd,
                     inline_visualization_context,
                 )
+                .with_automations(automations)
                 .with_copy_source(copy_source)
                 .with_completed_item(completed_item_id, file_environment);
                 cell.interrupted_item = interrupted_item;

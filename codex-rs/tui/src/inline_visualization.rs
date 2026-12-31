@@ -243,7 +243,7 @@ fn needs_viewer(markdown: &str, questions: &[AsyncUserInputQuestion]) -> bool {
             .any(|(line, is_code)| !is_code && parse_directive_file(line.trim()).is_some())
 }
 
-fn lines_with_code_blocks(markdown: &str) -> impl Iterator<Item = (&str, bool)> {
+pub(crate) fn lines_with_code_blocks(markdown: &str) -> impl Iterator<Item = (&str, bool)> {
     #[cfg(test)]
     CODE_BLOCK_SCANS.set(CODE_BLOCK_SCANS.get() + 1);
     let mut code_block_ranges = Vec::<Range<usize>>::new();
@@ -357,7 +357,7 @@ fn escape_markdown_label(label: &str) -> String {
     escaped
 }
 
-fn link_placeholder() -> String {
+pub(crate) fn link_placeholder() -> String {
     let mut bytes = [0_u8; 24];
     rand::rng().fill_bytes(&mut bytes);
     let token = URL_SAFE_NO_PAD.encode(bytes);
