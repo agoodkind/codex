@@ -150,6 +150,7 @@ use codex_tools::DiscoverableTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
+use codex_turn_stream::Completion;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
@@ -896,7 +897,7 @@ pub(crate) async fn run_turn(
 
                 let SamplingRequestResult {
                     needs_follow_up: model_needs_follow_up,
-                    completed_for_update,
+                    completion,
                     worker_self_stop,
                     mailbox_preempted,
                     last_agent_message: sampling_request_last_agent_message,
@@ -958,14 +959,12 @@ pub(crate) async fn run_turn(
                 let needs_follow_up = model_needs_follow_up || has_pending_input || resume_prompt;
                 let token_limit_reached = token_status.token_limit_reached;
 
-                // [ag] Only the model loop can certify that the stream ended and
-                // every tool finished before the next request starts.
-                if completed_for_update
-                    && model_needs_follow_up
-                    && !mailbox_preempted
-                    && unfinished_plan_id.is_none()
-                    && super::turn_suspension::pause_for_update(&turn_context, &cancellation_token)
-                        .await
+                if completion.can_pause_for_update(
+                    model_needs_follow_up,
+                    mailbox_preempted,
+                    unfinished_plan_id.is_some(),
+                ) && super::turn_suspension::pause_for_update(&turn_context, &cancellation_token)
+                    .await
                 {
                     return Ok(None);
                 }
@@ -1918,6 +1917,7 @@ async fn run_pre_sampling_compact(
 }
 
 mod model_switch; // [ag]
+mod stream; // [ag]
 
 /// Returns true only when both turns declare compaction compatibility hashes and they differ.
 /// A missing hash does not provide enough information to trigger compaction.
@@ -2534,7 +2534,7 @@ async fn run_sampling_request(
                 SamplingRequestResult {
                     lineage: None,
                     needs_follow_up: true,
-                    completed_for_update: false,
+                    completion: Completion::Interrupted,
                     worker_self_stop: false,
                     mailbox_preempted: draining_for_mailbox,
                     last_agent_message: AssistantMessages::default(),
@@ -2679,7 +2679,7 @@ struct SamplingRequestResult {
     lineage: Option<SampleResult>,
     needs_follow_up: bool,
     // [ag] Preemption and accounting-only responses also request follow-ups.
-    completed_for_update: bool,
+    completion: Completion,
     worker_self_stop: bool,
     /// Queued mail interrupted sampling and must be drained before the next request.
     mailbox_preempted: bool,
@@ -3513,9 +3513,8 @@ async fn try_run_sampling_request(
     let mut needs_follow_up = false;
     let mut last_agent_message = AssistantMessages::default();
     let mut active_item = None;
-    // [ag] Some providers send the entire summary in the text completion event.
-    // Track each part's heading and text separately to avoid repeating streamed output.
-    let mut summary_part_has_text = HashMap::new();
+    let mut summaries =
+        codex_turn_stream::Summaries::new(is_openai, uses_sequential_cutoff_reasoning_summaries);
     let mut active_tool_argument_diff_consumer: Option<(
         String,
         Box<dyn ToolArgumentDiffConsumer>,
@@ -3547,7 +3546,7 @@ async fn try_run_sampling_request(
     let mut between_items = false;
     let mut stopping_tools = false;
     let mut reaction = super::reaction::Response::default(); // [ag]
-    let mut pending_question = None;
+    let mut pending_question = codex_turn_stream::PendingQuestion::default();
     let mut completed_tools = Vec::new();
     let outcome: CodexResult<SamplingRequestResult> = loop {
         if response_completed && resampling.accepted_output.is_empty() {
@@ -3572,7 +3571,10 @@ async fn try_run_sampling_request(
                 worker_self_stop: false,
                 mailbox_preempted,
                 last_agent_message,
-                completed_for_update: !*draining_for_mailbox && !tool_cancellation.is_cancelled(),
+                completion: Completion::after_response(
+                    *draining_for_mailbox,
+                    tool_cancellation.is_cancelled(),
+                ),
             });
         }
         let handle_responses = trace_span!(
@@ -3613,11 +3615,7 @@ async fn try_run_sampling_request(
                 // [ag] Stop the producer but preserve accounting and running tools.
                 wait_for_bill_only = true;
                 needs_follow_up = true;
-                if let Some(interrupt) = stream.interrupt.take() {
-                    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-                    let _ = interrupt.send(codex_api::ResponseInterrupt::Cancel { deadline });
-                }
-                stream.consumer_dropped.cancel();
+                stream::cancel_replaced_request(&mut stream);
                 continue;
             }
             event = receive => event,
@@ -3662,7 +3660,7 @@ async fn try_run_sampling_request(
                 break Ok(SamplingRequestResult {
                     lineage: None,
                     needs_follow_up: true,
-                    completed_for_update: false,
+                    completion: Completion::Interrupted,
                     worker_self_stop: false,
                     mailbox_preempted: *draining_for_mailbox,
                     last_agent_message,
@@ -3694,7 +3692,7 @@ async fn try_run_sampling_request(
                     break Ok(SamplingRequestResult {
                         lineage: None,
                         needs_follow_up: true,
-                        completed_for_update: false,
+                        completion: Completion::Interrupted,
                         worker_self_stop: false,
                         mailbox_preempted: true,
                         last_agent_message,
@@ -3866,15 +3864,8 @@ async fn try_run_sampling_request(
                     | ResponseItem::Other => false,
                 };
 
-                if let ResponseItem::FunctionCall {
-                    name, call_id: id, ..
-                } = &item
-                    && matches!(
-                        name.as_str(),
-                        "request_user_input" | "request_permissions" | "exec_command"
-                    )
-                {
-                    pending_question = Some(id.clone());
+                if let ResponseItem::FunctionCall { name, call_id, .. } = &item {
+                    pending_question.observe_call(name, call_id);
                 }
                 let output_result = match handle_output_item_done(
                     &mut ctx,
@@ -3936,7 +3927,7 @@ async fn try_run_sampling_request(
             }
             ResponseEvent::OutputItemAdded(item) => {
                 between_items = false;
-                summary_part_has_text.clear();
+                summaries.start_item();
                 sess.reserve_assistant_message_order(&turn_context, &item)
                     .await;
                 if !*draining_for_mailbox
@@ -4172,7 +4163,7 @@ async fn try_run_sampling_request(
                     break Ok(SamplingRequestResult {
                         lineage: None,
                         needs_follow_up: true,
-                        completed_for_update: false,
+                        completion: Completion::Interrupted,
                         worker_self_stop: false,
                         mailbox_preempted: *draining_for_mailbox,
                         last_agent_message,
@@ -4260,9 +4251,7 @@ async fn try_run_sampling_request(
                 if let Some(active) =
                     streaming_item_for_delta(active_item.as_ref(), "ReasoningSummaryDelta")
                 {
-                    if !is_openai && !delta.is_empty() {
-                        summary_part_has_text.insert(summary_index, true);
-                    }
+                    summaries.observe_delta(summary_index, &delta);
                     let event = ReasoningContentDeltaEvent {
                         thread_id: sess.thread_id.to_string(),
                         turn_id: turn_context.sub_id.clone(),
@@ -4281,9 +4270,7 @@ async fn try_run_sampling_request(
                 if let Some(active) =
                     streaming_item_for_delta(active_item.as_ref(), "ReasoningSummaryPartAdded")
                 {
-                    if !is_openai {
-                        summary_part_has_text.entry(summary_index).or_insert(false);
-                    }
+                    summaries.observe_heading(summary_index);
                     let event =
                         EventMsg::AgentReasoningSectionBreak(AgentReasoningSectionBreakEvent {
                             item_id: active.id(),
@@ -4303,27 +4290,11 @@ async fn try_run_sampling_request(
                 if active.id != item_id {
                     continue;
                 }
-                let mut start_part = summary_index > 0;
-                if !uses_sequential_cutoff_reasoning_summaries {
-                    let Ok(index) = usize::try_from(summary_index) else {
-                        continue;
-                    };
-                    if is_openai
-                        || text.is_empty()
-                        || active
-                            .summary_text
-                            .get(index)
-                            .is_some_and(|part| !part.is_empty())
-                    {
-                        continue;
-                    }
-                    match summary_part_has_text.insert(summary_index, true) {
-                        Some(true) => continue,
-                        Some(false) => start_part = false,
-                        None => {}
-                    }
-                }
-                if start_part {
+                let Some(summary) = summaries.finish(summary_index, &text, &active.summary_text)
+                else {
+                    continue;
+                };
+                if summary == codex_turn_stream::Summary::SectionThenText {
                     sess.send_event(
                         &turn_context,
                         EventMsg::AgentReasoningSectionBreak(AgentReasoningSectionBreakEvent {
@@ -4396,13 +4367,11 @@ async fn try_run_sampling_request(
             conversation.id = %sess.thread_id,
             turn.id = %turn_context.sub_id,
         );
-        // [ag] Only the final waiting question can replace this tool drain.
-        let question = pending_question.filter(|_| {
-            response_completed
-                && outcome.is_ok()
-                && in_flight.len() == 1
-                && completed_tools.is_empty()
-        });
+        let question = pending_question.waiting_call(
+            response_completed && outcome.is_ok(),
+            in_flight.len(),
+            completed_tools.len(),
+        );
         let mut outputs = futures::stream::iter(completed_tools)
             .chain(in_flight)
             .inspect(|result| reaction.observe_result(result.as_ref().ok())); // [ag]
@@ -4412,15 +4381,7 @@ async fn try_run_sampling_request(
             &step_context,
             tool_cancellation,
         );
-        if let Some(id) = question {
-            tokio::select! {
-                biased;
-                () = super::turn_suspension::question::pause(&turn_context, &cancellation_token, &id) => {}
-                () = drain => {}
-            }
-        } else {
-            drain.await;
-        }
+        stream::drain_or_pause(question, &turn_context, &cancellation_token, drain).await;
     }
 
     if should_emit_token_count {
@@ -4438,9 +4399,9 @@ async fn try_run_sampling_request(
     response_work.finish(&sess.services.budget_policy)?;
     let mut output = outcome?;
     // [ag] A reaction replaces only its own tool continuation.
-    if response_completed
-        && output.completed_for_update
-        && !output.mailbox_preempted
+    if output
+        .completion
+        .can_publish_reaction(response_completed, output.mailbox_preempted)
         && reaction.publish(&sess, &step_context).await
     {
         output.needs_follow_up = false;

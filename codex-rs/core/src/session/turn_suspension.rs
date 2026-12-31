@@ -107,20 +107,7 @@ pub(super) async fn suspend_turn_and_shutdown(
         .turn_context
         .turn_metadata_state
         .cancel_git_enrichment_task();
-    let recorded = if update.is_some() || fork::committed(&running.turn_context) {
-        // [ag] A paused worker must finish writing before its replacement starts.
-        (&mut running.handle).await.map_err(|error| {
-            CodexErr::Fatal(format!("paused turn task failed to exit: {error}"))
-        })?;
-        running
-            .pending_input
-            .record_parked_input(session, &running.turn_context, None)
-            .await
-    } else {
-        closing
-            .settle_cancelled(session, /*abort_reason*/ None)
-            .await
-    };
+    let recorded = fork::settle_suspension(session, &mut closing, update.as_ref()).await?;
     let mut running = closing.running;
     drop(running.handle);
     if let Some(context) = hosted_context {

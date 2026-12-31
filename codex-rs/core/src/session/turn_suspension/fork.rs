@@ -5,13 +5,20 @@
 
 use crate::agent::control::AgentTreeShutdownState;
 use crate::codex_thread::CodexThread;
+use crate::session::prompts::Prompts;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::state::ActiveTurn;
+use crate::state::FinishingTurn;
 use crate::state::TurnKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::turn_input::SuspendTurnOutcome;
+use codex_suspension_policy::IdleUpdateAction;
+pub use codex_suspension_policy::IdleUpdateBlocker;
+pub(crate) use codex_suspension_policy::IdleUpdateTarget;
+use codex_suspension_policy::PausedPrompt;
+use codex_suspension_policy::PendingPrompts;
 use codex_thread_store::LiveThread;
 use codex_thread_store::ThreadStoreResult;
 use std::sync::Arc;
@@ -19,6 +26,7 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 pub(crate) mod command;
 mod ephemeral;
@@ -39,7 +47,38 @@ struct CommittedUpdate {
     _pause: UpdatePause,
 }
 
+impl PendingPrompts for Prompts {
+    type Id = Uuid;
+
+    fn questions_empty(&self) -> bool {
+        self.questions.is_empty()
+    }
+
+    fn permissions_empty(&self) -> bool {
+        self.permissions.is_empty()
+    }
+
+    fn only_question(&self, id: Uuid) -> bool {
+        self.questions.contains_only(id)
+    }
+
+    fn only_permission(&self, id: Uuid) -> bool {
+        self.permissions.contains_only(id)
+    }
+}
+
 impl UpdatePause {
+    fn paused_prompt(&self) -> PausedPrompt<Uuid> {
+        let Some(question) = &self.question else {
+            return PausedPrompt::None;
+        };
+        match question.action {
+            question::PendingAction::Permissions { .. } => PausedPrompt::Permissions(question.id),
+            question::PendingAction::Input { .. } => PausedPrompt::Input(question.id),
+            question::PendingAction::Command { .. } => PausedPrompt::Command,
+        }
+    }
+
     fn matches(&self, active: &crate::state::ActiveTurn) -> bool {
         let Some(task) = active.running() else {
             return false;
@@ -62,26 +101,7 @@ impl UpdatePause {
                 .sampling_interrupt
                 .as_ref()
                 .is_some_and(crate::session::SamplingInterrupt::is_requested)
-            && match &self.question {
-                Some(question)
-                    if matches!(question.action, question::PendingAction::Permissions { .. }) =>
-                {
-                    active.prompts.permissions.contains_only(question.id)
-                        && active.prompts.questions.is_empty()
-                }
-                Some(question)
-                    if matches!(question.action, question::PendingAction::Command { .. }) =>
-                {
-                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
-                }
-                Some(question) => {
-                    active.prompts.questions.contains_only(question.id)
-                        && active.prompts.permissions.is_empty()
-                }
-                None => {
-                    active.prompts.questions.is_empty() && active.prompts.permissions.is_empty()
-                }
-            }
+            && self.paused_prompt().matches(&active.prompts)
     }
 }
 
@@ -99,24 +119,6 @@ pub(in crate::session) struct MissingToolResult;
 pub enum IdleUpdateOutcome {
     Released { wake_root_after: Option<String> },
     Deferred(IdleUpdateBlocker),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IdleUpdateBlocker {
-    ActiveTurn,
-    BackgroundWork,
-    LiveCommand,
-    PendingMail,
-    ActiveChild,
-    OutstandingWrites,
-    IncompleteHistory,
-    ShuttingDown,
-}
-
-pub(crate) enum IdleUpdateTarget {
-    Child,
-    Cleanup,
-    Transfer,
 }
 
 pub(crate) enum IdleUpdateDecision {
@@ -349,17 +351,14 @@ pub(in crate::session) async fn close_idle_for_update(
         return Ok(Deferred(IdleUpdateBlocker::LiveCommand));
     }
     let active = session.active_turn.lock().await;
-    if active.is_some() {
-        return Ok(Deferred(IdleUpdateBlocker::ActiveTurn));
-    }
-    if matches!(target, IdleUpdateTarget::Child) {
-        if session.input_queue.has_pending_mailbox_items() {
-            return Ok(Deferred(IdleUpdateBlocker::PendingMail));
-        }
-        return Ok(IdleUpdateDecision::Shutdown);
-    }
+    let transfer = match target.admit(active.is_some(), || {
+        session.input_queue.has_pending_mailbox_items()
+    }) {
+        Err(reason) => return Ok(Deferred(reason)),
+        Ok(IdleUpdateAction::ShutdownChild) => return Ok(IdleUpdateDecision::Shutdown),
+        Ok(IdleUpdateAction::CloseRoot { save_results }) => save_results,
+    };
     let runtime = &session.services.local_agent_runtime;
-    let transfer = matches!(target, IdleUpdateTarget::Transfer);
     if let Err(reason) = session.input_queue.close_root_for_update(runtime, transfer) {
         return Ok(Deferred(reason));
     }
@@ -443,7 +442,29 @@ impl<'a> SuspensionWriter<'a> {
     }
 }
 
-pub(super) fn committed(context: &TurnContext) -> bool {
+/// A failed join stops shutdown. A recording error must wait until the writer closes.
+pub(super) async fn settle_suspension(
+    session: &Arc<Session>,
+    closing: &mut FinishingTurn,
+    update: Option<&UpdatePause>,
+) -> CodexResult<CodexResult<()>> {
+    let running = &mut closing.running;
+    if update.is_none() && !committed(&running.turn_context) {
+        return Ok(closing
+            .settle_cancelled(session, /*abort_reason*/ None)
+            .await);
+    }
+    // A paused worker must finish writing before its replacement starts.
+    (&mut running.handle)
+        .await
+        .map_err(|error| CodexErr::Fatal(format!("paused turn task failed to exit: {error}")))?;
+    Ok(running
+        .pending_input
+        .record_parked_input(session, &running.turn_context, None)
+        .await)
+}
+
+fn committed(context: &TurnContext) -> bool {
     context.extension_data.get::<CommittedUpdate>().is_some()
 }
 

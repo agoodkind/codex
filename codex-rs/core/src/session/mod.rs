@@ -487,6 +487,8 @@ use codex_utils_stream_parser::ProposedPlanSegment;
 
 // [ag] See fork.rs.
 mod fork;
+// [ag] Preserve pending questions across daemon updates.
+mod fork_questions;
 // [ag] Restore the provider filter before assembling the next request.
 mod provider_replay;
 
@@ -3254,14 +3256,7 @@ impl Session {
                 id: turn_context.sub_id.clone(),
                 msg: legacy,
             };
-            // [ag] The canonical question preserves the ID that every reply references.
-            // Deliver the ID-less copy to legacy listeners without saving it a second time.
-            if matches!(&legacy_event.msg, EventMsg::AgentMessage(message) if message.questions.is_some())
-            {
-                self.deliver_event_raw(legacy_event).await;
-            } else {
-                self.send_event_raw(legacy_event).await;
-            }
+            self.send_legacy_event(legacy_event).await;
         }
     }
 
@@ -3986,13 +3981,10 @@ impl Session {
             .as_deref_mut()
             .map(std::mem::take)
             .unwrap_or_default();
-        let review = if proposing_command && request.starts_command() {
-            match pending_command::bind(turn_context, &mut request) {
-                Ok(review) => review,
-                Err(()) => return ReviewDecision::Abort,
-            }
-        } else {
-            None
+        let Ok(review) =
+            fork_questions::bind_command(turn_context, proposing_command, &mut request)
+        else {
+            return ReviewDecision::Abort;
         };
         let serving_turn = if proposing_command && request.starts_command() {
             let Some(state) = self
@@ -4078,14 +4070,7 @@ impl Session {
         let Ok((decision, command)) = (&mut prompt.reply).await else {
             return ReviewDecision::Abort;
         };
-        if matches!(
-            decision,
-            ReviewDecision::Approved
-                | ReviewDecision::ApprovedForSession
-                | ReviewDecision::ApprovedExecpolicyAmendment { .. }
-        ) {
-            pending_command::accepted(turn_context, &effective_approval_id);
-        }
+        fork_questions::record_command_decision(turn_context, &effective_approval_id, &decision);
         if let Some(owner) = command_approval {
             *owner = command;
         }
@@ -4277,30 +4262,20 @@ impl Session {
             permissions: requested_permissions,
             cwd: Some(cwd.clone().into()),
         };
-        let policy = turn_suspension::question::ReviewPolicy::from_step(step_context, &environment);
-        self.ask_permissions(
-            turn_context,
-            environment,
-            Uuid::new_v4(),
-            event,
-            cancellation_token,
-            policy,
-            false,
-        )
-        .await
+        let prompt = fork_questions::PermissionPrompt::new(step_context, &environment, event);
+        self.ask_permissions(turn_context, environment, prompt, cancellation_token)
+            .await
     }
 
     async fn ask_permissions(
         &self,
         turn_context: &Arc<TurnContext>,
         environment: TurnEnvironment,
-        id: Uuid,
-        mut event: RequestPermissionsEvent,
+        prompt: fork_questions::PermissionPrompt,
         cancellation_token: CancellationToken,
-        policy: turn_suspension::question::ReviewPolicy,
-        restored: bool,
     ) -> Option<RequestPermissionsResponse> {
-        let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&event.call_id));
+        let user_wait_owner =
+            self.user_wait_timing_owner(turn_context, Some(&prompt.event.call_id));
         let _elicitation = self.services.elicitations.register();
         let registration = self
             .active_turn
@@ -4309,30 +4284,16 @@ impl Session {
             .as_ref()?
             .prompts
             .permissions
-            .register_with_id(id, |tx_response| PendingRequestPermissions {
-                restored_policy: restored.then(|| policy.clone()),
+            .register_with_id(prompt.id, |tx_response| PendingRequestPermissions {
+                restored_policy: prompt.restored_policy(),
                 tx_response,
                 cancellation: cancellation_token.clone(),
-                requested_permissions: event.permissions.clone(),
+                requested_permissions: prompt.event.permissions.clone(),
                 environment: environment.clone(),
                 turn_context: Arc::clone(turn_context),
             });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
-        event.reply_id = Some(id);
-        self.send_event(turn_context, EventMsg::RequestPermissions(event.clone()))
-            .await;
-        turn_suspension::question::publish(
-            turn_context,
-            PendingQuestion {
-                id,
-                call_id: event.call_id.clone(),
-                turn_id: event.turn_id.clone(),
-                action: PendingAction::Permissions {
-                    permissions: Box::new(event),
-                    policy: Box::new(policy),
-                },
-            },
-        );
+        prompt.send(self, turn_context).await;
         tokio::select! {
             biased;
             _ = cancellation_token.cancelled() => None,
@@ -4357,16 +4318,8 @@ impl Session {
         args: RequestUserInputArgs,
         verify: bool,
     ) -> Option<RequestUserInputResponse> {
-        self.ask_question(
-            turn_context,
-            PendingQuestion {
-                id: Uuid::new_v4(),
-                turn_id: turn_context.sub_id.clone(),
-                call_id,
-                action: PendingAction::Input { args, verify },
-            },
-        )
-        .await
+        let question = PendingQuestion::input(turn_context, call_id, args, verify);
+        self.ask_question(turn_context, question).await
     }
 
     async fn ask_question(
@@ -4374,15 +4327,7 @@ impl Session {
         turn_context: &TurnContext,
         question: PendingQuestion,
     ) -> Option<RequestUserInputResponse> {
-        let PendingQuestion {
-            id,
-            call_id,
-            action: PendingAction::Input { args, verify },
-            ..
-        } = question.clone()
-        else {
-            return None;
-        };
+        let (call_id, args, verify) = question.input_parts()?;
         let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
         let elicitation = self.services.elicitations.register();
         let mut prompt = RequestUserInputEvent {
@@ -4403,7 +4348,7 @@ impl Session {
             .as_ref()?
             .prompts
             .questions
-            .register_with_id(id, |tx_response| PendingUserInput {
+            .register_with_id(question.id, |tx_response| PendingUserInput {
                 tx_response,
                 verify_on_accept,
             });
@@ -4462,9 +4407,7 @@ impl Session {
             .as_ref()
             .and_then(|turn| turn.prompts.take_permissions(id));
         let Some(entry) = entry else { return };
-        if let Some(policy) = &entry.restored_policy
-            && !policy.current(self, &entry.turn_context)
-        {
+        if !entry.policy_current(self) {
             return;
         }
         let sandbox_context = entry
