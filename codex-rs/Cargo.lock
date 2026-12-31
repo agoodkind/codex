@@ -2241,6 +2241,7 @@ dependencies = [
  "codex-skills-extension",
  "codex-state",
  "codex-thread-store",
+ "codex-title-history",
  "codex-tools",
  "codex-turn-recovery",
  "codex-uds",
@@ -4802,6 +4803,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-offline-input"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "codex-ollama"
 version = "0.180.0"
 dependencies = [
@@ -5087,6 +5100,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-push-links"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "codex-command-results",
+ "codex-http-client",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "codex-queue-extension"
 version = "0.180.0"
 dependencies = [
@@ -5132,6 +5161,23 @@ name = "codex-release-stamp"
 version = "0.180.0"
 dependencies = [
  "codex-build-info",
+]
+
+[[package]]
+name = "codex-release-status"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "codex-build-info",
+ "codex-daemon-updates",
+ "codex-status-format",
+ "libc",
+ "pretty_assertions",
+ "regex-lite",
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5642,6 +5688,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-title-history"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
+]
+
+[[package]]
 name = "codex-tool-call-id"
 version = "0.180.0"
 dependencies = [
@@ -5731,13 +5784,16 @@ dependencies = [
  "codex-model-provider",
  "codex-model-provider-info",
  "codex-models-manager",
+ "codex-offline-input",
  "codex-otel",
  "codex-plugin",
  "codex-prompt-suggestions",
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",
+ "codex-push-links",
  "codex-realtime-webrtc",
+ "codex-release-status",
  "codex-rmcp-client",
  "codex-rollout",
  "codex-sandboxing",

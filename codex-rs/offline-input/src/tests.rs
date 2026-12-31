@@ -1,5 +1,6 @@
-use super::Store;
 use std::io;
+
+type Store = super::Store<()>;
 
 #[test]
 fn ag_dropping_the_queue_owner_releases_the_lock_with_a_duplicate_descriptor() -> io::Result<()> {

@@ -451,7 +451,7 @@ fn poll_health(
                 check.result()?;
             }
             if root.join(CACHE).is_file() {
-                let health = Health::read(root)?;
+                let health = read_health(root)?;
                 if fresh(health.checked, Utc::now()) {
                     return Ok(Some(health));
                 }
@@ -470,7 +470,7 @@ pub(super) fn inspect_health(root: &Path) -> Result<Health> {
     {
         check.result()?;
     }
-    if let Ok(health) = Health::read(root)
+    if let Ok(health) = read_health(root)
         && fresh(health.checked, now)
     {
         return Ok(health);

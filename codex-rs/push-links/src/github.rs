@@ -117,7 +117,7 @@ async fn request(
 ) -> Result<Option<Reply>> {
     let request = if let Some(token) = &token {
         client.post(format!("{API}/graphql")).bearer_auth(token).json(&json!({
-                "query": include_str!("../../../assets/push-reviews.graphql"),
+                "query": include_str!("push-reviews.graphql"),
                 "variables": {"owner": owner, "repo": repo, "branch": format!("refs/heads/{}", key.branch)}
             }))
     } else {

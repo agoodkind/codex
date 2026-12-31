@@ -859,9 +859,11 @@ Sigstore signs each Windows archive. The workflow updates the voice manifest wit
 
 LLD runs ThinLTO for all five release targets. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-release-stamp` crate compiles the version and commit ID into `codex`. In the executable crate, those values would make LLD optimize its four large modules again in every Linux release. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules.
 
-The `codex-command-results` crate parses command output for chat headings. When only a parser rule changes, the linker can reuse optimized terminal UI and CLI modules. The terminal UI still handles rendering and GitHub lookups.
+The `codex-command-results` crate parses command output for chat headings. When only a parser rule changes, the linker can reuse optimized terminal UI and CLI modules. The `codex-push-links` crate looks up pull requests for GitHub pushes and caches each result. The terminal UI decides when to request a lookup and renders the link.
 
-The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. Core filters inherited provider history in a separate crate. The app server separates turn recovery decisions from storage and execution. The daemon separates update policy from downloading, verifying and installing packages. Each caller keeps access to its private state and performs the requested operations.
+The terminal UI also calls separate crates for transcript formatting, status displays, image previews, terminal resume, prompt suggestions and settings. The offline input crate locks and saves each chat’s queue. The terminal UI decides when to send each message.
+
+Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The release status crate checks build reports and selects the update notice. The daemon separates update policy from downloading, verifying and installing packages.
 
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
@@ -971,7 +973,7 @@ Fork Rust tests:
 | [Workspace checks during startup](../codex-rs/app-server/src/request_processors/account_processor/workspace_routing/ag_network_tests.rs) | Codex shares retry deadlines, separates workspaces and credentials, and resets the delay after recovery. |
 | [Background verification](../codex-rs/tui/src/startup_draft/workspace_retry/tests.rs) | Codex opens a local chat before verification finishes and rejects unexpected identities and invalid retry delays. |
 | [Offline input](../codex-rs/tui/src/chatwidget/offline/tests.rs) | Codex restores the draft and queue, checks ownership, and reconciles delivery after a restart. |
-| [Offline queue ownership](../codex-rs/tui/src/chatwidget/offline/store_tests.rs) | On Unix, another terminal can open the queue after the owner closes it, even if a child process still has a duplicate file descriptor. |
+| [Offline queue ownership](../codex-rs/offline-input/src/tests.rs) | On Unix, another terminal can open the queue after the owner closes it, even if a child process still has a duplicate file descriptor. |
 | [Offline settings](../codex-rs/tui/src/chatwidget/slash_dispatch/workspace/tests.rs) | Codex allows local preferences and defers commands that require a verified workspace. |
 | [Local history at startup](../codex-rs/app-server/tests/suite/v2/ag_local_startup.rs) | Codex checks ownership and indexes new chats before their first turn. |
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | Reports the saved chat ID and folder from project and home directories and checks executable locations. |
@@ -1015,7 +1017,8 @@ Fork Rust tests:
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/tests/fork_tests.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
 | [Client restart confirmation](../codex-rs/app-server-transport/src/transport/unix_socket_tests.rs) | `ag_cli_restart_requires_confirmation_for_the_selected_chat` |
-| [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_published_forks_override_older_build_reports`, `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open`, `ag_fork_publication_tracks_the_exact_tag_independently_of_openai`, `ag_running_cli_installs_the_published_revision_during_the_next_build` |
+| [Release status](../codex-rs/release-status/src/tests.rs) | `ag_published_forks_override_older_build_reports` |
+| [Startup status and CLI updates](../codex-rs/tui/src/fork_update/tests.rs) | `ag_session_header_refreshes_the_status_and_links_the_pull_request`, `ag_reports_integration_and_blocked_stages_without_downloading`, `ag_excludes_parallel_installs_and_reports_waiting_before_integration`, `ag_installs_a_numeric_revision_once_and_preserves_previous_packages`, `ag_rejects_tampering_unsafe_paths_and_unsigned_helpers_before_selection`, `ag_prunes_only_idle_older_fork_packages_after_selection`, `ag_releases_the_update_lock_with_an_inherited_file_open`, `ag_fork_publication_tracks_the_exact_tag_independently_of_openai`, `ag_running_cli_installs_the_published_revision_during_the_next_build` |
 | [Cancellations and updates in chat history](../codex-rs/tui/src/app/history_pagination_tests.rs) | `ag_resume_keeps_only_manual_interruptions_in_chat` |
 | [Last update](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields`, `ag_updates_distinguishes_running_and_installed_versions` |
@@ -1086,7 +1089,7 @@ Fork Rust tests:
 | [Shell syntax](../codex-rs/command-results/src/activity/shell.rs) | Tests check redirection, filtering, nested commands and sensitive arguments. |
 | [Saved command comparison](../codex-rs/tui/src/transcript_view/command_results/tests/replay.rs) | The optional local test compares headings by call identity and times parsing and heading rendering separately. |
 | [Command details](../codex-rs/tui/src/transcript_view/outcome_tests/activity.rs) | Tests check worktree paths, separate command and output controls, and repeated confirmations. |
-| [GitHub push links](../codex-rs/tui/src/transcript_view/push_links/tests.rs) | Tests cover branch matching, login selection, shared requests, cache expiration, rate limits, and offline replay. |
+| [GitHub push links](../codex-rs/push-links/src/tests.rs) | Tests cover branch matching, login selection, shared requests, cache expiration, rate limits, and offline replay. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt or manual interruption from a tool group as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |
