@@ -201,6 +201,7 @@ async fn session_and_settings_sync_server_provider_id() {
         workspace: Some("account-123".to_string()),
     });
     let mut provider = chat.config.model_provider.clone();
+    provider.name = "Ollama".into();
     provider.env_key = Some("CUSTOM_API_KEY".to_string());
     provider.capabilities = Some(codex_model_provider_info::ModelProviderCapabilities {
         cyber_access_programs: Some(true),
@@ -221,10 +222,7 @@ async fn session_and_settings_sync_server_provider_id() {
     assert!(displayed.contains("Model provider:") && displayed.contains("server-ollama"));
     assert!(!displayed.contains("local-provider.example"));
     assert!(!displayed.contains("ChatGPT workspace:"));
-    assert_eq!(
-        status_line_text(&chat).as_deref(),
-        Some("provider: server-ollama")
-    );
+    assert_eq!(status_line_text(&chat).as_deref(), Some("Ollama"));
 
     let mut other = configured_thread_session(ThreadId::new());
     other.model_provider_id = "server-bedrock".to_string();
@@ -260,7 +258,7 @@ async fn session_and_settings_sync_server_provider_id() {
     assert!(!chat.daybreak_account_eligible());
     insta::assert_snapshot!(
         status_line_text(&chat).unwrap(),
-        @"profile: work · provider: server-updated"
+        @"profile: work · server-updated"
     );
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert!(!popup.contains("broader access"));

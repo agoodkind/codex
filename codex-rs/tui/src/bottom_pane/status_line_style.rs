@@ -79,6 +79,7 @@ impl StatusLineAccent {
             StatusLineItem::Permissions => Self::Mode,
             StatusLineItem::ApprovalMode => Self::Mode,
             StatusLineItem::ThreadName
+            | StatusLineItem::AgentLabel
             | StatusLineItem::ThreadTitle
             | StatusLineItem::WorkspaceHeadline => Self::Thread,
             StatusLineItem::TaskProgress => Self::Progress,
@@ -145,6 +146,15 @@ where
         if !line.line.spans.is_empty() {
             line.line
                 .push_span(STATUS_LINE_SEPARATOR.set_style(secondary_text_style()));
+        }
+        if use_theme_colors
+            && item == StatusLineItem::AgentLabel
+            && let Some(id) = thread_id
+        {
+            line.line
+                .spans
+                .extend(crate::multi_agents::identity::styled(id, text).spans);
+            continue;
         }
         let style = if use_theme_colors
             && matches!(

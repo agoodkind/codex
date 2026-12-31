@@ -47,13 +47,6 @@ pub(super) fn push_notice<'a>(
 }
 
 impl BottomPane {
-    pub(super) fn agent_label(&self, label: Option<String>) -> Option<Line<'static>> {
-        label.map(|label| match self.thread_id {
-            Some(id) => crate::multi_agents::identity::styled(id, label),
-            None => label.into(),
-        })
-    }
-
     pub(super) fn update_activity(&self) -> Option<ratatui::widgets::Paragraph<'static>> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         return crate::chatwidget::update_activity(&self.frame_requester);

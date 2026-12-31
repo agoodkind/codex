@@ -21,6 +21,7 @@ pub(crate) enum StatusSurfacePreviewItem {
     Status,
     ThreadName,
     ThreadTitle,
+    AgentLabel,
     GitBranch,
     PullRequestNumber,
     BranchChanges,
@@ -86,7 +87,8 @@ impl StatusSurfacePreviewItem {
             StatusSurfacePreviewItem::ModelWithReasoning => "gpt-5.2-codex medium",
             StatusSurfacePreviewItem::Reasoning => "medium",
             StatusSurfacePreviewItem::Profile => "profile: <name>",
-            StatusSurfacePreviewItem::Provider => "provider: <id>",
+            StatusSurfacePreviewItem::Provider => "<provider>",
+            StatusSurfacePreviewItem::AgentLabel => "Main [default]",
             StatusSurfacePreviewItem::TaskProgress => "Tasks 0/0",
         }
     }
@@ -101,6 +103,7 @@ impl StatusSurfacePreviewItem {
             Self::Status,
             Self::ThreadName,
             Self::ThreadTitle,
+            Self::AgentLabel,
             Self::GitBranch,
             Self::PullRequestNumber,
             Self::BranchChanges,

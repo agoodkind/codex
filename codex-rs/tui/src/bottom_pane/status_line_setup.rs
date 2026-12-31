@@ -163,7 +163,10 @@ pub(crate) enum StatusLineItem {
     /// Named config profile selected for this invocation.
     Profile,
 
-    /// Model provider ID for the active thread.
+    // [ag] The agent picker supplies the label for multi-agent conversations.
+    AgentLabel,
+
+    /// Model provider name for the active thread.
     #[strum(to_string = "provider", serialize = "model-provider")]
     Provider,
 }
@@ -186,6 +189,7 @@ impl StatusLineItem {
                 "Config profile selected with --profile (omitted when unset)"
             }
             StatusLineItem::Provider => "Model provider for the active thread",
+            StatusLineItem::AgentLabel => "Current agent in a multi-agent conversation",
             StatusLineItem::CurrentDir => "Current working directory",
             StatusLineItem::ProjectRoot => "Project name (omitted when unavailable)",
             StatusLineItem::Hostname => "Current machine hostname (omitted when unavailable)",
@@ -248,6 +252,7 @@ impl StatusLineItem {
             StatusLineItem::Reasoning => StatusSurfacePreviewItem::Reasoning,
             StatusLineItem::Profile => StatusSurfacePreviewItem::Profile,
             StatusLineItem::Provider => StatusSurfacePreviewItem::Provider,
+            StatusLineItem::AgentLabel => StatusSurfacePreviewItem::AgentLabel,
             StatusLineItem::CurrentDir => StatusSurfacePreviewItem::CurrentDir,
             StatusLineItem::ProjectRoot => StatusSurfacePreviewItem::ProjectRoot,
             StatusLineItem::Hostname => StatusSurfacePreviewItem::Hostname,
