@@ -209,6 +209,10 @@ fn inspection(
     op: &super::command_results::Outcome,
 ) -> Option<(&'static str, Vec<Part>, Option<&str>)> {
     let (verb, noun) = op.verb.split_once(' ').unwrap_or((op.verb, ""));
+    // Keep concrete targets separate so a later check cannot displace the first one.
+    if noun.is_empty() && matches!(op.parts.first(), Some(Part::Name(_))) {
+        return None;
+    }
     if !matches!(
         verb,
         "viewed" | "listed" | "checked" | "read" | "inspected" | "searched"
@@ -258,7 +262,11 @@ fn join_inspections(
     let shared = first
         .zip(last)
         .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
-    if !shared && let Some(repo) = first {
+    // The width-aware grouping pass handles actions with a common scope.
+    if shared || (first.is_none() && last.is_none()) {
+        return None;
+    }
+    if let Some(repo) = first {
         parts.extend([Part::Text(" for "), Part::Name(repo.to_owned())]);
     }
     if first.is_none() && last.is_some() {

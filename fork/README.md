@@ -476,7 +476,11 @@ Expanded details can identify the environment and the reported error. For exampl
 
 Codex recognizes renamed Rust test programs when the reported totals agree with the number of tests that started. It also distinguishes a shell permission error from a program that started and then reported a panic, an exception or a missing library. If the command stops without an explanation, the heading shows only what Codex can verify.
 
-When two lookups share a verb, Codex can show it once. For example, **Viewed tags and releases for terrakube-io/terrakube** identifies the repository once. When the commands specify different repositories, the heading shows both.
+Codex groups related commands in the order each group first appears. If Codex reads a file, checks Git status and reads another file, the heading can show **Read a.rs and b.rs, Checked app status**. Expand the group to see all three commands in execution order.
+
+Codex lists pull request numbers before the details it inspected, as in **Viewed PR #285, #284, reviews, comments, and commits**. Each number links to its own pull request when Codex knows the repository. Expand the group to see which details Codex read for each pull request.
+
+Codex uses commas when a longer list would hide a target. Once the heading shows **+N more**, later commands update the counts without rearranging visible targets. For `ls ../..`, Codex shows the directory two levels above the command’s working directory.
 
 Codex combines related actions in the heading. For example, when Git creates a detached worktree, creates a branch there and switches to it, the heading shows the worktree and its new branch together. Opening the group reveals all three commands.
 
@@ -490,7 +494,14 @@ Codex combines related actions in the heading. For example, when Git creates a d
 | Rebase | Rebased **feature/login** from **develop** onto **main** |
 | Branch or worktree change | Created worktree **widgets** for branch **feature/login** |
 | Git file lookup | Read **.github/renovate.json** at **HEAD** |
+| Whitespace check | Checked whitespace in **origin/main...HEAD** |
+| Image preview | Viewed **clip.png** |
+| Clock lookup | Checked **local time** |
+| File download | Downloaded **clip.png** and 2 other files |
+| File comparison | Compared **first.png** with **second.png** |
 | GitHub release lookup | Viewed releases for **terrakube-io/terrakube** |
+| Repository lookups | Viewed tags and releases for **terrakube-io/terrakube** |
+| Cargo commands | Ran **cargo test** and **build** |
 | Rex capture | Read terminal output |
 | File copy | Copied **before.json** to **after.json** |
 | Pull request edit | Added label to **acme/widgets#42** |
@@ -1160,6 +1171,7 @@ Fork Rust tests:
 | [Background terminals](../codex-rs/tui/src/chatwidget/tests/background_terminals.rs) | The test checks the count across turns, interruptions, restored terminals, and command exits. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
+| [Command targets](../codex-rs/tui/src/transcript_view/outcome_tests/context.rs) | Tests check grouping across intervening actions, link destinations, expanded command order, narrow rows, relative directories, clock formats and Git revisions. |
 | [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |

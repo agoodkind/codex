@@ -10,14 +10,17 @@ use super::command_results::Part;
 use crate::exec_cell::ExecCall;
 use crate::history_cell::DynamicToolCallCell;
 use crate::history_cell::McpToolCallCell;
+use crate::history_cell::ViewImageHistoryCell;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use codex_app_server_protocol::DynamicToolCallStatus;
 use codex_protocol::parse_command::ParsedCommand;
 use std::collections::HashMap;
 
+mod group; // [ag] Group matching actions in first-seen order.
 mod layout; // [ag] Fit whole actions and counters to a single row.
 #[cfg(test)]
 mod replay; // [ag] Exercise the real transcript layout against saved commands.
+mod subject; // [ag] Translate command results into actions and targets.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum State {
@@ -79,7 +82,7 @@ impl State {
 
 #[derive(Default)]
 pub(in crate::transcript_view) struct Brief {
-    actions: Vec<Action>,
+    actions: Vec<Entry>,
     checkouts: Vec<super::related::Checkout>,
     first: Vec<State>,
     failed: usize,
@@ -89,35 +92,49 @@ pub(in crate::transcript_view) struct Brief {
     interrupted: usize,
 }
 
+struct Entry {
+    action: Action,
+    phrase: Option<group::Phrase>,
+}
+
 enum Action {
     Run(String),
+    Program(String, String),
+    Target(&'static str, String, String),
     Read(String),
     Call(String),
     // Preserve link spans and distinct targets for repository operations.
     Result(Vec<Outcome>),
+    Rich(HyperlinkLine),
     Label(String),
     Joined,
 }
 
 impl Brief {
-    fn record(&mut self, state: State, tool: bool, action: impl FnOnce() -> Action) {
-        match state {
+    fn record(&mut self, state: State, call: Option<&ExecCall>, action: impl FnOnce() -> Action) {
+        let action = match state {
             State::Pending => return,
             State::Rejected => {
                 self.rejected += 1;
-                self.actions.push(Action::Label("1 rejected".into()));
+                Action::Label("1 rejected".into())
             }
             State::Interrupted => {
                 self.interrupted += 1;
-                self.actions.push(Action::Label("1 interrupted".into()));
+                Action::Label("1 interrupted".into())
             }
             State::Done | State::Failed => {
                 self.executed += 1;
-                self.tools += usize::from(tool);
+                self.tools += usize::from(call.is_none());
                 self.failed += usize::from(state == State::Failed);
-                self.actions.push(action());
+                action()
             }
-        }
+        };
+        let phrase = if state == State::Done {
+            subject::describe(&action, call)
+        } else {
+            None
+        };
+        self.actions.push(Entry { action, phrase });
     }
 
     pub(super) fn expanded(&self) -> Option<HyperlinkLine> {
@@ -199,7 +216,7 @@ pub(super) fn collect(
                 };
                 let state = State::shell(call, results.map_or(&[], Vec::as_slice));
                 states.push(state);
-                brief.record(state, false, || {
+                brief.record(state, Some(call), || {
                     if matches!(results, Some(ops) if ops.is_empty()) {
                         return Action::Joined;
                     }
@@ -208,11 +225,16 @@ pub(super) fn collect(
             }
         } else {
             let state = State::tool(cell);
+            let image = cell.as_any().downcast_ref::<ViewImageHistoryCell>();
+            supported |= image.is_some();
             supported |=
                 cell.as_any().is::<McpToolCallCell>() || cell.as_any().is::<DynamicToolCallCell>();
             for name in cell.tool_summary_names() {
                 states.push(state);
-                brief.record(state, true, || Action::Call(clean(&name)));
+                brief.record(state, None, || match image {
+                    Some(image) => Action::Rich(image.brief_label()),
+                    None => Action::Call(clean(&name)),
+                });
             }
         }
         marks.insert(index, states);
@@ -280,6 +302,11 @@ fn shell_action(call: &ExecCall, state: State, results: &[Outcome]) -> Action {
     if let [op] = results {
         let op = op.compact.as_deref().unwrap_or(op);
         if op.kind == Kind::Inspection && op.verb == "ran" {
+            if let [Part::Name(program)] = op.parts.as_slice()
+                && let Some((tool, task)) = program.split_once(' ')
+            {
+                return Action::Program(tool.into(), task.into());
+            }
             return Action::Run(super::command_results::label(op));
         }
         if op.verb == "read"
@@ -297,15 +324,15 @@ fn shell_action(call: &ExecCall, state: State, results: &[Outcome]) -> Action {
             let dir = clean(dir);
             match (op.verb, op.parts.as_slice()) {
                 ("checked working tree status", []) => {
-                    return Action::Label(format!("Checked {dir} status"));
+                    return Action::Target("Checked", dir, " status".into());
                 }
                 ("listed worktrees", []) => {
-                    return Action::Label(format!("Listed {dir} worktrees"));
+                    return Action::Target("Listed", dir, " worktrees".into());
                 }
                 ("fetched", [Part::Name(remote)])
                     if !remote.contains('/') && !remote.contains(' ') =>
                 {
-                    return Action::Label(format!("Fetched {dir} from {remote}"));
+                    return Action::Target("Fetched", dir, format!(" from {remote}"));
                 }
                 _ => {}
             }
@@ -351,13 +378,13 @@ fn shell_action(call: &ExecCall, state: State, results: &[Outcome]) -> Action {
                 .as_deref()
                 .map(|p| format!(" in {}", clean(p)))
                 .unwrap_or_default();
-            Action::Label(format!("Searched for {}{target}", clean(query)))
+            Action::Target("Searched for", clean(query), target)
         }
         [
             ParsedCommand::ListFiles {
                 path: Some(path), ..
             },
-        ] => Action::Label(format!("Listed {}", clean(path))),
+        ] => Action::Target("Listed", clean(path), String::new()),
         _ => Action::Run(format!("Ran {}", raw())),
     }
 }

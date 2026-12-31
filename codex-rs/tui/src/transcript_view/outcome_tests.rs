@@ -1,5 +1,7 @@
 #[path = "outcome_tests/activity.rs"]
 mod activity;
+#[path = "outcome_tests/context.rs"]
+mod context; // [ag] Check targets in collapsed activity.
 #[path = "outcome_tests/ordered.rs"]
 mod ordered; // [ag] Exercise chronological command summaries.
 use super::*;

@@ -111,7 +111,7 @@ fn ag_count_inspections_individually_when_the_heading_shows_a_change() {
     view.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&text(&render(&mut view, &cells, 112, 15)));
     assert!(
-        screen.contains("Checked for whitespace errors, Checked src status, Copied a to b"),
+        screen.contains("Checked unstaged whitespace, Checked src status, Copied a to b"),
         "{screen}"
     );
 }

@@ -18,6 +18,9 @@ struct Stats {
     height_changes: usize,
     counters_displaced: usize,
     wrong_failures: usize,
+    hidden_calls: usize,
+    visible_links: usize,
+    repeated_verbs: usize,
 }
 
 #[derive(Default)]
@@ -62,6 +65,30 @@ fn check_frame(
     let suffix = brief.suffix(fitted.hidden);
     stats.wrong_failures += usize::from(brief.failed > 0 && !label.ends_with(&suffix));
     let prefix = label.strip_suffix(&suffix).expect("missing counters");
+    stats.hidden_calls += fitted.hidden;
+    stats.visible_links += fitted.line.hyperlinks.len();
+    // Count repeated action words in the actual heading without saving its contents.
+    let mut verbs = HashSet::new();
+    for clause in prefix.trim_start_matches("▸ ").split(", ") {
+        if let Some(word) = clause.split_whitespace().next()
+            && matches!(
+                word,
+                "Read"
+                    | "Listed"
+                    | "Viewed"
+                    | "Checked"
+                    | "Ran"
+                    | "Called"
+                    | "Created"
+                    | "Removed"
+                    | "Searched"
+                    | "Compared"
+            )
+            && !verbs.insert(word)
+        {
+            stats.repeated_verbs += 1;
+        }
+    }
     if previous.anchor == anchor && previous.hidden > 0 {
         stats.transitions += usize::from(matches!(
             (previous.hidden, fitted.hidden),

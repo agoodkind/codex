@@ -1,10 +1,10 @@
 ---
 source: tui/src/transcript_view/layout_tests.rs
-assertion_line: 488
+assertion_line: 490
 expression: "format!(\"Collapsed inspection / generated output\\n{collapsed}\\nGraphics: {collapsed_areas:?}\\n\\nExpanded inspection / generated output\\n{}\\nGraphics: {expanded_areas:?}\",\nframe(&buf))"
 ---
 Collapsed inspection / generated output
-    ▸ Viewed image /workspace/artifact.png
+    ▸ Viewed artifact.png
 
 • Here is the image.
 

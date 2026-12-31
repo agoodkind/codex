@@ -209,6 +209,18 @@ pub(crate) struct ViewImageHistoryCell {
 }
 
 impl ViewImageHistoryCell {
+    // [ag] Keep the original image destination when shortening the transcript heading.
+    pub(crate) fn brief_label(&self) -> HyperlinkLine {
+        let mut line = HyperlinkLine::default();
+        let start = line.width();
+        let name = self.filename.rsplit(['/', '\\']).next().unwrap_or_default();
+        line.push_span(name.replace(char::is_control, " ").bold(), None);
+        if let Some(link) = &self.link {
+            line.hyperlinks.push(link.with_columns(start..line.width()));
+        }
+        line
+    }
+
     pub(crate) fn link_local_image(&mut self) {
         let start = "Viewed image ".len();
         let end = start + crate::width::display_width(&self.path_label);

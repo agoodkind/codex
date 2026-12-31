@@ -3,24 +3,43 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
     let (op, args) = args.split_first()?;
     Some(match *op {
         "status" => read("checked working tree status"),
+        "diff"
+            if args
+                .iter()
+                .take_while(|arg| **arg != "--")
+                .any(|arg| *arg == "--check") =>
+        {
+            whitespace(args)
+        }
+        "ls-tree" => {
+            let ["-r", rev, "--", paths @ ..] = args else {
+                return None;
+            };
+            if !identifier(rev)
+                || rev.starts_with('-')
+                || paths.is_empty()
+                || !paths.iter().all(|path| identifier(path))
+            {
+                return None;
+            }
+            read("checked")
+                .name(&path_count(paths))
+                .text(" at ")
+                .name(rev)
+        }
         "diff" if matches!(args, [range] if range.ends_with("...HEAD") && identifier(range)) => {
             read("viewed changes")
                 .shortened(read("compared HEAD with").name(args[0].trim_end_matches("...HEAD")))
         }
-        "diff" if matches!(args, ["--", path] | ["--check" | "--stat", "--", path] if identifier(path)) =>
-        {
+        "diff" if matches!(args, ["--", path] | ["--stat", "--", path] if identifier(path)) => {
             let name = args.last()?.rsplit('/').next()?;
             match args[0] {
-                "--check" => read("checked for whitespace errors")
-                    .shortened(read("checked").name(name).text(" whitespace")),
                 "--stat" => read("viewed change statistics")
                     .shortened(read("summarized").name(name).text(" changes")),
                 _ => read("viewed changes").shortened(read("diffed").name(name)),
             }
         }
-        "diff" => read(if args.contains(&"--check") {
-            "checked for whitespace errors"
-        } else if args.contains(&"--stat") {
+        "diff" => read(if args.contains(&"--stat") {
             "viewed change statistics"
         } else if args.contains(&"--name-only") {
             "listed changed files"
@@ -102,4 +121,50 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
         "merge-base" => read("checked common ancestry"),
         _ => return None,
     })
+}
+
+fn path_count(paths: &[&str]) -> String {
+    match paths {
+        [path] => path.to_string(),
+        _ => format!("{} paths", paths.len()),
+    }
+}
+
+// Keep revisions and pathspecs distinct. The separator can put both in one command.
+fn whitespace(args: &[&str]) -> Outcome {
+    let detail = read("checked for whitespace errors");
+    let split = args
+        .iter()
+        .position(|arg| *arg == "--")
+        .unwrap_or(args.len());
+    let paths = args.get(split + 1..).unwrap_or_default();
+    let mut revisions = Vec::new();
+    let mut staged = false;
+    for &arg in &args[..split] {
+        match arg {
+            "--cached" | "--staged" => staged = true,
+            "--check" | "--no-color" | "--no-ext-diff" => {}
+            _ if !arg.starts_with('-') && identifier(arg) => revisions.push(arg),
+            _ => return detail,
+        }
+    }
+    if revisions.len() > 2 || paths.iter().any(|path| !identifier(path)) {
+        return detail;
+    }
+    let mut action = read(if staged {
+        "checked staged whitespace"
+    } else {
+        "checked whitespace"
+    });
+    if !revisions.is_empty() {
+        action = action.text("in ").name(&revisions.join(" "));
+    }
+    if !paths.is_empty() {
+        action = action
+            .text(if revisions.is_empty() { "in " } else { " for " })
+            .name(&path_count(paths));
+    } else if revisions.is_empty() && !staged {
+        action = read("checked unstaged whitespace");
+    }
+    action
 }
