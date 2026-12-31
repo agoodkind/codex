@@ -1,6 +1,17 @@
 //! [ag] Fork additions to `oauth`.
 
 use super::*;
+use codex_credential_policy::Mode;
+
+impl EnabledStoreMode {
+    pub(super) fn policy(self) -> Mode {
+        match self {
+            Self::Auto => Mode::Auto,
+            Self::File => Mode::File,
+            Self::Keyring => Mode::Keyring,
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) const FORK_KEYRING_SERVICE: &str = "agoodkind-codex MCP Credentials";

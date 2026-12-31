@@ -43,6 +43,7 @@ members = [
     "child-policy",
     "cli-replacement",
     "compaction-policy",
+    "credential-policy",
     "daemon-cutover",
     "daemon-lifecycle",
     "daemon-updates",
@@ -285,6 +286,7 @@ codex-chat-tools = { path = "chat-tools" }
 codex-child-policy = { path = "child-policy" }
 codex-cli-replacement = { path = "cli-replacement" }
 codex-compaction-policy = { path = "compaction-policy" }
+codex-credential-policy = { path = "credential-policy" }
 codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-lifecycle = { path = "daemon-lifecycle" }
 codex-daemon-updates = { path = "daemon-updates" }

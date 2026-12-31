@@ -3425,6 +3425,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-credential-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-daemon-cutover"
 version = "0.180.0"
 dependencies = [
@@ -5404,6 +5408,7 @@ dependencies = [
  "codex-api",
  "codex-build-info",
  "codex-config",
+ "codex-credential-policy",
  "codex-exec-server",
  "codex-http-client",
  "codex-http-headers-helper",
