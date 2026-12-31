@@ -794,7 +794,9 @@ The bot compares both sides of a Rust conflict with the previous release. It che
 
 Both import commands read [reviewed resolutions](resolutions/) from the integration base. An upstream change to this directory stops the import. Each import has a directory under its release version or the date of the OpenAI main import. The filenames mirror the Rust source paths.
 
-Some merges require edits outside Git's conflict markers. A whole-file record such as [resume_preparation.rs.file.json](resolutions/0.178.0/codex-rs/tui/src/app/resume_preparation.rs.file.json) identifies the three original files by their Git object IDs. Only an exact match on the path and all three files permits reuse. The resolver checks the result against the file in the recorded merge and verifies that it parses as Rust.
+Some merges require edits outside Git's conflict markers. A whole-file record such as [resume_preparation.rs.file.json](resolutions/0.178.0/codex-rs/tui/src/app/resume_preparation.rs.file.json) identifies the three original files by their Git object IDs. Only an exact match on the path and all three files permits reuse. The resolver checks the result against the file in the recorded merge. It also verifies that Rust files parse successfully.
+
+Only six keyboard shortcut picker snapshots qualify for whole-file reuse. The resolver leaves any other snapshot conflict for manual review. The required fork tests render the picker with snapshot updates disabled. A changed rendering or a missing snapshot check blocks the merge.
 
 Otherwise, the resolver tries the Rust rules and then the individual conflict records. For example, [lib.rs.001.json](resolutions/0.178.0/codex-rs/app-server/src/lib.rs.001.json) records the first conflict in the app server library for 0.178.0. Each array element preserves one source line and its original ending. Reuse requires an exact match on every conflict and its surrounding lines. The resolver leaves ambiguous matches for manual review.
 

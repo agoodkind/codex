@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_fast_mode_enabled.snap",
+  "base": "0d0c03582160ae163d1fc78432517e75f9cac650",
+  "fork": "c043a28a4f8838d55edce976548ec93d5b0dc600",
+  "upstream": "4cddcf19404b24e587a71785962f1c30e5077c66",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "6f087fccbd8095994531d8a637bda2e9f64124c2"
+}

@@ -1,0 +1,9 @@
+{
+  "snapshot": "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a",
+  "path": "codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_global_chord.snap",
+  "base": "f0d54b54347963823921a177d3183a81b8545de0",
+  "fork": "9aa346f242db60980ca5543906b56a4b74dfc16e",
+  "upstream": "d908a617adc72121884e01697f3fb2ea85648c4d",
+  "merged": "269e7772d6c87af8ddba5938b2bd9e2513266c5c",
+  "result": "8895f7cf862a9fc65f4c19047b1d4fc379534ac9"
+}
