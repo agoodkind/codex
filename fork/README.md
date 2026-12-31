@@ -724,7 +724,7 @@ When a terminal finds a newer release, it asks the background updater to install
 
 Codex displays local update warnings and installation results above the input box for one minute. Open **/status** to review the update details.
 
-When a new CLI passes its checks, a focused terminal shows **◉ Codex will restart in approximately 10 seconds · F6 to postpone** in accent blue above the composer. The countdown updates every second, even while the terminal reconnects to the daemon. Each terminal waits for its connection before restarting. The daemon updates independently. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
+When a new CLI passes its checks, a focused terminal shows **◉ Codex will restart to install updates in 10 seconds · F6 to postpone** in accent blue above the composer. The countdown updates every second, even while the terminal reconnects to the daemon. Each terminal waits for its connection before restarting. The daemon updates independently. Typing or pasting resets the countdown. Terminals that do not report focus use the same countdown. With `--no-daemon`, the new CLI starts on the next launch.
 
 When a terminal loses focus, the CLI skips the countdown for this update and later updates until focus returns. If focus returns before the restart, the countdown starts again. **F6** postpones the restart for 15 minutes even if the terminal loses focus. **Esc** still interrupts a running turn.
 

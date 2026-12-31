@@ -37,7 +37,7 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(start[0], "");
     assert_eq!(
         start[1],
-        "◉ Codex will restart in approximately 10 seconds · F6 to postpone"
+        "◉ Codex will restart to install updates in 10 seconds · F6 to postpone"
     );
     assert_eq!(colors, [crate::style::accent_color()]);
     assert!(start.join(" ").contains("Unsent draft"));
@@ -46,7 +46,7 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(last[0], "");
     assert_eq!(
         last[1..3].join(" "),
-        "◉ Codex will restart in approximately 1 second · F6 to postpone"
+        "◉ Codex will restart to install updates in 1 second · F6 to postpone"
     );
     let (waiting, _, _) = render(Some(RestartNotice::Waiting), 90, Some(&gap));
     assert_eq!(waiting[..2], ["", "◉ F6 to postpone update"]);
