@@ -651,18 +651,11 @@ fn interruption_event(saved: &InterruptedTurn, interrupted_at_ms: Option<u64>) -
         .upgrade
         .as_ref()
         .map(|_| codex_protocol::protocol::ErrorEvent {
-            message: match interrupted_at_ms {
-                Some(start) => {
-                    let elapsed =
-                        (chrono::Utc::now().timestamp_millis() as u64).saturating_sub(start);
-                    codex_app_server_transport::daemon_recovery::upgrade_interruption_message(
-                        elapsed,
-                    )
-                }
-                None => {
-                    codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION.to_owned()
-                }
-            },
+            message: codex_app_server_protocol::update_interruption::recorded_message(
+                codex_build_info::runtime_version(),
+                interrupted_at_ms,
+                chrono::Utc::now().timestamp_millis() as u64,
+            ),
             codex_error_info: None,
             misalignment: None,
         });

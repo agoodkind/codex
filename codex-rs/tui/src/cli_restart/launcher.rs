@@ -135,6 +135,18 @@ pub fn initialize() -> Result<()> {
         let _ = FAILED.set(path);
     }
     let mut session: Session = serde_json::from_slice(&read_frame(&socket)?)?;
+    if failed_candidate().is_none()
+        && session
+            .previous_version
+            .as_deref()
+            .is_some_and(|previous| previous != codex_build_info::runtime_version())
+    {
+        crate::fork_update::begin_restart(
+            session.thread,
+            session.interrupted_turn.clone(),
+            session.restart_started_ms,
+        );
+    }
     crate::dynamic_tools_mcp::restore_callers(std::mem::take(&mut session.task_tool_callers))?;
     if let Some(token) = session.task_tool_token {
         TASK_TOOL_TOKEN

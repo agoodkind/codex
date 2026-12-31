@@ -629,6 +629,8 @@ fn snapshot(
     };
     let session = Session {
         previous_version: Some(codex_build_info::runtime_version().to_owned()),
+        // Only the final snapshot that passes the input and focus checks starts a restart.
+        restart_started_ms: Some(chrono::Utc::now().timestamp_millis() as u64),
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         interrupted_turn: crate::fork_update::reconnecting_turn(thread),
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -777,17 +779,6 @@ pub(super) async fn restore(
             }
         }
     }
-    // [ag] A CLI-only restart has no aborted turn to replay. Rollback is not an update.
-    if session
-        .previous_version
-        .as_deref()
-        .is_some_and(|version| version != codex_build_info::runtime_version())
-        && crate::cli_restart::failed_candidate().is_none()
-        && !has_update_receipt(app, session.thread, session.interrupted_turn.as_deref()).await
-    {
-        app.chat_widget
-            .add_to_history(crate::history_cell::InterruptionNotice::updated());
-    }
     if session.voice_ended {
         app.chat_widget.add_info_message(
             "The CLI update ended the voice call. Start voice again to continue.".into(),
@@ -818,25 +809,6 @@ pub(super) async fn restore(
             .restore_restart_transcript(&view.transcript_cells, session.transcript);
     }
     Ok(())
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-async fn has_update_receipt(
-    app: &App,
-    thread: codex_protocol::ThreadId,
-    interrupted: Option<&str>,
-) -> bool {
-    let Some(id) = interrupted else {
-        return false;
-    };
-    let Some(channel) = app.threads.thread_event_channels.get(&thread) else {
-        return false;
-    };
-    let store = channel.store.lock().await;
-    store
-        .turns
-        .iter()
-        .any(|turn| turn.id == id && crate::history_cell::InterruptionNotice::is_update(turn))
 }
 
 // Temporary history belongs to the terminal. The server replies with its live turn.

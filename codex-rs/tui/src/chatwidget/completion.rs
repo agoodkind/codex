@@ -17,7 +17,13 @@ impl ChatWidget {
             .turn_lifecycle
             .rendered_completion_turn_ids
             .insert(turn.id.clone(), history_cell::CompletionBoundary::Timed);
-        (!matches!(previous, Some(history_cell::CompletionBoundary::Timed))).then_some(notice)
+        if matches!(previous, Some(history_cell::CompletionBoundary::Timed)) {
+            return None;
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        return crate::fork_update::server_notice(self.thread_id(), notice);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        Some(notice)
     }
 
     pub(crate) fn completion_cell(

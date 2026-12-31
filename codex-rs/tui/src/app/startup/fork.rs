@@ -47,6 +47,7 @@ pub(super) async fn restore(
 /// Checks for a new CLI and records the restart that ends the event loop.
 pub(super) struct RestartLoop {
     updates: Updates,
+    awaiting_input: bool,
     restart: Option<crate::cli_restart::Restart>,
 }
 
@@ -62,8 +63,23 @@ impl RestartLoop {
         }
         Ok(Self {
             updates,
+            awaiting_input: crate::cli_restart::resuming(),
             restart: None,
         })
+    }
+
+    pub(super) fn input_ready(&mut self, app: &mut App) {
+        if !std::mem::take(&mut self.awaiting_input) {
+            return;
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(notice) =
+            crate::fork_update::finish_restart(app.current_displayed_thread_id(), || {
+                chrono::Utc::now().timestamp_millis() as u64
+            })
+        {
+            app.chat_widget.add_to_history(notice);
+        }
     }
 
     pub(super) async fn tick(&mut self) {

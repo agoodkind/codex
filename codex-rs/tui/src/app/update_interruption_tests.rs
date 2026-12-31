@@ -92,7 +92,87 @@ fn ag_restart_defers_only_the_reconnecting_turn_until_completion() {
     );
     assert_eq!(
         InterruptionNotice::updated().display_lines(90)[0].to_string(),
-        "✓ Codex updated."
+        format!(
+            "✓ Codex updated to version {}.",
+            codex_build_info::runtime_version()
+        )
+    );
+}
+
+fn recorded_turn(id: &str, start: Option<u64>, end: u64) -> Turn {
+    let mut turn = turn(id, TurnStatus::Interrupted, &[]);
+    turn.error = Some(
+        codex_protocol::protocol::ErrorEvent {
+            message: codex_app_server_protocol::update_interruption::recorded_message(
+                "0.180.0+ag.86",
+                start,
+                end,
+            ),
+            codex_error_info: None,
+            misalignment: None,
+        }
+        .into(),
+    );
+    turn
+}
+
+#[test]
+fn ag_update_interruption_replays_the_recorded_version() {
+    use crate::history_cell::HistoryCell;
+    use crate::history_cell::InterruptionNotice;
+    let turn = recorded_turn("saved", Some(1000), 5000);
+    let error = turn.error.as_ref().unwrap();
+    assert_eq!(error.message, upgrade_interruption_message(4000));
+    let notice = InterruptionNotice::update(&turn).unwrap();
+    assert_eq!(
+        notice.display_lines(90)[0].to_string(),
+        "✓ Codex updated to version 0.180.0+ag.86 (took 4 seconds)."
+    );
+    for start in [None, Some(5001)] {
+        let notice = InterruptionNotice::update(&recorded_turn("saved", start, 5000)).unwrap();
+        assert_eq!(
+            notice.display_lines(90)[0].to_string(),
+            "✓ Codex updated to version 0.180.0+ag.86."
+        );
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn ag_update_interruption_counts_only_time_spent_waiting() {
+    use crate::fork_update;
+    use crate::history_cell::HistoryCell;
+    let (mut app, mut events, _) = crate::app::tests::make_test_app_with_channels().await;
+    let thread = ThreadId::new();
+    let session = crate::app::tests::test_thread_session(thread, app.config.cwd.to_path_buf());
+    app.configure_test_session_quiet(session);
+    let version = codex_build_info::runtime_version();
+    for (start, end, label) in [
+        (4000, 6000, "5 seconds"),
+        (2000, 4000, "4 seconds"),
+        (1000, 5000, "4 seconds"),
+        (0, 6000, "6 seconds"),
+        (20000, 22000, "6 seconds"),
+        (0, 2000, "5 seconds"),
+    ] {
+        let id = format!("{start}-{end}");
+        fork_update::begin_restart(thread, Some(id.clone()), Some(start));
+        let turn = recorded_turn(&id, Some(1000), 5000);
+        app.chat_widget
+            .replay_thread_turns(vec![turn], ReplayKind::ThreadSnapshot);
+        assert!(rows(&mut events).is_empty());
+        let notice = fork_update::finish_restart(Some(thread), || end).unwrap();
+        assert_eq!(
+            notice.display_lines(90)[0].to_string(),
+            format!("✓ Codex updated to version {version} (took {label}).")
+        );
+        assert!(fork_update::finish_restart(Some(thread), || end).is_none());
+    }
+    fork_update::begin_restart(thread, None, Some(15000));
+    let notice = fork_update::finish_restart(Some(thread), || 15430).unwrap();
+    assert_eq!(
+        notice.display_lines(90)[0].to_string(),
+        format!("✓ Codex updated to version {version} (took less than a second).")
     );
 }
 

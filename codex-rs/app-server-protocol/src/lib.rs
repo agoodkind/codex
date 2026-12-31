@@ -3,6 +3,8 @@ mod precomputed_exports;
 mod protocol;
 pub mod rpc;
 mod turn_metadata_extractors;
+// [ag] Preserve update metadata for live notifications and history.
+pub mod update_interruption;
 
 pub use experimental_api::*;
 pub use precomputed_exports::GenerateTsOptions;
