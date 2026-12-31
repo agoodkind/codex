@@ -295,17 +295,16 @@ fn ready_for_restart(candidate: &Path) -> Result<()> {
     install::check_config(candidate, &version, &home, &std::env::current_dir()?)
 }
 
-struct Inspected {
+#[derive(PartialEq, Eq)]
+struct Package {
     path: PathBuf,
-    version: String,
     #[cfg(target_os = "macos")]
     stamp: fixed::Stamp,
 }
 
 #[derive(Default)]
 struct Selection {
-    inspected: Option<Inspected>,
-    retry_at: Option<std::time::Instant>,
+    state: codex_cli_replacement::Selection<Package>,
 }
 
 impl Selection {
@@ -334,44 +333,32 @@ impl Selection {
         verify: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Option<PathBuf>> {
         let path = selected(root)?;
-        let retry = self.retry_at.is_some_and(|at| now >= at);
-        #[cfg(target_os = "macos")]
-        let stamp = fixed::Stamp::read(&path)?;
-        if let Some(prior) = &self.inspected
-            && prior.path == path
-            && !retry
-        {
-            #[cfg(target_os = "macos")]
-            if stamp == prior.stamp {
-                return Ok(None);
-            }
-            #[cfg(not(target_os = "macos"))]
-            return Ok(None);
-        }
-        let selected_version = read_version(&path)?;
-        let current = path == executable;
-        #[cfg(target_os = "macos")]
-        let current = current
-            && (!fixed::is_current(root, &path)
-                || selected_version == codex_build_info::runtime_version());
-        self.inspected = Some(Inspected {
+        let package = Package {
             path: path.clone(),
-            version: selected_version,
             #[cfg(target_os = "macos")]
-            stamp,
-        });
-        self.retry_at = None;
-        if current {
-            return Ok(None);
-        }
-        let result = verify(&path);
-        // [ag] Keep this terminal open and check again after someone edits the configuration.
-        if let Err(error) = &result
-            && error.downcast_ref::<install::ConfigRejected>().is_some()
-        {
-            self.retry_at = Some(now + install::INTERVAL);
-        }
-        result.map(|()| Some(path))
+            stamp: fixed::Stamp::read(&path)?,
+        };
+        let ready = self.state.inspect(
+            package,
+            now,
+            || read_version(&path),
+            |selected_version| {
+                #[cfg(target_os = "macos")]
+                if path == executable && fixed::is_current(root, &path) {
+                    return selected_version == codex_build_info::runtime_version();
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = selected_version;
+                path == executable
+            },
+            || verify(&path),
+            |error| {
+                error
+                    .is::<install::ConfigRejected>()
+                    .then_some(install::INTERVAL)
+            },
+        )?;
+        Ok(ready.then_some(path))
     }
 }
 
@@ -538,10 +525,7 @@ pub(crate) fn monitor(
                     }
                 }
                 let observed = server_release();
-                let chosen = selection
-                    .inspected
-                    .as_ref()
-                    .map(|package| package.version.as_str());
+                let chosen = selection.state.version();
                 let result = poll_health(&root, &executable, &mut cache_time, &notify);
                 if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
                     break;

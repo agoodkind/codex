@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-cli-replacement"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_cli_replacement"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

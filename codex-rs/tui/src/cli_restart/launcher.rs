@@ -9,6 +9,8 @@ use crate::fork_update::fixed;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
+use codex_cli_replacement::Reopened;
+use codex_cli_replacement::reopen;
 use std::io::Read;
 use std::io::Write;
 #[cfg(windows)]
@@ -280,21 +282,16 @@ fn launch(
 }
 
 // A failed client has already exited before we try the new server with the original draft.
-fn retry_after_socket_change<T>(alias: &Path, mut start: impl FnMut() -> Result<T>) -> Result<T> {
+fn retry_after_socket_change<T>(alias: &Path, start: impl FnMut() -> Result<T>) -> Result<T> {
     #[cfg(unix)]
     let identity = || std::fs::metadata(alias).map(|info| (info.dev(), info.ino()));
     #[cfg(not(unix))]
     let identity = || {
         std::fs::metadata(alias).map(|info| (info.len(), info.modified().ok(), info.created().ok()))
     };
-    let before = identity()?;
-    match start() {
-        Err(error) if identity().is_ok_and(|after| after != before) => {
-            tracing::info!(%error, "The daemon socket changed during CLI startup. Retrying the new server.");
-            start()
-        }
-        result => result,
-    }
+    codex_cli_replacement::retry_after_change(identity, start, |error| {
+        tracing::info!(%error, "The daemon socket changed during CLI startup. Retrying the new server.");
+    })
 }
 
 fn launch_once(
@@ -512,67 +509,6 @@ fn rejected_config(
         .ok()
 }
 
-enum Reopened<T> {
-    Candidate(T),
-    Previous(T, anyhow::Error),
-}
-
-#[derive(Debug)]
-struct ReopenFailures {
-    candidate: anyhow::Error,
-    previous: anyhow::Error,
-}
-
-// [ag] The configuration can change while the terminal switches versions. Try the
-// replacement again before closing a chat that the previous CLI cannot reopen.
-fn reopen<T>(
-    mut candidate: impl FnMut() -> Result<T>,
-    previous: impl FnOnce() -> Result<T>,
-) -> std::result::Result<Reopened<T>, ReopenFailures> {
-    let first = match candidate() {
-        Ok(started) => return Ok(Reopened::Candidate(started)),
-        Err(error) => error,
-    };
-    let previous = match previous() {
-        Ok(started) => return Ok(Reopened::Previous(started, first)),
-        Err(error) => error,
-    };
-    match candidate() {
-        Ok(started) => Ok(Reopened::Candidate(started)),
-        Err(candidate) => Err(ReopenFailures {
-            candidate,
-            previous,
-        }),
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn ag_restart_retries_the_replacement_after_both_versions_reject_the_config() {
-    // The configuration changes format after the replacement first reads it.
-    let mut attempts = 0;
-    let reopened = reopen(
-        || {
-            attempts += 1;
-            anyhow::ensure!(attempts > 1, "old format");
-            Ok("replacement")
-        },
-        || anyhow::bail!("new format"),
-    );
-    assert!(matches!(reopened, Ok(Reopened::Candidate("replacement"))));
-    let kept = reopen(|| anyhow::bail!("old format"), || Ok("previous"));
-    assert!(matches!(kept, Ok(Reopened::Previous("previous", _))));
-    let failed = reopen::<()>(
-        || anyhow::bail!("replacement failed"),
-        || anyhow::bail!("previous failed"),
-    );
-    let Err(failures) = failed else {
-        panic!("both versions failed")
-    };
-    assert_eq!(failures.candidate.to_string(), "replacement failed");
-    assert_eq!(failures.previous.to_string(), "previous failed");
-}
-
 fn supervise(first: Restart) -> Result<()> {
     let mut previous = EXECUTABLE
         .get()
@@ -585,7 +521,7 @@ fn supervise(first: Restart) -> Result<()> {
         let attempt = std::cell::OnceCell::new();
         let restored = std::cell::Cell::new(false);
         let screen = std::cell::Cell::new(next.keep_screen);
-        let started = reopen(
+        let started = reopen::<_, anyhow::Error>(
             || {
                 #[cfg(target_os = "macos")]
                 let stamp = fixed::Stamp::read(&next.candidate)?;

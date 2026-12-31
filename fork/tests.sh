@@ -22,6 +22,8 @@ readonly BUILD_ARGS=(
     -p codex-utils-cli
     -p codex-config
     -p codex-tui
+    -p codex-cli-replacement
+    -p codex-daemon-cutover
     -p codex-daemon-updates
     -p codex-image-preview
     -p codex-offline-input
@@ -31,6 +33,7 @@ readonly BUILD_ARGS=(
     -p codex-push-policy
     -p codex-release-policy
     -p codex-release-status
+    -p codex-restart-policy
     -p codex-settings
     -p codex-status-format
     -p codex-terminal-resume

@@ -39,6 +39,8 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "cli-replacement",
+    "daemon-cutover",
     "daemon-updates",
     "image-preview",
     "offline-input",
@@ -48,6 +50,7 @@ members = [
     "push-policy",
     "release-policy",
     "release-status",
+    "restart-policy",
     "settings",
     "status-format",
     "terminal-resume",
@@ -250,6 +253,8 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-cli-replacement = { path = "cli-replacement" }
+codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-updates = { path = "daemon-updates" }
 codex-image-preview = { path = "image-preview" }
 codex-offline-input = { path = "offline-input" }
@@ -259,6 +264,7 @@ codex-push-links = { path = "push-links" }
 codex-push-policy = { path = "push-policy" }
 codex-release-policy = { path = "release-policy" }
 codex-release-status = { path = "release-status" }
+codex-restart-policy = { path = "restart-policy" }
 codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }
 codex-terminal-resume = { path = "terminal-resume" }

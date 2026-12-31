@@ -96,7 +96,12 @@ pub fn recovery_source(home: &Path) -> Result<Option<RecoverySource>> {
     let Some(record) = Journal::read_path(&journal_path(home))? else {
         return Ok(None);
     };
-    if record.phase != Phase::Restarting || record.successor_pid != std::process::id() {
+    if !record.phase.is_recovery_reader(
+        record.recoverable,
+        record.source_pid,
+        record.successor_pid,
+        std::process::id(),
+    ) {
         return Ok(None);
     }
     let Some(key) = record.writer_key() else {
@@ -115,11 +120,7 @@ pub(crate) fn replacement(home: &Path, selected: &str) -> Result<Option<String>>
         return Ok(None);
     };
     let suffix = format!("-{}", super::TARGET);
-    if journal.successor_pid == 0
-        || !matches!(
-            journal.phase,
-            Phase::Routing | Phase::Restarting | Phase::Promoted
-        )
+    if !journal.phase.shows_replacement(journal.successor_pid)
         || journal.original.strip_suffix(&suffix) != Some(selected)
     {
         return Ok(None);
@@ -134,13 +135,6 @@ pub(crate) fn replacement(home: &Path, selected: &str) -> Result<Option<String>>
 
 impl Journal {
     fn writer_key(&self) -> Option<&str> {
-        if !self.recoverable
-            || self.source_pid == 0
-            || self.successor_pid == 0
-            || self.source_pid == self.successor_pid
-        {
-            return None;
-        }
         self.offline_key
             .as_deref()
             .filter(|key| blake3::Hash::from_hex(key.as_bytes()).is_ok())

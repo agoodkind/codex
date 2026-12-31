@@ -873,6 +873,8 @@ The terminal UI also calls separate crates for transcript formatting, status dis
 
 Core filters inherited provider history in a separate crate. The app server calls separate crates to select recent messages for chat titles and to decide when to recover a turn. The turn evidence crate selects and redacts observations before the server saves them. The release policy crate checks build reports and selects the update notice. Separate formatters supply the text, local timestamps and terminal colors. The daemon separates update policy from downloading, verifying and installing packages.
 
+The terminal UI supplies focus changes and keystrokes to the restart countdown. The launcher and monitor supply file identities and verification results to the CLI replacement policy. The daemon uses the handoff phase to choose whether to retry, continue promotion or roll back. It retains control of processes and the recovery journal.
+
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
 An ARM64 call instruction can jump at most 128 MB, and the macOS executable contains more code than that. LLD adds small jumps called thunks for the longer calls. The release workflow sets `--slop_scale` to reserve more room for thunks. With LLD's default, the link can fail with `thunk range overrun`.
@@ -1020,10 +1022,12 @@ Fork Rust tests:
 | [Daemon chat tools end-to-end](../codex-rs/app-server/tests/suite/v2/ag_daemon_chat_tools.rs) | `ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tools`, `ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy`, `ag_daemon_chat_tools_create_fork_rename_archive_list_and_wait` |
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits` |
 | [Update notice spacing and draft restoration](../codex-rs/tui/src/chatwidget/rendering/update_notice/tests.rs) | `ag_restart_countdown_replaces_the_composer_only_during_restart`, `ag_update_result_expires_beside_the_background_terminal_count` |
+| [Restart timing](../codex-rs/restart-policy/src/tests.rs) | The tests check the final millisecond and repeated postponement. |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Input during restart](../codex-rs/tui/src/tui/event_stream.rs) | `ag_background_restart_defers_for_pending_paste_and_focus` |
 | [Find during restart](../codex-rs/tui/src/transcript_view/search_tests.rs) | `ag_background_restart_restores_find_after_history_changes` |
-| [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change`, `ag_restart_retries_the_replacement_after_both_versions_reject_the_config` |
+| [Replacement startup](../codex-rs/tui/src/cli_restart/launcher.rs) | `ag_background_restart_retries_failed_start_only_on_socket_change` |
+| [CLI replacement](../codex-rs/cli-replacement/src/tests.rs) | The tests cover version read errors, configuration retries and reopening the previous CLI. |
 | [Drafts and queues](../codex-rs/tui/src/chatwidget/cli_restart.rs) | `ag_cli_restart_preserves_draft_and_recreates_pasted_images`, `ag_cli_restart_keeps_command_order_and_unconfirmed_receipts`, `ag_cli_restart_restores_a_parked_threads_draft_and_queue`, `ag_cli_restart_keeps_in_flight_input_and_defers_oversized_pastes`, `ag_cli_restart_preserves_a_parked_answer_without_submitting_it` |
 | [Pending approvals](../codex-rs/tui/src/bottom_pane/tests/fork_tests.rs) | `ag_cli_restart_allows_replayed_approval_choices` |
 | [New chat persistence](../codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs) | `ag_cli_restart_saves_a_chat_before_its_first_prompt` |
@@ -1056,7 +1060,8 @@ Fork Rust tests:
 | [Shared GitHub requests](../codex-rs/app-server-daemon/src/fork_release/shared/tests.rs) | `ag_terminals_and_daemon_share_one_manifest_per_minute`, `ag_failed_checks_share_retry_after_and_recover`, `ag_interrupted_check_releases_lock_but_preserves_attempt` |
 | [Release requests](../codex-rs/app-server-daemon/src/fork_release/request_failure.rs) | `ag_release_check_classifies_transport_errors`, `ag_release_check_honors_retry_after`, `ag_release_check_rejects_invalid_retry_after` |
 | [Release checks](../codex-rs/app-server-daemon/src/update_loop/check_tests.rs) | `ag_fork_schedule_respects_custom_intervals_and_disabled_updates`, `ag_manifest_timeout_backs_off_and_recovers_once`, `ag_only_transient_manifest_failures_schedule_early_checks`, `ag_release_rate_limit_survives_restart`, `ag_thousand_failed_checks_bound_state_and_log_volume`, `ag_release_retry_survives_restart_and_manual_failure` |
-| [Daemon update policy](../codex-rs/daemon-updates/src/tests.rs) | The tests verify revision selection, manifest targets and recovery after failed promotion. |
+| [Daemon update policy](../codex-rs/daemon-updates/src/tests.rs) | The tests verify revision selection and manifest targets. |
+| [Daemon handoff phases](../codex-rs/daemon-cutover/src/tests.rs) | The tests check which process can recover a chat and when to retry or reverse a failed handoff. |
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
 | [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest`, `ag_handoff_rejects_a_retargeted_previous_path_before_confirmation` |
 | [Updater scheduling](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures`, `ag_manual_update_can_run_during_manifest_backoff`, `background_request_advances_first_check_and_coalesces_launches` |
