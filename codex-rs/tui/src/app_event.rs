@@ -1015,6 +1015,12 @@ pub(crate) enum AppEvent {
     /// Permanently delete the current active main thread and return to the command center.
     DeleteCurrentThread,
 
+    // [ag] A delayed continuation must still target its original side chat.
+    ContinueSideChat {
+        source: ThreadId,
+        name: Option<String>,
+    },
+
     /// Fork the current session into a new thread, optionally assigning it a name.
     ForkCurrentSession {
         name: Option<String>,

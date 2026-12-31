@@ -281,11 +281,8 @@ impl ChatWidget {
         cmd: SlashCommand,
         source: SlashCommandDispatchSource,
     ) -> bool {
-        // [ag] Close the running side chat only after the new main chat opens.
-        if source == SlashCommandDispatchSource::Live
-            && cmd == SlashCommand::Continue
-            && self.side_conversation_active()
-        {
+        // [ag] The side chat waits for replies and queued messages before switching.
+        if cmd == SlashCommand::Continue && self.side_conversation_active() {
             return false;
         }
         if cmd.switches_session() {
@@ -513,7 +510,8 @@ impl ChatWidget {
             SlashCommand::Resume => {
                 self.app_event_tx.send(AppEvent::OpenResumePicker);
             }
-            SlashCommand::Fork | SlashCommand::Continue => {
+            SlashCommand::Continue => self.continue_side_chat(None),
+            SlashCommand::Fork => {
                 self.show_session_checkout_picker(ManagedWorktreeMode::Fork, /*name*/ None);
             }
             SlashCommand::Worktree => {
@@ -1172,7 +1170,8 @@ impl ChatWidget {
                     name: Some(trimmed.to_string()),
                 });
             }
-            SlashCommand::Fork | SlashCommand::Continue if !trimmed.is_empty() => {
+            SlashCommand::Continue => self.continue_side_chat(Some(trimmed.to_owned())),
+            SlashCommand::Fork if !trimmed.is_empty() => {
                 self.show_session_checkout_picker(
                     ManagedWorktreeMode::Fork,
                     Some(trimmed.to_string()),

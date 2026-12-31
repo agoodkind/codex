@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod continuation;
+
 impl ChatWidget {
     pub(crate) fn fork_command_label(&self) -> &'static str {
         if self.side_conversation_active() {
@@ -52,6 +54,7 @@ impl ChatWidget {
 /// Fork state in a chat widget: provider details, MCP commands, usage, and side chat storage.
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
+    continuation: continuation::State,
     pub(super) mcp_menu: super::mcp_menu::Menu,
     pub(crate) previews: crate::app::image_previews::Viewer,
     pub(super) offline: offline::Offline,

@@ -370,11 +370,22 @@ Ask the side chat to send a specific message, for example, “Let the main chat 
 
 ## Continue a side chat in its own saved session
 
-When the new session opens, Codex closes the original side tab without asking. It stops any reply in progress in that tab and discards unsent input, including queued messages. A saved side chat remains available under **Side chats**. A temporary side chat closes permanently.
+1. Enter `/continue` in a side chat. To give the session a title, enter `/continue Release notes`.
+2. Let Codex finish the reply and queued messages. Enter `/continue` again to cancel the wait and keep working in the side chat.
+3. Continue in the new tab or window. Once Codex confirms that the new session accepts input, it closes the original side tab and returns to the parent chat. The parent keeps working independently.
 
-1. In a side chat, enter `/continue` or give the new session a title with `/continue Release notes`.
-2. Continue in the new session in the same terminal. Codex saves the conversation even when the side chat was temporary. The transcript includes the parent conversation up to the moment the side chat started, followed by the side chat messages. The new session uses the side chat’s model, reasoning effort, working directory, and permissions.
-3. To return to the original main chat, press **←** at an empty prompt or enter `/agents`. Select the original chat and press **Enter**. Work in that chat continues independently.
+Codex saves the session even if the side chat was temporary. It includes the parent conversation up to the start of the side chat and the messages from the side chat. It keeps the model, reasoning effort, working directory, and permissions. A saved side chat remains available under **Side chats**. A temporary side chat closes permanently.
+
+| Terminal | Where the session opens |
+| --- | --- |
+| tmux or Zellij | Codex opens a window or tab in the current multiplexer session. |
+| Rex, WezTerm, or kitty | Codex requests a new tab. Kitty requires remote control. |
+| Ghostty or iTerm2 on macOS | Codex opens a tab when it can identify the source window. Otherwise it opens a window. |
+| Apple Terminal or Windows Terminal | Codex opens a new window. |
+
+A detected multiplexer takes priority over the terminal application. For unsupported terminals and remote workspaces, Codex opens the session in place. Press **←** at an empty prompt to select the original chat again.
+
+If a launcher rejects the request, Codex explains the failure and opens the session in place. If Codex cannot confirm that the new session opened, it keeps the side chat open. Check the destination first. If necessary, run the displayed `codex resume` command.
 
 In a side chat, `/fork` displays a reminder to use `/continue` and leaves the tab open. Main chats still use `/fork`.
 
@@ -847,6 +858,7 @@ Fork Rust tests:
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat sessions | `ag_session_command_matches_the_active_chat`, `ag_queued_side_chat_fork_with_title_shows_continue_hint`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
+| Terminal launch | `ag_terminal_launch_uses_the_source_and_keeps_paths_intact`, `ag_unknown_terminal_stays_in_place`, `ag_only_the_requested_session_confirms_startup`, `ag_failed_launcher_and_missing_confirmation_have_distinct_outcomes` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_remembers_effort_for_each_provider_and_model` |
 | [Subagent runtime](../codex-rs/core/tests/suite/unified_agent_tests.rs) | `ag_new_chat_tools`, `ag_resume_preserves_v3_tools`, `ag_legacy_chat_restores_named_worker_on_second_resume` |
 | [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection`, `ag_subagent_model_saves_each_rule_and_restores_automatic` |
