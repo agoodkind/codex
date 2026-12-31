@@ -1,6 +1,23 @@
 //! [ag] Fork state in a chat widget: provider details, MCP commands, usage, and side chat storage.
 
 use super::*;
+use crate::bottom_pane::ComposerRenderOptions;
+use crate::render::renderable::FlexRenderable;
+use crate::render::renderable::RenderableItem;
+
+impl<'a> ComposerRenderOptions<'a> {
+    /// Inline chat already reserves a row above the pane. Full-screen chat
+    /// puts the shared hint below activity, so separate the whole block here.
+    pub(super) fn separate_from_transcript(self, pane: RenderableItem<'a>) -> RenderableItem<'a> {
+        if self.composer_gap.is_none() {
+            return pane;
+        }
+        let mut column = FlexRenderable::new();
+        column.push(1, RenderableItem::Owned("".into()));
+        column.push(0, pane);
+        RenderableItem::Owned(Box::new(column))
+    }
+}
 
 mod continuation;
 

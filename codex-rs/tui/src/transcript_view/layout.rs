@@ -397,6 +397,7 @@ impl TranscriptView {
         let mode = self.mode;
         let mut presentation = self.content_presentation(cell.as_ref(), full_content, mode);
         let mut turn_header = None;
+        let mut tool_row = None;
         if !full_content && let Some(row) = self.turn_row(cells, index) {
             let ids = row.ids();
             presentation.expanded = self.disclosure.is_expanded(ids);
@@ -418,16 +419,7 @@ impl TranscriptView {
                     if presentation.expanded && self.snapshot().is_none() {
                         self.disclosure.expanded.extend(ids.iter().cloned());
                     }
-                    return Some(self.cache.get(cell, width, presentation, || {
-                        row.layout(
-                            width,
-                            presentation.expanded,
-                            Some(cell.as_ref()),
-                            Vec::new(),
-                            presentation.bidi_layout,
-                            &self.disclosure.expanded,
-                        )
-                    }));
+                    tool_row = Some(row);
                 }
                 _ => return Some(Arc::new(TextLayout::new(Vec::new(), width))),
             }
@@ -437,7 +429,8 @@ impl TranscriptView {
             .keymap
             .primary_hint(KeymapContext::Global, "open_transcript");
         let dot_cell_size = self.cache.cell_size();
-        let shares_prompt_background = is_rich_user_prompt(cell.as_ref(), mode)
+        let follows_prompt = (is_rich_user_prompt(cell.as_ref(), mode)
+            || matches!(tool_row, Some(turn_details::TurnRow::Tools(_))))
             && (0..index)
                 .rev()
                 .find(|&previous_index| {
@@ -468,6 +461,21 @@ impl TranscriptView {
                         })
                 })
                 .is_some_and(|previous| is_rich_user_prompt(cells[previous].as_ref(), mode));
+        if let Some(row) = tool_row {
+            // Keep tools compact under commentary and separate the group from a shaded prompt.
+            presentation.separated = follows_prompt;
+            return Some(self.cache.get(cell, width, presentation, || {
+                row.layout(
+                    width,
+                    presentation.expanded,
+                    Some(cell.as_ref()),
+                    Vec::new(),
+                    presentation.bidi_layout,
+                    &self.disclosure.expanded,
+                )
+            }));
+        }
+        let shares_prompt_background = follows_prompt;
         presentation.separated =
             index > 0 && !cell.is_stream_continuation() && !shares_prompt_background;
         presentation.shares_prompt_background = shares_prompt_background;
