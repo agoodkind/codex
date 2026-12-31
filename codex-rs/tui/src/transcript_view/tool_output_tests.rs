@@ -31,15 +31,33 @@ fn result(title: &str) -> CallToolResult {
 
 #[test]
 fn ag_tool_group_keeps_the_gap_after_a_prompt_when_the_call_finishes() {
+    check_tool_gap(prompt("Look up the issue"), 4);
+}
+
+#[test]
+fn ag_tool_group_keeps_the_gap_after_an_interruption() {
+    use crate::history_cell::InterruptionNotice;
+
+    for notice in [
+        InterruptionNotice::updated().include_restart(Some(0), 430),
+        InterruptionNotice::manual(None),
+    ] {
+        // Both notices wrap to two lines at 40 columns.
+        check_tool_gap(Arc::new(notice), 3);
+    }
+}
+
+fn check_tool_gap(previous: Arc<dyn HistoryCell>, expected_row: usize) {
     let mut view = TranscriptView::default();
-    let mut cells = vec![prompt("Look up the issue")];
+    let mut cells = vec![previous];
     let mut lookup = call("issue");
     let live = parked_screen(&mut view, &cells, Some(&lookup));
     let row = live
         .lines()
         .position(|line| line.contains("Calling"))
         .unwrap();
-    assert_eq!(row, 4, "{live}");
+    assert_eq!(row, expected_row, "{live}");
+    assert_eq!(live.lines().nth(row - 1), Some(""), "{live}");
 
     lookup.complete(Duration::ZERO, Ok(result("Visible result")));
     cells.push(Arc::new(lookup));
@@ -50,7 +68,7 @@ fn ag_tool_group_keeps_the_gap_after_a_prompt_when_the_call_finishes() {
         "{completed}"
     );
     assert!(view.toggle_disclosure_at(&cells, 4, row as u16));
-    let expanded = turn_screen(&mut view, &cells);
+    let expanded = parked_screen(&mut view, &cells, None);
     assert_eq!(
         expanded.lines().position(|line| line.contains("▾ Called")),
         Some(row),
