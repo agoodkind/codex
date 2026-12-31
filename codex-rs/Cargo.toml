@@ -57,6 +57,7 @@ members = [
     "push-policy",
     "question-policy",
     "reconnect-policy",
+    "recovery-policy",
     "release-policy",
     "release-status",
     "request-admission",
@@ -290,6 +291,7 @@ codex-push-links = { path = "push-links" }
 codex-push-policy = { path = "push-policy" }
 codex-question-policy = { path = "question-policy" }
 codex-reconnect-policy = { path = "reconnect-policy" }
+codex-recovery-policy = { path = "recovery-policy" }
 codex-release-policy = { path = "release-policy" }
 codex-release-status = { path = "release-status" }
 codex-request-admission = { path = "request-admission" }

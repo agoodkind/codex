@@ -9,6 +9,7 @@ use codex_core::CodexThread;
 use codex_core::ThreadConfigSnapshot;
 use codex_protocol::ThreadId;
 use codex_thread_store::PersistContext;
+use codex_turn_recovery::Checkpoint;
 use serde_json::json;
 
 #[path = "daemon_evidence.rs"]
@@ -27,8 +28,8 @@ impl TemporaryRestart {
         tokio::time::Instant::now() < self.until
     }
 
-    pub(super) fn accepts(&self, ticket: Option<uuid::Uuid>) -> bool {
-        self.active() && Some(self.ticket) == ticket
+    pub(super) fn active_ticket(&self) -> Option<uuid::Uuid> {
+        self.active().then_some(self.ticket)
     }
 }
 
@@ -43,11 +44,16 @@ impl ThreadRequestProcessor {
             return false;
         };
         let config = thread.config_snapshot().await;
-        if config.parent_thread_id.is_some() || config.session_source.is_non_root_agent() {
+        let Some(action) = Checkpoint::select(
+            config.parent_thread_id.is_some(),
+            config.session_source.is_non_root_agent(),
+            config.ephemeral,
+            temporary.is_some(),
+        ) else {
             return false;
-        }
-        if let Some(ticket) = temporary {
-            if !config.ephemeral || !self.thread_state_manager.has_subscribers(id).await {
+        };
+        if let (Checkpoint::ReserveTemporary, Some(ticket)) = (action, temporary) {
+            if !self.thread_state_manager.has_subscribers(id).await {
                 return false;
             }
             let pending = self.pending_thread_unloads.lock().await;
@@ -59,9 +65,6 @@ impl ThreadRequestProcessor {
                 until: tokio::time::Instant::now() + std::time::Duration::from_secs(300),
             });
             return true;
-        }
-        if config.ephemeral {
-            return false;
         }
         if let Err(error) = self
             .thread_store
@@ -110,9 +113,13 @@ impl ThreadRequestProcessor {
             return Ok(None);
         };
         let config = thread.config_snapshot().await;
-        if config.ephemeral
-            || config.parent_thread_id.is_some()
-            || config.session_source.is_non_root_agent()
+        if Checkpoint::select(
+            config.parent_thread_id.is_some(),
+            config.session_source.is_non_root_agent(),
+            config.ephemeral,
+            false,
+        )
+        .is_none()
         {
             return Ok(None);
         }

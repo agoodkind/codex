@@ -1045,6 +1045,7 @@ Fork Rust tests:
 | [CLI restart and reconnect](../codex-rs/tui/src/app/tests/update_resume_tests.rs) | `ag_cli_restart_remembers_only_working_saved_chats_on_the_local_daemon`, `ag_reconnect_requests_only_the_unfinished_turn` |
 | [Recovery from saved history](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_recovery_metadata_stays_on_the_original_turn_start`, `ag_recovery_requires_the_latest_unfinished_turn_with_its_own_input` |
 | [Daemon handoff](../codex-rs/handoff-policy/src/tests.rs) | The tests check inspection order, ownership and thread ID validation. |
+| [Resume decisions](../codex-rs/recovery-policy/src/tests.rs) | The tests cover exclusive resume, cleared effort, checkpoint eligibility and temporary tickets. |
 | [Turn recovery](../codex-rs/turn-recovery/src/tests.rs) | The tests verify previous writer identity, pending operations and interruption notices. |
 | [Question transfer](../codex-rs/question-policy/src/tests.rs) | The tests check which approvals and input requests can resume and when a legacy event would duplicate a question. |
 | [Turn suspension](../codex-rs/suspension-policy/src/tests.rs) | The tests check pending prompts, unread agent reports and child shutdown during an update. |

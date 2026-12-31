@@ -5246,6 +5246,10 @@ name = "codex-reconnect-policy"
 version = "0.180.0"
 
 [[package]]
+name = "codex-recovery-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-release-policy"
 version = "0.180.0"
 dependencies = [
@@ -6107,6 +6111,7 @@ dependencies = [
  "codex-exec-server",
  "codex-history",
  "codex-protocol",
+ "codex-recovery-policy",
  "codex-turn-evidence",
  "codex-utils-absolute-path",
  "pretty_assertions",

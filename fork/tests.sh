@@ -40,6 +40,7 @@ readonly BUILD_ARGS=(
     -p codex-push-policy
     -p codex-question-policy
     -p codex-reconnect-policy
+    -p codex-recovery-policy
     -p codex-release-policy
     -p codex-release-status
     -p codex-request-admission
