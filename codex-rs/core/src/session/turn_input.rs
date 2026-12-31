@@ -66,6 +66,8 @@ use tokio::sync::Mutex;
 
 #[path = "turn_input_agent.rs"]
 mod agent;
+// [ag] Separate recovery requests and user admission from automatic turns.
+mod fork;
 
 #[cfg(test)]
 #[path = "turn_input_tests.rs"]
@@ -126,14 +128,7 @@ impl PreparedTurnInputSettings {
         start_options: TurnStartOptions,
     ) -> CodexResult<Self> {
         let mut thread_settings = thread_settings.into();
-        let recovery_environment = thread_settings
-            .turn_extension_init
-            .as_mut()
-            .and_then(codex_extension_api::ExtensionDataInit::remove::<RecoveryEnvironment>);
-        if recovery_environment.is_some() {
-            // A migration supplies only this attachment. Never replace thread defaults.
-            thread_settings.turn_extension_init = None;
-        }
+        let recovery_environment = RecoveryEnvironment::take(&mut thread_settings);
         let thread_settings_update = if thread_settings.request
             == ThreadSettingsOverrides::default()
             && thread_settings.turn_extension_init.is_none()
@@ -242,9 +237,7 @@ impl PreparedTurnInputSettings {
             // cannot be renewed. A later steer must not reinterpret the recovered input.
             super::InputOrigin::UNKNOWN.record(&turn_context);
         }
-        if kind == TurnStartKind::User {
-            session.apply_plan_reentry_preference(&turn_context);
-        }
+        kind.apply_plan_reentry_preference(session, &turn_context);
         turn_context
             .turn_metadata_state
             .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
@@ -399,11 +392,7 @@ pub(super) async fn admit(
                 SubmittedTurnInput::ResponseItem(_)
                 | SubmittedTurnInput::AnnotatedResponseItem(_) => {
                     request.request.start.client_turn_id = None;
-                    // [ag] Identify the exact interrupted turn when recovering a local steer.
-                    if request.request.start.turn_trigger.as_deref() == Some("daemon_recovery") {
-                        request.request.start.client_turn_id =
-                            Some(format!("daemon_recovery:{expected_previous_turn_id}"));
-                    }
+                    fork::identify_recovery(&mut request.request.start, &expected_previous_turn_id);
                 }
                 SubmittedTurnInput::UserInput { content, .. } if content.is_empty() => {
                     request.request.start = session.agent_message_wake_options().await;
@@ -639,16 +628,7 @@ impl TurnOffer {
         let _admission = if is_delegated_input {
             None
         } else {
-            let admission = if matches!(&self.input, SubmittedTurnInput::UserInput { content, .. } if !content.is_empty())
-            {
-                session
-                    .services
-                    .extensions
-                    .admit_user_turn_start(session.thread_id)
-            } else {
-                session.services.extensions.admit_turn_start()
-            };
-            let Some(admission) = admission else {
+            let Some(admission) = self.admit_turn_start(session) else {
                 return Ok(TurnInputSubmission::NotSubmitted {
                     reason: NotSubmittedReason::ServerDraining,
                 });

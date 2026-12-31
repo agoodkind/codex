@@ -6,6 +6,13 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
+const RECOVERY_TRIGGER: &str = "daemon_recovery";
+
+/// A restored steer must identify the exact interrupted turn, even after repeated updates.
+pub fn recovery_client_turn_id(trigger: Option<&str>, previous_turn_id: &str) -> Option<String> {
+    (trigger == Some(RECOVERY_TRIGGER)).then(|| format!("{RECOVERY_TRIGGER}:{previous_turn_id}"))
+}
+
 #[derive(Debug, Default)]
 pub struct LocalUpdateReceipts {
     pub confirmed: HashSet<String>,
@@ -102,7 +109,8 @@ fn active_continuation(latest: &[Turn]) -> Option<(&str, &str)> {
     let source = active
         .client_turn_id
         .as_deref()?
-        .strip_prefix("daemon_recovery:")?;
+        .strip_prefix(RECOVERY_TRIGGER)?
+        .strip_prefix(':')?;
     let root = active.root_turn_id.as_deref()?;
     (matches!(active.state, TurnState::Running)
         && !active.id.is_empty()

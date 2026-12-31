@@ -3217,6 +3217,7 @@ dependencies = [
  "codex-tools",
  "codex-turn-milestones",
  "codex-turn-stream",
+ "codex-update-receipts",
  "codex-user-input",
  "codex-utils-absolute-path",
  "codex-utils-audio",

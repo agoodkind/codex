@@ -1,5 +1,4 @@
 use crate::unified_exec::output::CapturedStream;
-use codex_protocol::launch_environment::ShellEnvironment;
 use rand::Rng;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -93,6 +92,8 @@ use codex_tools::ToolName;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
+
+mod launch; // [ag]
 
 const UNIFIED_EXEC_ENV: [(&str, &str); 10] = [
     ("NO_COLOR", "1"),
@@ -199,12 +200,8 @@ fn exec_server_env_for_request(
     HashMap<String, String>,
 ) {
     if let Some(exec_server_env_config) = &request.exec_server_env_config {
-        // [ag] Prevent executor inheritance from restoring variables a terminal removed.
         let Some(local_policy_env) = &exec_server_env_config.local_policy_env else {
-            let mut policy = exec_server_env_config.policy.clone();
-            policy.inherit = codex_protocol::config_types::ShellEnvironmentPolicyInherit::None;
-            policy.r#set.clear();
-            return (Some(policy), request.env().clone());
+            return launch::complete_exports(&exec_server_env_config.policy, request.env());
         };
         let mut env = env_overlay_for_exec_server(request.env(), local_policy_env);
         if request.exec_server_shell_snapshot.is_some()
@@ -1598,12 +1595,7 @@ impl UnifiedExecProcessManager {
     ) -> Result<(UnifiedExecAttempt, Option<DeferredNetworkApproval>), UnifiedExecError> {
         let prepared = &request.prepared;
         let shell_environment_policy = prepared.turn_environment.shell_environment_policy();
-        // [ag] Remote executors retain their own inheritance policy. Local executors
-        // receive complete exports so missing variables stay unset.
-        let launch = &context.step_context.turn.launch_environment;
-        let managed_local =
-            launch.is_managed() && !prepared.turn_environment.environment().is_remote();
-        let local_policy_env = launch.shell_env(shell_environment_policy, None);
+        let (local_policy_env, exports) = launch::environment(prepared, context);
         let mut env = local_policy_env.clone();
         #[cfg(windows)]
         env.retain(|name, _| !name.eq_ignore_ascii_case(CODEX_THREAD_ID_ENV_VAR));
@@ -1622,7 +1614,7 @@ impl UnifiedExecProcessManager {
         strip_output_env(&mut explicit_env_overrides);
         let exec_server_env_config = ExecServerEnvConfig {
             policy: exec_env_policy_from_shell_policy(shell_environment_policy),
-            local_policy_env: (!managed_local).then_some(local_policy_env),
+            local_policy_env: exports.overlay_base(local_policy_env),
         };
         let shell_snapshot = shell_snapshot_request(prepared, context);
         let mut orchestrator = ToolOrchestrator::new();

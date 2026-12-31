@@ -1073,6 +1073,7 @@ Fork Rust tests:
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Provider credentials](../codex-rs/model-provider/tests/provider_environment.rs) | `ag_provider_uses_launch_credentials_for_models_and_inference` |
 | [Turn isolation](../codex-rs/launch-environment/src/tests.rs) | `ag_active_tasks_keep_their_environment_across_launches`, `ag_launch_merges_exports_and_protects_only_credentials`, `ag_new_launch_replaces_exports_only_for_future_turns` |
+| [Shell environments](../codex-rs/launch-environment/src/shell/tests.rs) | The tests check local and remote variable inheritance and when a shell snapshot requires a sandbox. |
 | [Environment transfer](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_update_requires_confirmation_when_source_can_mirror_exports` |
 | Provider login commands | `ag_command_auth_tracks_launch_output_and_keeps_active_turns` |
 | Cloud providers | `ag_container_credentials_follow_each_turn`, `ag_aws_sdk_uses_launch_keys_and_resolves_profiles_after_removal`, `ag_bedrock_selects_the_turn_bearer_and_region`, `ag_export_keeps_each_turn_aws_session`, `ag_vertex_routes_with_the_turn_project_and_location` |
@@ -1117,7 +1118,7 @@ Fork Rust tests:
 | [Pending agent messages](../codex-rs/core/src/session/input_queue/tests/fork.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |
 | [Server notifications](../codex-rs/app-server/src/outgoing_message.rs) | `ag_managed_server_announces_thread_owner_and_suppresses_retirement_close` |
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
-| [Receipt decisions](../codex-rs/update-receipts/src/tests.rs) | The tests cover ambiguous history and partial confirmations. |
+| [Receipt decisions](../codex-rs/update-receipts/src/tests.rs) | The tests cover ambiguous history, partial confirmations and the interrupted turn ID on a recovery request. |
 | [Delivery checks](../codex-rs/tui/src/app_server_session/update_receipts_tests.rs) | `ag_local_update_scans_queue_and_settled_turns_by_id`, `ag_local_update_does_not_steer_an_unrelated_turn`, `ag_local_update_start_requires_idle_and_complete_history` |
 | [Input dispatch](../codex-rs/input-dispatch/src/tests.rs) | The tests check which messages can transfer to a retiring server. |
 | [Submission routing](../codex-rs/input-dispatch/src/submission/tests.rs) | Retries keep the original turn ID. Answers still require workspace verification. |
