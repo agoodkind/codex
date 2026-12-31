@@ -465,9 +465,10 @@ pub struct TurnError {
 
 impl From<codex_protocol::protocol::ErrorEvent> for TurnError {
     fn from(error: codex_protocol::protocol::ErrorEvent) -> Self {
-        let additional_details = None;
+        let (message, additional_details) =
+            crate::update_interruption::split_details(error.message);
         Self {
-            message: error.message,
+            message,
             codex_error_info: error.codex_error_info.map(Into::into),
             additional_details,
             misalignment: error.misalignment.map(Into::into),

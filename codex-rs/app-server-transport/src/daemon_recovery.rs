@@ -9,25 +9,10 @@ use codex_utils_path::write_atomically;
 use serde::Deserialize;
 use serde::Serialize;
 
-// [ag] Both live and replayed interruptions use the same saved explanation.
-pub const UPGRADE_INTERRUPTION: &str =
-    "Codex interrupted this turn to update the background server.";
-
-// [ag] Save the elapsed time with the interruption so older history can replay it.
-const DURATION_PREFIX: &str = " Interruption duration: ";
-
-pub fn upgrade_interruption_message(elapsed_ms: u64) -> String {
-    format!("{UPGRADE_INTERRUPTION}{DURATION_PREFIX}{elapsed_ms} ms.")
-}
-
-pub fn upgrade_interruption_ms(message: &str) -> Option<u64> {
-    message
-        .strip_prefix(UPGRADE_INTERRUPTION)?
-        .strip_prefix(DURATION_PREFIX)?
-        .strip_suffix(" ms.")?
-        .parse()
-        .ok()
-}
+// [ag] Keep the transport API available to existing callers.
+pub use codex_app_server_protocol::update_interruption::UPGRADE_INTERRUPTION;
+pub use codex_app_server_protocol::update_interruption::upgrade_interruption_message;
+pub use codex_app_server_protocol::update_interruption::upgrade_interruption_ms;
 
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RecoverySnapshot {

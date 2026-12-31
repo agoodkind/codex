@@ -1,6 +1,7 @@
 //! [ag] The daemon can resume work before this terminal restarts.
 
 use crate::cli_restart::RestartNotice;
+use crate::history_cell::InterruptionNotice;
 use codex_protocol::ThreadId;
 use std::collections::HashMap;
 #[cfg(not(test))]
@@ -11,6 +12,65 @@ struct State {
     notice: Option<RestartNotice>,
     pending: bool,
     turns: HashMap<ThreadId, String>,
+    restart: Option<Restart>,
+}
+
+struct Restart {
+    thread: ThreadId,
+    turn: Option<String>,
+    started_ms: Option<u64>,
+    finished_ms: Option<u64>,
+    receipt: Option<InterruptionNotice>,
+}
+
+pub(crate) fn begin_restart(thread: ThreadId, turn: Option<String>, started_ms: Option<u64>) {
+    access(|state| {
+        state.restart = Some(Restart {
+            thread,
+            turn,
+            started_ms,
+            finished_ms: None,
+            receipt: None,
+        })
+    });
+}
+
+// Keep the server receipt until this terminal accepts input. Replays reuse the measured interval.
+pub(crate) fn server_notice(
+    thread: Option<ThreadId>,
+    notice: InterruptionNotice,
+) -> Option<InterruptionNotice> {
+    access(|state| {
+        let Some(restart) = state.restart.as_mut().filter(|restart| {
+            Some(restart.thread) == thread && restart.turn.is_some() && restart.turn == notice.0
+        }) else {
+            return Some(notice);
+        };
+        if let Some(end) = restart.finished_ms {
+            return Some(notice.include_restart(restart.started_ms, end));
+        }
+        restart.receipt = Some(notice);
+        None
+    })
+}
+
+pub(crate) fn finish_restart(
+    thread: Option<ThreadId>,
+    now: impl FnOnce() -> u64,
+) -> Option<InterruptionNotice> {
+    access(|state| {
+        let restart = state.restart.as_mut()?;
+        if Some(restart.thread) != thread || restart.finished_ms.is_some() {
+            return None;
+        }
+        let end = now();
+        restart.finished_ms = Some(end);
+        let notice = restart
+            .receipt
+            .take()
+            .unwrap_or_else(InterruptionNotice::updated);
+        Some(notice.include_restart(restart.started_ms, end))
+    })
 }
 
 fn access<T>(f: impl FnOnce(&mut State) -> T) -> T {

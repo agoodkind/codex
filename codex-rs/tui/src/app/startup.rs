@@ -2065,6 +2065,14 @@ See the Codex keymap documentation for supported actions and examples."
                 let has_queued_thread_events = app.ready_thread_event().is_some();
                 let can_read_terminal =
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
+                // [ag] End the pause when the restored terminal can process input.
+                if can_read_terminal
+                    && !draw_only
+                    && !block_terminal_input_for_pending_startup_events
+                    && !app.reconnect.offline
+                {
+                    restart.input_ready(&mut app);
+                }
                 let current_root = app.task_root;
                 recovery.sync(&app, backends.session_at(displayed_session));
                 let thread_view = app.thread_views.current_mut();

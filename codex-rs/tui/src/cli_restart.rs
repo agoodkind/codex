@@ -91,6 +91,8 @@ pub(crate) struct Session {
     #[serde(default)]
     pub(crate) previous_version: Option<String>,
     #[serde(default)]
+    pub(crate) restart_started_ms: Option<u64>,
+    #[serde(default)]
     pub(crate) interrupted_turn: Option<String>,
     #[serde(default)]
     pub(crate) keep_screen: bool,
