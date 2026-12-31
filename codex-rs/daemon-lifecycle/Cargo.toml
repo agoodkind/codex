@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-daemon-lifecycle"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_daemon_lifecycle"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

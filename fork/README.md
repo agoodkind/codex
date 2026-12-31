@@ -1007,6 +1007,9 @@ Fork Rust tests:
 | [Completed subagents](../codex-rs/core/tests/suite/code_mode_agent_message_tests.rs) | `ag_completed_child_releases_only_after_the_successor_accepts_its_store` |
 | [Shared macOS installation](../codex-rs/app-server-daemon/src/fork_release/stable/tests.rs) | `ag_shared_install_migrates_and_replaces_twice_at_the_same_path`, `ag_invalid_candidate_leaves_the_current_package_runnable`, `ag_signed_packages_keep_the_running_daemon_path` |
 | [Update ownership](../codex-rs/app-server-daemon/src/update_loop/owner_tests.rs) | `ag_running_updater_installs_releases_that_terminals_find`, `ag_new_release_request_advances_the_check_but_keeps_retry_delays` |
+| [Daemon lifecycle](../codex-rs/daemon-lifecycle/src/tests.rs) | The tests check which process may replace the daemon and when an interrupted update may resume queued turns. |
+| [Request admission](../codex-rs/request-admission/src/tests.rs) | Opening a chat during an update still requires a separate check before starting a turn. |
+| [Request routing](../codex-rs/app-server/src/message_processor/admission/tests.rs) | The tests check that queued changes and new turns use the original chat’s writer. |
 | [Recovery during reconnect](../codex-rs/app-server/src/request_processors/thread_processor/pending_recovery.rs) | `ag_recovery_waits_for_only_the_requested_chat` |
 | [Messages from other sessions](../codex-rs/rollout/src/active_turn_record/tests.rs) | `ag_resume_turn_started_by_another_session` checks that recovery recognizes the original delivery and rejects unrelated tool results. |
 | [CLI restart and reconnect](../codex-rs/tui/src/app/tests/update_resume_tests.rs) | `ag_cli_restart_remembers_only_working_saved_chats_on_the_local_daemon`, `ag_reconnect_requests_only_the_unfinished_turn` |
@@ -1088,6 +1091,8 @@ Fork Rust tests:
 | [Private server startup](../codex-rs/app-server-daemon/src/backend/pid_tests.rs) | `ag_successor_listens_on_a_private_socket_with_saved_remote_control_settings` |
 | [Side chat continuation](../codex-rs/side-chat-policy/src/tests.rs) | The tests check stale requests, pending input and uncertain launch results. |
 | [Continuation retries](../codex-rs/app-server/src/request_processors/daemon_continuation_tests.rs) | `ag_recovery_checks_latest_turn_before_submission`, `ag_recovery_rechecks_user_interruption_on_retry`, `ag_recovery_stops_retrying_after_success` |
+| [Fork source](../codex-rs/session-fork-policy/src/source/tests.rs) | The tests check which requests may copy a live chat and when a child inherits the parent model. |
+| [Side chat promotion](../codex-rs/session-fork-policy/src/tests.rs) | The client checks the parent ID before it accepts or cleans up a new chat. |
 | [Recovery candidates](../codex-rs/app-server-transport/src/daemon_recovery.rs) | `ag_cutover_keeps_only_untransferred_threads` |
 | [Active tools and agents](../codex-rs/core/src/agent/control/runtime_tests.rs) | `ag_update_declines_incomplete_history_without_closing_admission`, `ag_update_refuses_live_children_and_fences_new_starts`, `ag_idle_update_waits_for_the_result_receipt` |
 | [Pending agent messages](../codex-rs/core/src/session/input_queue.rs) | `ag_idle_update_keeps_mixed_mail_for_the_next_turn` |

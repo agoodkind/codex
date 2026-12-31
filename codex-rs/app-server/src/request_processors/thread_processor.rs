@@ -13,7 +13,9 @@ mod offline_history;
 // [ag] Daemon-internal thread helpers for the in-process `codex_threads` MCP server.
 mod daemon_tools;
 mod pending_recovery; // [ag]
+mod recovery; // [ag] Resume private chats and restrict local tools.
 mod resume_permit;
+mod session_fork; // [ag] Read live side chat history.
 mod workspace_switching;
 use resume_permit::ResumePermit;
 
@@ -707,31 +709,7 @@ impl ThreadRequestProcessor {
         app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        // [ag] Consume the private restart value before loading any thread settings.
-        let ticket = params
-            .config
-            .as_mut()
-            .and_then(|config| config.remove("__codex_temporary_restart"))
-            .map(|value| {
-                serde_json::from_value::<uuid::Uuid>(value)
-                    .map_err(|_| invalid_request("Invalid temporary chat restart"))
-            })
-            .transpose()?;
-        if matches!(target, ThreadResumeTarget::Client(_)) {
-            self.pending_recovery.wait(&params.thread_id).await;
-            if let Some(hint) = params
-                .config
-                .as_mut()
-                .and_then(|config| config.remove("__codex_recover_turn"))
-                && let Some(turn) = hint.as_str()
-                && params.history.is_none()
-                && params.path.is_none()
-                && ticket.is_none()
-            {
-                self.recover_from_history(&params.thread_id, Some(turn))
-                    .await;
-            }
-        }
+        let ticket = self.prepare_resume(&target, &mut params).await?;
         let mut retry = ResumeRetryState {
             ticket,
             ..Default::default()
@@ -1867,16 +1845,12 @@ impl ThreadRequestProcessor {
                 .thread_extension_init
                 .insert(selected_capability_roots);
         }
-        // [ag] Exclude remote-only connections from daemon-owned `codex_threads`.
-        if listener_task_context
-            .thread_state_manager
-            .is_remote_control_connection(request_id.connection_id)
-            .await
-        {
-            start_options
-                .thread_extension_init
-                .insert(crate::daemon_threads::RemoteOnlyThread);
-        }
+        recovery::restrict_remote_tools(
+            &listener_task_context.thread_state_manager,
+            &request_id,
+            &mut start_options,
+        )
+        .await;
         let reserved_thread_id = if start_options.config.ephemeral {
             None
         } else {
@@ -4861,16 +4835,13 @@ impl ThreadRequestProcessor {
         };
 
         let mut resume_options = offline_history::start_options(config, self.offline_history);
-        // [ag] Exclude remote-only connections from daemon-owned `codex_threads` on cold resume.
-        if let ThreadResumeTarget::Client(request_id) = target
-            && self
-                .thread_state_manager
-                .is_remote_control_connection(request_id.connection_id)
-                .await
-        {
-            resume_options
-                .thread_extension_init
-                .insert(crate::daemon_threads::RemoteOnlyThread);
+        if let ThreadResumeTarget::Client(request_id) = target {
+            recovery::restrict_remote_tools(
+                &self.thread_state_manager,
+                request_id,
+                &mut resume_options,
+            )
+            .await;
         }
         match self
             .thread_manager
@@ -5918,6 +5889,7 @@ impl ThreadRequestProcessor {
                 "`experimentalPredictionMode` requires `ephemeral: true`",
             ));
         }
+        let fork_request = session_fork::request(&params);
         let ThreadForkParams {
             use_search_mcp,
             thread_id,
@@ -5967,86 +5939,28 @@ impl ThreadRequestProcessor {
                 "`experimentalPredictionMode` requires a thread id without a path or turn cutoff",
             ));
         }
-        // [ag] Only the subscribed client can request a saved copy of a live side chat.
-        let side_fork = matches!(&thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT_FORK);
-        let mut side_cwd = None;
-        let (source_thread_id, source_thread, loaded_parent, live_history) = if side_fork {
-            if ephemeral
-                || attach_to_source
-                || path.is_some()
-                || last_turn_id.is_some()
-                || before_turn_id.is_some()
-                || defer_goal_continuation
-            {
-                return Err(invalid_request(
-                    "Fork a side chat by ID into a standalone saved chat.",
-                ));
-            }
-            let id = ThreadId::from_string(&thread_id)
-                .map_err(|_| invalid_request("Invalid side chat ID."))?;
-            if !self
-                .thread_state_manager
-                .subscribed_connection_ids(id)
-                .await
-                .contains(&request_id.connection_id)
-            {
-                return Err(invalid_request("Open the side chat before forking it."));
-            }
-            let parent = self
-                .thread_manager
-                .get_thread(id)
-                .await
-                .map_err(|_| invalid_request("Reopen the side chat before forking it."))?;
-            let snapshot = parent.config_snapshot().await;
-            if snapshot
-                .thread_source
-                .as_ref()
-                .map(codex_protocol::protocol::ThreadSource::as_str)
-                != Some(codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT)
-            {
-                return Err(invalid_request("Select a side chat to fork."));
-            }
-            side_cwd = Some(snapshot.cwd().to_path_buf());
-            let history = Box::pin(parent.side_chat_fork_history(self.thread_store.as_ref()))
-                .await
-                .map_err(thread_store_resume_read_error)?;
-            (id, None, Some(parent), Some(history))
-        } else if ephemeral
-            && exclude_turns
-            && path.is_none()
-            && last_turn_id.is_none()
-            && before_turn_id.is_none()
-            && matches!(&thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == "prompt_suggestion")
-            && let Ok(id) = ThreadId::from_string(&thread_id)
-            && let Ok(parent) = self.thread_manager.get_thread(id).await
-            && parent.config_snapshot().await.ephemeral
-        {
-            if !self
-                .thread_state_manager
-                .subscribed_connection_ids(id)
-                .await
-                .contains(&request_id.connection_id)
-            {
-                return Err(invalid_request(
-                    "Subscribe to the side chat before requesting a suggestion",
-                ));
-            }
-            if parent.has_active_turn().await {
-                return Err(invalid_request("Wait for the side chat to finish its turn"));
-            }
-            let history = parent.live_fork_history().await;
-            (id, None, Some(parent), Some(history))
-        } else {
-            let source = self
-                .read_stored_thread_for_resume(
-                    &thread_id,
-                    path.as_ref(),
-                    /*include_history*/ false,
+        let source = fork_request.source().map_err(invalid_request)?;
+        let side_fork = source == codex_session_fork_policy::source::Source::SideChat;
+        let (source_thread_id, source_thread, loaded_parent, live_history, side_cwd) =
+            if let Some(live) = Box::pin(self.live_fork(source, &request_id, &thread_id)).await? {
+                (
+                    live.id,
+                    None,
+                    Some(live.parent),
+                    Some(live.history),
+                    live.cwd,
                 )
-                .await?;
-            let parent = self.thread_manager.get_thread(source.thread_id).await.ok();
-            (source.thread_id, Some(source), parent, None)
-        };
+            } else {
+                let source = self
+                    .read_stored_thread_for_resume(
+                        &thread_id,
+                        path.as_ref(),
+                        /*include_history*/ false,
+                    )
+                    .await?;
+                let parent = self.thread_manager.get_thread(source.thread_id).await.ok();
+                (source.thread_id, Some(source), parent, None, None)
+            };
         // [ag] Use the parent ID even without a saved thread.
         let inherited_fork = if experimental_prediction_mode {
             // Keep inherited state and its preparation off the fork handler's stack.
@@ -6207,14 +6121,8 @@ impl ThreadRequestProcessor {
                     })?,
             )
         };
-        let source_selection = if let Some(parent) = &loaded_parent {
-            let snapshot = parent.config_snapshot().await;
-            Some((snapshot.model_provider_id, Some(snapshot.model)))
-        } else {
-            source_thread
-                .as_ref()
-                .map(|source| (source.model_provider.clone(), source.model.clone()))
-        };
+        let source_selection =
+            session_fork::parent_model(loaded_parent.as_deref(), source_thread.as_ref()).await;
         // [ag] Use the saved working directory only when available.
         let history_cwd =
             side_cwd.or_else(|| source_thread.as_ref().map(|source| source.cwd.clone()));
@@ -6262,21 +6170,16 @@ impl ThreadRequestProcessor {
         if side_fork {
             typesafe_overrides.ephemeral = Some(false);
         }
-        if let Some((id, parent_model)) = &source_selection
-            && !id.is_empty()
-            && typesafe_overrides.model_provider.is_none()
-            && !request_overrides
-                .as_ref()
-                .is_some_and(|values| values.contains_key("model_provider"))
-        {
-            typesafe_overrides.model_provider = Some(id.clone());
-            if typesafe_overrides.model.is_none()
-                && !request_overrides
-                    .as_ref()
-                    .is_some_and(|values| values.contains_key("model"))
-            {
-                typesafe_overrides.model.clone_from(parent_model);
-            }
+        if let Some(parent) = &source_selection {
+            parent.inherit(
+                &mut typesafe_overrides.model_provider,
+                &mut typesafe_overrides.model,
+                |key| {
+                    request_overrides
+                        .as_ref()
+                        .is_some_and(|values| values.contains_key(key))
+                },
+            );
         }
         let restore_approval_policy = typesafe_overrides.approval_policy.is_none();
         let restore_approvals_reviewer = typesafe_overrides.approvals_reviewer.is_none()
@@ -6364,7 +6267,9 @@ impl ThreadRequestProcessor {
                 ..StartThreadOptions::new(config)
             }
         };
-        if source_selection.is_some_and(|(id, _)| id != options.config.model_provider_id) {
+        if source_selection
+            .is_some_and(|parent| parent.provider != options.config.model_provider_id)
+        {
             options
                 .thread_extension_init
                 .insert(codex_core::ProviderChanged);
@@ -6473,16 +6378,8 @@ impl ThreadRequestProcessor {
         // [ag] Temporary suggestions can also fork an existing chat.
         let source = fork_options.thread_source.clone();
         crate::daemon_threads::isolate_structured_request(&mut fork_options, source.as_ref());
-        // [ag] Exclude remote-only connections from daemon-owned `codex_threads` on fork.
-        if self
-            .thread_state_manager
-            .is_remote_control_connection(request_id.connection_id)
-            .await
-        {
-            fork_options
-                .thread_extension_init
-                .insert(crate::daemon_threads::RemoteOnlyThread);
-        }
+        recovery::restrict_remote_tools(&self.thread_state_manager, &request_id, &mut fork_options)
+            .await;
         let new_thread = if let Some(prepared_fork) = prepared_fork {
             self.thread_manager
                 .fork_prepared_thread(

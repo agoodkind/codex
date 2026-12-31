@@ -122,9 +122,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 use crate::models_refresh_worker::ModelsRefreshWorker;
-use crate::turn_admission::ChatRequest;
 use crate::turn_admission::TurnAdmission;
 use crate::turn_admission::TurnPermit;
+
+mod admission; // [ag] Admit requests at their writer during a daemon handoff.
+mod recovery; // [ag] Restore pending work after an update.
 
 const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
 
@@ -889,23 +891,6 @@ impl MessageProcessor {
         Arc::downgrade(&self.thread_processor.thread_manager)
     }
 
-    // [ag] Wait for queued work and replies before updating the daemon.
-    pub(crate) async fn idle_for_update(&self) -> bool {
-        !self.thread_queue_processor.has_pending_work().await
-            && !self.outgoing.has_pending_requests().await
-    }
-
-    // [ag] A thread can start a turn before its listener updates the running count.
-    pub(crate) async fn wait_for_active_turns(self: Arc<Self>) {
-        while self.thread_queue_processor.has_active_turns().await {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    }
-
-    pub(crate) async fn resume_queued_turns(&self) {
-        self.thread_queue_processor.resume_queued_turns().await;
-    }
-
     pub(crate) async fn daemon_recovery_snapshot(
         &self,
     ) -> codex_app_server_transport::daemon_recovery::RecoverySnapshot {
@@ -916,52 +901,9 @@ impl MessageProcessor {
         &self,
         mut snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
     ) {
-        // [ag] Load any unexecuted pending chat-tool approvals saved before shutdown.
-        let approval_threads = self
-            .thread_processor
-            .thread_state_manager
-            .daemon_threads
-            .load_and_consume_pending_approvals(&self.thread_processor.config.codex_home, None);
-        for thread_id in approval_threads {
-            snapshot.loaded.insert(thread_id);
-        }
+        self.include_pending_approvals(&mut snapshot);
         self.restore_cutover_threads(snapshot, HashMap::new(), HashMap::new(), None)
             .await;
-    }
-
-    // [ag] Only the private daemon socket accepts Code Mode values.
-    pub(crate) async fn restore_cutover_threads(
-        &self,
-        mut snapshot: codex_app_server_transport::daemon_recovery::RecoverySnapshot,
-        mut values: HashMap<String, Vec<u8>>,
-        mut task_tools: HashMap<String, codex_config::TuiTools>,
-        interrupted_at_ms: Option<u64>,
-    ) {
-        let restores = snapshot.loaded.into_iter().map(|thread_id| {
-            let saved = snapshot.interrupted.remove(&thread_id);
-            let checkpoint = values.remove(&thread_id);
-            let tools = task_tools.remove(&thread_id);
-            let review = snapshot.reviews.remove(&thread_id);
-            let completion = self.thread_processor.pending_recovery.restoring(&thread_id);
-            async move {
-                let _completion = completion;
-                let Ok(_permit) = self.turn_admission.admit() else {
-                    tracing::warn!(%thread_id, "The daemon stopped accepting recovery requests");
-                    return;
-                };
-                self.thread_processor
-                    .restore_daemon_thread(
-                        thread_id,
-                        saved,
-                        checkpoint,
-                        tools,
-                        review,
-                        interrupted_at_ms,
-                    )
-                    .await;
-            }
-        });
-        futures::future::join_all(restores).await;
     }
 
     pub(crate) async fn finish_json_initialize(
@@ -1163,16 +1105,6 @@ impl MessageProcessor {
         }
     }
 
-    fn admit_chat(
-        &self,
-        thread_id: &str,
-        kind: ChatRequest,
-    ) -> Result<crate::turn_admission::TurnPermit, JSONRPCErrorError> {
-        let id = ThreadId::from_string(thread_id)
-            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
-        self.turn_admission.admit_local(id, kind)
-    }
-
     async fn dispatch_initialized_client_request(
         self: &Arc<Self>,
         connection_request_id: ConnectionRequestId,
@@ -1198,43 +1130,27 @@ impl MessageProcessor {
         );
 
         let (turn_admission, recheck_turn_admission) = match &codex_request {
-            // [ag] A rolling update already admitted this request at its writer.
-            // A second global check would reject forks and other local operations.
-            _ if owner_permit.is_some() => (owner_permit, false),
-            // [ag] Clients can attach and answer questions during an update.
-            ClientRequest::ThreadStart { .. } => (Some(self.turn_admission.admit_during_update()?), false),
-            ClientRequest::ThreadResume { params, .. } => {
-                let permit = if let Ok(id) = ThreadId::from_string(&params.thread_id) {
-                    self.turn_admission.admit_local(id, ChatRequest::Continue)?
-                } else {
-                    self.turn_admission.admit_during_update()?
-                };
-                (Some(permit), false)
+            request
+                if let Some((permit, recheck)) = self.fork_admission(request, owner_permit)? =>
+            {
+                (Some(permit), recheck)
             }
-            ClientRequest::ThreadUnsubscribe { params, .. } if self.turn_admission.rolling() => {
-                (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), false)
-            }
-            ClientRequest::ThreadQueueAdd { params, .. } if self.turn_admission.rolling() => {
-                (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), false)
-            }
-            ClientRequest::ThreadQueueAdd { .. } => (Some(self.turn_admission.admit()?), true),
-            ClientRequest::TurnSteer { params, .. } => (Some(self.admit_chat(&params.thread_id, ChatRequest::Continue)?), true),
-            ClientRequest::TurnStart { params, .. } => (Some(self.admit_chat(&params.thread_id, ChatRequest::Start)?), true),
-            ClientRequest::ThreadFork { .. }
+            ClientRequest::ThreadStart { .. }
+            | ClientRequest::ThreadFork { .. }
+            | ClientRequest::ThreadResume { .. }
             | ClientRequest::ThreadRevert { .. }
             | ClientRequest::ThreadSettingsUpdate { .. }
             | ClientRequest::ThreadEnvironmentAttach { .. }
-            | ClientRequest::TurnModeSwitch { .. }
-            | ClientRequest::TurnModelSwitch { .. }
             | ClientRequest::TurnSettingsUpdate { .. }
             | ClientRequest::ThreadDelete { .. }
             | ClientRequest::ThreadArchive { .. } => (Some(self.turn_admission.admit()?), false),
             ClientRequest::ThreadSample { .. }
             | ClientRequest::ThreadGuardianReview { .. }
+            | ClientRequest::TurnStart { .. }
+            | ClientRequest::TurnSteer { .. }
             | ClientRequest::ReviewStart { .. }
             | ClientRequest::ThreadCompactStart { .. }
             | ClientRequest::ThreadShellCommand { .. }
-            // [ag] Pause new queue entries during daemon updates.
             | ClientRequest::ThreadQueueStart { .. }
             | ClientRequest::ThreadRealtimeStart { .. } => {
                 (Some(self.turn_admission.admit()?), true)
@@ -1276,16 +1192,7 @@ impl MessageProcessor {
             }
             _ => None,
         };
-        // [ag] Local reads must not queue behind a terminal's online workspace check.
-        let serialization_scope = if self.account_processor.local_startup_read(
-            session.app_server_client_name(),
-            &codex_request,
-            &session.startup_account,
-        ) {
-            None
-        } else {
-            codex_request.serialization_scope()
-        };
+        let serialization_scope = self.serialization_scope(&codex_request, &session);
         let error_request_id = connection_request_id.clone();
         let rpc_gate = Arc::clone(&session.rpc_gate);
         let processor = Arc::clone(self);
@@ -1296,20 +1203,9 @@ impl MessageProcessor {
                 let _turn_admission = turn_admission;
                 // Runtime changes already admitted before drain finish normally. Turn work
                 // still waiting in serialization must observe the newly closed gate.
-                if recheck_turn_admission {
-                    let permit = match &codex_request {
-                        ClientRequest::TurnSteer { params, .. } => {
-                            processor.admit_chat(&params.thread_id, ChatRequest::Continue)
-                        }
-                        ClientRequest::TurnStart { params, .. } => {
-                            processor.admit_chat(&params.thread_id, ChatRequest::Start)
-                        }
-                        _ => processor.turn_admission.admit(),
-                    };
-                    if let Err(error) = permit {
-                        processor.outgoing.send_error(error_request_id, error).await;
-                        return;
-                    }
+                if recheck_turn_admission && let Err(error) = processor.recheck(&codex_request) {
+                    processor.outgoing.send_error(error_request_id, error).await;
+                    return;
                 }
                 let processor_for_request = Arc::clone(&processor);
                 let originator = AuthStorageOriginator::from_client_name(
@@ -2444,16 +2340,6 @@ impl MessageProcessor {
             }
         }
         Ok(())
-    }
-}
-
-// [ag] Break the ThreadStateManager -> DaemonThreadsRuntime -> ThreadRequestProcessor cycle on drop.
-impl Drop for MessageProcessor {
-    fn drop(&mut self) {
-        self.thread_processor
-            .thread_state_manager
-            .daemon_threads
-            .unbind();
     }
 }
 

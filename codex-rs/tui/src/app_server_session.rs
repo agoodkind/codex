@@ -214,6 +214,7 @@ use uuid::Uuid;
 
 // [ag] See fork.rs.
 mod fork;
+mod side_fork; // [ag] Promote a side chat to an independent session.
 // [ag] Local daemon updates reconcile submitted messages against saved receipts.
 mod update_receipts;
 pub(crate) use fork::resume_blocked_by_update;
@@ -1765,37 +1766,6 @@ impl AppServerSession {
         .await
     }
 
-    // [ag] A side chat can become a saved main chat even when its source is temporary.
-    pub(crate) async fn fork_current_session(
-        &mut self,
-        local_settings: &LocalSettings,
-        mut config: Config,
-        parent_permissions: Option<&ConfirmedPermissions>,
-        thread_id: ThreadId,
-        from_side: bool,
-        selected_profile: Option<&PermissionProfileSelection>,
-    ) -> Result<AppServerStartedThread> {
-        let presentation = if from_side {
-            config.ephemeral = false;
-            ForkPresentation::FromSideConversation
-        } else {
-            ForkPresentation::Regular
-        };
-        self.fork_thread_at_with_presentation(
-            local_settings,
-            config,
-            thread_id,
-            /*last_turn_id*/ None,
-            /*before_turn_id*/ None,
-            ForkGoalContinuation::StartIfIdle,
-            presentation,
-            selected_profile,
-            ForkPermissionMode::InheritSaved,
-            ForkConfigSource::Session(parent_permissions),
-        )
-        .await
-    }
-
     pub(crate) async fn fork_thread_for_directory_change(
         &mut self,
         local_settings: &LocalSettings,
@@ -2052,23 +2022,10 @@ impl AppServerSession {
             }
             params.cwd = None;
         }
-        match presentation {
-            ForkPresentation::Regular => {}
-            ForkPresentation::SideConversation(_) => {
-                params.thread_source = Some(ThreadSource::Feature(SIDE_CHAT_SOURCE.to_string()));
-            }
-            ForkPresentation::FromSideConversation => {
-                // [ag] Release the embedded writer as soon as the originating CLI unsubscribes.
-                if self.uses_embedded_app_server() {
-                    params
-                        .config
-                        .get_or_insert_with(Default::default)
-                        .insert("thread_unload_delay_secs".into(), serde_json::json!(0));
-                }
-                params.thread_source = Some(ThreadSource::Feature(
-                    codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT_FORK.to_string(),
-                ));
-            }
+        if matches!(presentation, ForkPresentation::SideConversation(_)) {
+            params.thread_source = Some(ThreadSource::Feature(SIDE_CHAT_SOURCE.to_string()));
+        } else if presentation == ForkPresentation::FromSideConversation {
+            self.configure_side_promotion(&mut params);
         }
         params.model_provider = match config_source {
             ForkConfigSource::Local => self
@@ -2272,20 +2229,8 @@ impl AppServerSession {
                 .as_ref()
                 .and_then(|parent| parent.environments.as_deref())
                 .is_some_and(|envs| response.thread.environments.as_deref() != Some(envs));
-        // [ag] Older servers echo the feature marker and retain the side chat restrictions.
-        let from_side = presentation == ForkPresentation::FromSideConversation;
-        if from_side {
-            let source_id = thread_id.to_string();
-            if response.thread.id == source_id
-                || response.thread.forked_from_id.as_ref() != Some(&source_id)
-            {
-                color_eyre::eyre::bail!("The server did not fork the selected side chat.");
-            }
-        }
-        let unsupported_side_fork = from_side
-            && (response.thread.thread_source != Some(ThreadSource::User)
-                || response.thread.ephemeral
-                || response.thread.attached_to_thread_id.is_some());
+        let unsupported_side_fork =
+            presentation.unsupported_side_fork(thread_id, &response.thread)?;
         let changed_cwd = expected_cwd.is_some()
             && cwd
                 .as_ref()
@@ -2327,12 +2272,10 @@ impl AppServerSession {
                 )
                 .await
         {
-            if from_side {
-                let child = ThreadId::from_string(&response.thread.id)?;
-                self.thread_unsubscribe(child).await?;
-                return Err(error.wrap_err(format!(
-                    "Could not load the history of fork {child}. The side chat is still open"
-                )));
+            if presentation == ForkPresentation::FromSideConversation {
+                return self
+                    .failed_promotion_history(&response.thread.id, error)
+                    .await;
             }
             tracing::warn!(
                 thread_id = %response.thread.id,

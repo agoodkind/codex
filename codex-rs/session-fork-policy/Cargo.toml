@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-session-fork-policy"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_session_fork_policy"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
