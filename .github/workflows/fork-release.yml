@@ -286,6 +286,7 @@ jobs:
       FINAL_RUSTC_ARGS: >-
         -Clinker-plugin-lto
         -Clink-arg=-fuse-ld=lld
+        -Clink-arg=-Wl,--time-trace=${{ github.workspace }}/link-report/lld.json
         -Clink-arg=-B/home/runner/.rustup/toolchains/1.101.0-aarch64-unknown-linux-gnu/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld
         -Clink-arg=-Wl,--no-dynamic-linker
         -Clink-arg=-Wl,--thinlto-jobs=2
@@ -305,7 +306,20 @@ jobs:
           target: ${{ matrix.target }}
       - uses: ./.github/actions/fork-bwrap
       - *thinlto
+      - name: Measure restored ThinLTO objects
+        run: ruby fork/release/link_report.rb before
       - *build-cli
+      - name: Summarize Linux linker times and cache changes
+        continue-on-error: true
+        run: ruby fork/release/link_report.rb after
+      - name: Upload Linux linker trace and cache measurements
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-link-report-${{ matrix.arch }}
+          path: link-report/
+          if-no-files-found: error
+          overwrite: true
       - *r2-sccache-save
       - *timings
       # [ag] Stop the release when the linked executable cannot start.

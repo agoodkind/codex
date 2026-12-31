@@ -864,6 +864,8 @@ Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml)
 
 Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs persist per-target `sccache` LRU archives (capped at `2500M` per target) in Cloudflare R2, while ThinLTO caches, `cargo-home`, toolchain caches, and fork test `sccache` builds remain in GitHub Actions cache within the repository's 10 GB budget.
 
+After tests pass on `main`, a separate job keeps the two newest successful test cache snapshots for each dependency lockfile. It skips snapshots when it cannot verify the test result. Pull requests can restore test caches but cannot delete them.
+
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
 Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pinned musl cross-compiler from an immutable fork release and verifies its checksum. QEMU emulation lets the ARM64 runner start the x86-64 executable for the startup check. Compiler cache keys include the target because both jobs use the same runner architecture.
@@ -929,6 +931,10 @@ GitHub Actions reports elapsed time, CPU use, and peak memory for macOS and Linu
 Peak process RSS shows how much physical memory a single process under Cargo used at its peak. This measurement excludes the separate cache server.
 
 Each target uploads Cargo timing reports and logs compiler cache statistics.
+
+Linux builds also upload an LLD trace and a JSON summary. The summary separates time outside the linker from link-time optimization and other linker work. It counts optimized modules and compares the number and uncompressed size of cached objects before and after the build.
+
+Each Linux cache records the keys that the last ten builds removed. When a build recreates a key, the report lists the corresponding object and its file symbol when available. A change to the dependency lockfile provides context but cannot establish why a module rebuilt. Release tests cover key reuse, overlapping linker work and test cache retention.
 
 ## Rust test index
 
