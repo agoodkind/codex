@@ -5820,6 +5820,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-terminal-drop"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "url",
+]
+
+[[package]]
 name = "codex-terminal-resume"
 version = "0.180.0"
 dependencies = [
@@ -6049,6 +6058,7 @@ dependencies = [
  "codex-statsig",
  "codex-status-format",
  "codex-terminal-detection",
+ "codex-terminal-drop",
  "codex-terminal-resume",
  "codex-thread-store",
  "codex-title-policy",

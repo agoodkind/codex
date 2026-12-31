@@ -9,9 +9,13 @@ use crate::image_decode::decode_oriented;
 use crate::image_decode::heif;
 use anyhow::Context;
 use anyhow::ensure;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use base64::engine::general_purpose::STANDARD_NO_PAD;
+use codex_terminal_drop::Content;
+pub(crate) use codex_terminal_drop::DISABLE;
+pub(crate) use codex_terminal_drop::ENABLE;
+use codex_terminal_drop::FileBudget;
+use codex_terminal_drop::Session;
+use codex_terminal_drop::Storage;
+use codex_terminal_drop::local_files;
 use image::ImageFormat;
 use image::ImageReader;
 use ratatui::layout::Position;
@@ -23,62 +27,26 @@ use std::io::Seek;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use tempfile::TempPath;
-use url::Url;
 
-pub(crate) const ENABLE: &[u8] =
-    b"\x1b]72;t=a;text/uri-list image/png image/jpeg image/heic image/heif image/heiv\x1b\\";
-pub(crate) const DISABLE: &[u8] = b"\x1b]72;t=A\x1b\\";
-const MAX_LIST_BYTES: usize = 1024 * 1024;
-const FILES: &str = "text/uri-list";
-
-#[derive(Debug)]
-pub(crate) enum Outcome {
-    Pending,
-    Started,
-    Cancelled,
-    Images(Vec<TempPath>),
-    Error(String),
-}
+pub(crate) type Outcome = codex_terminal_drop::Outcome<Vec<TempPath>>;
 
 #[derive(Default)]
-pub(crate) struct DropSession {
-    offered: Option<(usize, &'static str)>,
-    partial_offer: Option<(String, String)>,
-    transfer: Option<Transfer>,
-}
+pub(crate) struct DropSession(Session<FileBuffer>);
 
-fn field<'a>(header: &'a str, key: &str) -> Option<&'a str> {
-    header
-        .split(':')
-        .filter_map(|s| s.split_once('='))
-        .find_map(|(name, value)| (name == key).then_some(value))
-}
-
-fn cell(header: &str) -> Option<Position> {
-    if !matches!(field(header, "t"), Some("m" | "M")) {
-        return None;
+fn reply(write: &mut impl Write) -> impl FnMut(&[u8]) -> io::Result<()> {
+    move |bytes| {
+        write.write_all(bytes)?;
+        write.flush()
     }
-    Some(Position::new(
-        field(header, "x")?.parse().ok()?,
-        field(header, "y")?.parse().ok()?,
-    ))
 }
 
 impl DropSession {
     pub(crate) fn position(&self, frame: &[u8]) -> Option<Position> {
-        if let Some((header, _)) = &self.partial_offer {
-            return cell(header);
-        }
-        cell(std::str::from_utf8(frame).ok()?.split(';').next()?)
+        self.0.position(frame).map(|(x, y)| Position::new(x, y))
     }
 
     pub(crate) fn finish(&mut self, accepted: bool, write: &mut impl Write) -> io::Result<()> {
-        self.partial_offer = None;
-        self.offered = None;
-        if self.transfer.take().is_some() {
-            complete(accepted, write)?;
-        }
-        Ok(())
+        self.0.finish(accepted, &mut reply(write))
     }
 
     pub(crate) fn handle(
@@ -87,212 +55,48 @@ impl DropSession {
         can_accept: bool,
         write: &mut impl Write,
     ) -> io::Result<Outcome> {
-        let Ok(frame) = std::str::from_utf8(frame) else {
-            self.finish(false, write)?;
-            return Ok(Outcome::Error("Invalid image drop data".into()));
-        };
-        let (header, payload) = frame.split_once(';').unwrap_or((frame, ""));
-        let more = field(header, "m") == Some("1");
-        if payload.len() > 4096 {
-            self.finish(false, write)?;
-            return Ok(Outcome::Error(
-                "Image drop exceeded the terminal packet limit".into(),
-            ));
-        }
-        if field(header, "t") == Some("R") {
-            *self = Self::default();
-            return Ok(Outcome::Error(
-                "The terminal could not read the dropped image".into(),
-            ));
-        }
-        if self.partial_offer.is_some() || matches!(field(header, "t"), Some("m" | "M")) {
-            let (header, mut types) = self
-                .partial_offer
-                .take()
-                .unwrap_or_else(|| (header.to_owned(), String::new()));
-            if types.len() + payload.len() > MAX_LIST_BYTES {
-                self.finish(false, write)?;
-                return Ok(Outcome::Error("Too many image drop formats".into()));
-            }
-            types.push_str(payload);
-            if more {
-                self.partial_offer = Some((header, types));
-                return Ok(Outcome::Pending);
-            }
-            return self.offer(&header, &types, can_accept, write);
-        }
-        let Some(transfer) = &mut self.transfer else {
-            return Ok(Outcome::Pending);
-        };
-        match transfer.receive(header, payload, more) {
-            Ok(result) => Ok(result),
-            Err(err) => {
-                self.finish(false, write)?;
-                Ok(Outcome::Error(format!(
-                    "Cannot attach dropped image: {err}"
-                )))
-            }
-        }
-    }
-
-    fn offer(
-        &mut self,
-        header: &str,
-        types: &str,
-        can_accept: bool,
-        write: &mut impl Write,
-    ) -> io::Result<Outcome> {
-        let released = field(header, "t") == Some("M");
-        if self.transfer.is_some() {
-            self.finish(false, write)?;
-        }
-        // Moves can omit the list. The release always supplies the final order.
-        if released || !types.is_empty() || cell(header).is_none() {
-            self.offered = [
-                FILES,
-                "image/png",
-                "image/jpeg",
-                "image/heic",
-                "image/heif",
-                "image/heiv",
-            ]
-            .into_iter()
-            .find_map(|mime| {
-                types
-                    .split_ascii_whitespace()
-                    .position(|t| t == mime)
-                    .map(|index| (index + 1, mime))
-            });
-        }
-        let copy =
-            can_accept && cell(header).is_some() && matches!(field(header, "o"), Some("1" | "3"));
-        let selected = self.offered.filter(|_| copy);
-        if !released {
-            if let Some((_, mime)) = selected {
-                write!(write, "\x1b]72;t=m:o=1;{mime}\x1b\\")?;
-            } else {
-                write.write_all(b"\x1b]72;t=m:o=0\x1b\\")?;
-            }
-            write.flush()?;
-            return Ok(Outcome::Pending);
-        }
-        self.offered = None;
-        let Some((index, mime)) = selected else {
-            complete(false, write)?;
-            return Ok(Outcome::Cancelled);
-        };
-        let file = match tempfile::tempfile() {
-            Ok(file) => file,
-            Err(err) => {
-                complete(false, write)?;
-                return Ok(Outcome::Error(format!("Cannot store dropped image: {err}")));
-            }
-        };
-        self.transfer = Some(Transfer {
-            index,
-            mime,
-            file,
-            remaining: if mime == FILES {
-                MAX_LIST_BYTES as u64
-            } else {
-                MAX_PASTED_IMAGE_BYTES
-            },
-            encoded: Vec::new(),
-            more: false,
-        });
-        write!(write, "\x1b]72;t=r:x={index}\x1b\\")?;
-        write.flush()?;
-        Ok(Outcome::Started)
+        self.0.handle(frame, can_accept, &mut reply(write))
     }
 }
 
-fn complete(accepted: bool, write: &mut impl Write) -> io::Result<()> {
-    write!(write, "\x1b]72;t=r:o={}\x1b\\", u8::from(accepted))?;
-    write.flush()
-}
+struct FileBuffer(File);
 
-struct Transfer {
-    index: usize,
-    mime: &'static str,
-    file: File,
-    remaining: u64,
-    encoded: Vec<u8>,
-    more: bool,
-}
+impl Storage for FileBuffer {
+    type Images = Vec<TempPath>;
+    const MAX_BYTES: u64 = MAX_PASTED_IMAGE_BYTES;
 
-impl Transfer {
-    fn receive(&mut self, header: &str, payload: &str, more: bool) -> anyhow::Result<Outcome> {
-        if !self.more {
-            ensure!(
-                field(header, "t") == Some("r")
-                    && field(header, "x").and_then(|n| n.parse().ok()) == Some(self.index),
-                "unexpected drop response"
-            );
-            ensure!(
-                field(header, "X") != Some("1"),
-                "remote file drops are unsupported"
-            );
-        }
-        // Only an empty final packet ends the transfer. Each data response can
-        // span several packets, with metadata only on its first packet.
-        self.more = more;
-        self.append(payload)?;
-        if !payload.is_empty() || more {
-            return Ok(Outcome::Pending);
-        }
-        self.file.rewind()?;
-        if self.mime == FILES {
-            let mut list = String::new();
-            self.file.read_to_string(&mut list)?;
-            return stage_files(&list).map(Outcome::Images);
-        }
-        if matches!(self.mime, "image/heic" | "image/heif" | "image/heiv") {
-            return Ok(Outcome::Images(vec![stage_heif(&mut self.file)?]));
-        }
-        let format = ImageFormat::from_mime_type(self.mime).context("unsupported image format")?;
-        let reader = ImageReader::with_format(BufReader::new(&self.file), format);
-        Ok(Outcome::Images(vec![stage(reader)?]))
+    fn create() -> io::Result<Self> {
+        tempfile::tempfile().map(Self)
     }
 
-    fn append(&mut self, payload: &str) -> anyhow::Result<()> {
-        // Decode complete base64 groups now and keep up to three bytes for the next packet.
-        self.encoded.extend_from_slice(payload.as_bytes());
-        let len = if self.more {
-            self.encoded.len() / 4 * 4
-        } else {
-            self.encoded.len()
-        };
-        let engine = if self.encoded[..len].ends_with(b"=") {
-            STANDARD
-        } else {
-            STANDARD_NO_PAD
-        };
-        let decoded = engine.decode(&self.encoded[..len])?;
-        self.encoded.drain(..len);
-        self.remaining = self
-            .remaining
-            .checked_sub(decoded.len() as u64)
-            .context("drop exceeds the input size limit")?;
-        self.file.write_all(&decoded)?;
-        Ok(())
+    fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write_all(bytes)
+    }
+
+    fn stage(&mut self, content: Content) -> anyhow::Result<Self::Images> {
+        self.0.rewind()?;
+        match content {
+            Content::Files => {
+                let mut list = String::new();
+                self.0.read_to_string(&mut list)?;
+                stage_files(&list)
+            }
+            Content::Heif => Ok(vec![stage_heif(&mut self.0)?]),
+            Content::Image(mime) => {
+                let format =
+                    ImageFormat::from_mime_type(mime).context("unsupported image format")?;
+                let reader = ImageReader::with_format(BufReader::new(&self.0), format);
+                Ok(vec![stage(reader)?])
+            }
+        }
     }
 }
 
 fn stage_files(list: &str) -> anyhow::Result<Vec<TempPath>> {
     let mut images = Vec::new();
-    let mut remaining = MAX_PASTED_IMAGE_BYTES;
-    for line in list
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-    {
-        let url = Url::parse(line)?;
-        ensure!(
-            url.scheme() == "file" && url.host().is_none(),
-            "expected a local file URL"
-        );
-        let path = url
-            .to_file_path()
-            .map_err(|()| anyhow::anyhow!("expected a local file URL"))?;
+    let mut budget = FileBudget::new(MAX_PASTED_IMAGE_BYTES);
+    for path in local_files(list) {
+        let path = path?;
         ensure!(path.is_file(), "expected a regular image file");
         let mut file = File::options()
             .read(true)
@@ -300,19 +104,14 @@ fn stage_files(list: &str) -> anyhow::Result<Vec<TempPath>> {
             .open(&path)?;
         let meta = file.metadata()?;
         ensure!(meta.is_file(), "expected a regular image file");
-        ensure!(
-            meta.len() <= remaining,
-            "images exceed the 1 GiB input limit"
-        );
+        budget.check(meta.len())?;
         let image = if heif::has_extension(&path) {
             stage_heif(&mut file)?
         } else {
             let reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
             stage(reader)?
         };
-        remaining = remaining
-            .checked_sub(meta.len().max(image.metadata()?.len()))
-            .context("images exceed the 1 GiB input limit")?;
+        budget.record(meta.len(), image.metadata()?.len())?;
         images.push(image);
     }
     ensure!(!images.is_empty(), "the drop did not contain an image");
@@ -337,7 +136,11 @@ fn stage(reader: ImageReader<impl io::BufRead + Seek>) -> anyhow::Result<TempPat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::engine::general_purpose::STANDARD_NO_PAD;
     use pretty_assertions::assert_eq;
+    use url::Url;
 
     #[test]
     fn ag_drop_copies_local_files_before_acknowledging_the_release() -> anyhow::Result<()> {

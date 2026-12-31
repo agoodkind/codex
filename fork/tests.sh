@@ -60,6 +60,7 @@ readonly BUILD_ARGS=(
     -p codex-suggestion-policy
     -p codex-suggestion-state
     -p codex-suspension-policy
+    -p codex-terminal-drop
     -p codex-terminal-resume
     -p codex-title-history
     -p codex-title-policy

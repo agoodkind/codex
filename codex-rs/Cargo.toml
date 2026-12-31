@@ -76,6 +76,7 @@ members = [
     "suggestion-policy",
     "suggestion-state",
     "suspension-policy",
+    "terminal-drop",
     "terminal-resume",
     "title-history",
     "title-policy",
@@ -317,6 +318,7 @@ codex-suggestion-input = { path = "suggestion-input" }
 codex-suggestion-policy = { path = "suggestion-policy" }
 codex-suggestion-state = { path = "suggestion-state" }
 codex-suspension-policy = { path = "suspension-policy" }
+codex-terminal-drop = { path = "terminal-drop" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-title-history = { path = "title-history" }
 codex-title-policy = { path = "title-policy" }
