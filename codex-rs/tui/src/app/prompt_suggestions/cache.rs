@@ -9,6 +9,8 @@ use codex_app_server_client::RemoteAppServerEndpoint;
 use codex_prompt_suggestions::Finish;
 use codex_prompt_suggestions::Start;
 pub(in crate::app) use codex_prompt_suggestions::TurnSuggestion;
+use codex_prompt_suggestions::background::Cache;
+use codex_prompt_suggestions::background::Request;
 use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
@@ -89,14 +91,19 @@ impl App {
             None => (&self.app_server_target, &self.local_settings),
         };
         let widget = &mut view.chat_widget;
-        if widget.thread_id() != Some(request.thread_id)
-            || !widget.background_model_available()
-            || (!request.manual && !settings.tui.prompt_suggestions_enabled())
-        {
+        let policy = Request {
+            same_thread: widget.thread_id() == Some(request.thread_id),
+            model_available: widget.background_model_available(),
+            manual: request.manual,
+            automatic_enabled: settings.tui.prompt_suggestions_enabled(),
+            temporary_side,
+            ephemeral: widget.config_ref().ephemeral,
+        };
+        let Some(cache) = policy.cache(self.threads.fork.suggestions.contains_key(&key)) else {
             request.cancellation.cancel();
             return None;
-        }
-        let path = (!temporary_side && !widget.config_ref().ephemeral).then(|| {
+        };
+        let path = matches!(cache, Cache::Persistent { .. }).then(|| {
             settings
                 .codex_home
                 .as_path()
@@ -104,8 +111,7 @@ impl App {
                 .join(namespace(target))
                 .join(format!("{}.json", request.thread_id))
         });
-        if !request.manual
-            && !self.threads.fork.suggestions.contains_key(&key)
+        if matches!(cache, Cache::Persistent { load: true })
             && let Some(path) = &path
         {
             match read(path).await {

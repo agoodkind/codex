@@ -1,5 +1,6 @@
 //! [ag] Select the source and model for background requests and validate the reply.
 
+pub mod background;
 mod eligibility;
 pub use eligibility::Eligibility;
 pub use eligibility::TurnPhase;

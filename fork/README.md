@@ -1146,6 +1146,8 @@ Fork Rust tests:
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
 | [Receipt decisions](../codex-rs/update-receipts/src/tests.rs) | The tests cover ambiguous history, partial confirmations and the interrupted turn ID on a recovery request. |
 | [Delivery checks](../codex-rs/tui/src/app_server_session/update_receipts_tests.rs) | `ag_local_update_scans_queue_and_settled_turns_by_id`, `ag_local_update_does_not_steer_an_unrelated_turn`, `ag_local_update_start_requires_idle_and_complete_history` |
+| [Queued input](../codex-rs/input-dispatch/src/waiting/tests.rs) | The tests cover withdrawal, recall and dispatch of queued shell commands. |
+| [Background suggestions](../codex-rs/suggestion-policy/src/background/tests.rs) | The tests check provider selection, request identity and cached suggestions. |
 | [Input dispatch](../codex-rs/input-dispatch/src/tests.rs) | The tests check which messages can transfer to a retiring server. |
 | [Submission routing](../codex-rs/input-dispatch/src/submission/tests.rs) | Retries keep the original turn ID. Answers still require workspace verification. |
 | [Interrupted input](../codex-rs/input-dispatch/src/recovery/tests.rs) | Only a local interruption can release queued follow-ups. Commands and pending receipts stay separate. |
