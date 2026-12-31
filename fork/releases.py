@@ -8,13 +8,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from keymap_snapshots import SNAPSHOTS, valid_snapshot
+
 if TYPE_CHECKING:
     from reviewed import FileResolution, Registry
 
 MARKER = "fork/upstream.txt"
 RESOLUTIONS = "fork/resolutions"
 RESOLUTION_FILE = re.compile(
-    rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.rs)\.(?:\d{{3,}}|file)\.json", re.ASCII
+    rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.(?:rs|snap))\.(?:\d{{3,}}|file)\.json",
+    re.ASCII,
 )
 WORKFLOWS = ".github/workflows"
 MERGE_CONFLICT_EXIT_CODE = 1
@@ -168,7 +171,12 @@ def reviewed_records(main: str) -> Registry:
         match = RESOLUTION_FILE.fullmatch(path)
         if not metadata.startswith(f"{REGULAR_MODE} blob ") or not match:
             raise RuntimeError(f"Expected a regular resolution file at {path}.")
-        sources[f"{main}:{path}"] = match.group("source")
+        source = match.group("source")
+        if not RUST_PATH.fullmatch(source) and (
+            source not in SNAPSHOTS or not path.endswith(WHOLE_FILE_SUFFIX)
+        ):
+            raise RuntimeError(f"Unsupported snapshot resolution at {path}.")
+        sources[f"{main}:{path}"] = source
     blobs = read_blobs(list(sources))
     records = Registry()
     for ref, content in blobs.items():
@@ -196,7 +204,7 @@ def complete_files(
     records: list[FileResolution], entries: StageEntries, eligible: set[str]
 ) -> FileContents:
     """Reuse edits beyond the markers only for the identical three file versions."""
-    from rust_conflicts import valid_rust
+    from rust_conflicts import clean_source, valid_rust
 
     matches: dict[str, list[FileResolution]] = defaultdict(list)
     for record in records:
@@ -224,8 +232,12 @@ def complete_files(
     blobs = read_blobs(list(accepted.values()))
     resolved: FileContents = {}
     for path, blob in accepted.items():
-        if valid_rust(blobs[blob]):
-            resolved[path] = blobs[blob]
+        content = blobs[blob]
+        if path in SNAPSHOTS:
+            if clean_source(content) and valid_snapshot(content):
+                resolved[path] = content
+        elif valid_rust(content):
+            resolved[path] = content
     return resolved
 
 
@@ -247,10 +259,10 @@ def parse_stages(stages: str) -> StageEntries:
 
 
 def regular_sources(entries: StageEntries, refs: dict[int, str]) -> set[str]:
-    """Require a regular Rust file at the original path in all three trees."""
+    """Require a regular file at the original path in all three trees."""
     paths: set[str] = set()
     for path in entries:
-        if RUST_PATH.fullmatch(path) and not is_generated(path):
+        if path in SNAPSHOTS or (RUST_PATH.fullmatch(path) and not is_generated(path)):
             paths.add(path)
     for stage, ref in refs.items():
         if not paths:
@@ -307,6 +319,9 @@ def resolve_files(
         if path in complete:
             resolved[path] = complete[path]
             reused += 1
+            continue
+        # Snapshots can only reuse a complete, approved file. Never infer a new baseline.
+        if path in SNAPSHOTS:
             continue
         result = resolve_rust(original, fork, upstream, marked)
         if result is None:

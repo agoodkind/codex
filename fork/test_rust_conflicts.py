@@ -18,6 +18,7 @@ from git_test_support import (
     expect_error,
     object_directory,
 )
+from keymap_snapshots import SNAPSHOTS
 from releases import (
     IMPORT_PREFIX,
     MARKER,
@@ -39,6 +40,10 @@ from reviewed import FileResolution, Resolution, Reviewed, capture, source_lines
 from rust_conflicts import complete_conflicts, resolve_rust, valid_rust
 
 RUST = "codex-rs"
+KEYMAP_IMPORT = f"{RESOLUTIONS}/main-2026-12-28"
+OTHER_SNAPSHOT = f"{RUST}/tui/src/snapshots/other.snap"
+SNAPSHOT_ERROR = "Unsupported snapshot resolution"
+SOURCE_ROOT = Path(__file__).resolve().parents[1]
 RECONNECT = f"{RUST}/tui/src/app/reconnect.rs"
 RECONNECT_CONFLICTS = 10
 RESUME = f"{RUST}/tui/src/app/resume_preparation.rs"
@@ -393,7 +398,10 @@ class ResolutionTests(GitTestCase):
                 stage_blob(path, git("rev-parse", f"{ref}:{path}"))
             stage_text(WORKFLOW, WORKFLOW_BODY)
 
-        load_files(f"{release.snapshot}^")
+        if release.previous_snapshot is None:
+            load_files(f"{release.snapshot}^")
+        else:
+            load_files(release.previous_snapshot)
         previous = commit_index("Previous release")
         load_files(release.snapshot)
         snapshot = commit_index(IMPORT_PREFIX + release.version, previous)
@@ -402,9 +410,37 @@ class ResolutionTests(GitTestCase):
         main = commit_index("Fork", previous)
         return PreparedImport(main=main, snapshot=snapshot)
 
+    def test_keymap_edits_require_the_exact_three_snapshot_versions(self) -> None:
+        refs = self.prepare(MAIN_IMPORT, *sorted(SNAPSHOTS))
+        git("read-tree", refs.main)
+        for path in sorted(SNAPSHOTS):
+            record = f"{KEYMAP_IMPORT}/{path}{WHOLE_FILE_SUFFIX}"
+            stage_text(record, (SOURCE_ROOT / record).read_text())
+        trusted = commit_index("Review keymap snapshots", refs.main)
+        git("reset", "--hard", trusted)
+        resolve.start(refs.snapshot)
+        assert not resolve.unmerged_files()
+        for path in sorted(SNAPSHOTS):
+            assert staged_file(path) == MAIN_IMPORT.accepted(path)
+
+        git("read-tree", trusted)
+        changed = min(SNAPSHOTS)
+        fork = git("show", f"{trusted}:{changed}")
+        stage_text(changed, fork + "\n\n")
+        updated = commit_index("Change the old screen", trusted)
+        _, resolved, pending = merge_files(refs.snapshot, updated, refs.snapshot)
+        assert pending == [changed]
+        assert set(resolved) == SNAPSHOTS - {changed}
+
+    def test_reject_unlisted_snapshots(self) -> None:
+        path = f"{KEYMAP_IMPORT}/{OTHER_SNAPSHOT}{WHOLE_FILE_SUFFIX}"
+        stage_text(path, INVALID_RECORD)
+        with expect_error(RuntimeError, SNAPSHOT_ERROR):
+            reviewed_records(git("write-tree"))
+
     def test_complete_files_require_all_inputs_and_the_recorded_result(self) -> None:
         refs = self.prepare(CODEX_178, RESUME)
-        data = Path(__file__).resolve().parents[1] / RESUME_RECORD
+        data = SOURCE_ROOT / RESUME_RECORD
         record = FileResolution.model_validate_json(data.read_bytes(), strict=True)
         git("read-tree", refs.main)
         stage_text(RESUME_RECORD, record.model_dump_json())

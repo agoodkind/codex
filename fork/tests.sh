@@ -2,8 +2,7 @@
 # [ag] Run fork Rust unit tests and CLI integration tests.
 set -euo pipefail
 
-# Both commands select the same packages. Cargo picks dependency features from
-# the selected packages, and a different selection compiles shared crates again.
+# Keep package selection consistent to reuse compiled dependencies.
 # Cargo reads CARGO_LOG before it starts sccache, which hashes the variable.
 readonly BUILD_ARGS=(
     --config 'env.CARGO_LOG.value=""'
@@ -49,5 +48,7 @@ readonly BUILD_ARGS=(
 )
 
 cargo test "${BUILD_ARGS[@]}" --timings --lib -- ::ag_ --color never
+
+python3 ../fork/keymap_snapshots.py "${BUILD_ARGS[@]}"
 
 cargo test "${BUILD_ARGS[@]}" --test app_server --test provider_environment --test remote_board -- ag_ --color never
