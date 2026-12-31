@@ -9,6 +9,7 @@ use super::tools::option;
 mod failures;
 mod git;
 mod github;
+mod shell; // [ag] Read syntax hints only for display.
 #[cfg(test)]
 mod tests;
 
