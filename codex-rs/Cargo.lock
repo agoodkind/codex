@@ -2988,6 +2988,17 @@ name = "codex-collaboration-mode-templates"
 version = "0.180.0"
 
 [[package]]
+name = "codex-command-results"
+version = "0.180.0"
+dependencies = [
+ "codex-shell-command",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "codex-config"
 version = "0.180.0"
 dependencies = [
@@ -5605,6 +5616,7 @@ dependencies = [
  "codex-backend-client",
  "codex-build-info",
  "codex-cloud-config",
+ "codex-command-results",
  "codex-config",
  "codex-connectors",
  "codex-context-fragments",

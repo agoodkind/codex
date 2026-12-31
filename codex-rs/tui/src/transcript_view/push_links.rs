@@ -7,9 +7,9 @@ use crate::chatwidget::ChatWidget;
 use crate::local_settings::LocalSettings;
 use crate::tui::FrameRequester;
 use codex_app_server_protocol::ThreadItemPayload;
+use codex_command_results::Branch;
+use codex_command_results::Review;
 use codex_http_client::HttpClientFactory;
-use serde::Deserialize;
-use serde::Serialize;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -19,56 +19,6 @@ mod cache;
 mod github;
 #[cfg(test)]
 mod tests;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Branch {
-    pub(super) repo: String,
-    pub(super) name: String,
-    pub(super) known: Option<Review>,
-    pub(super) ambiguous: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) struct Review {
-    pub(super) url: String,
-    pub(super) title: String,
-}
-
-impl Review {
-    pub(super) fn link(&self) -> Part {
-        let number = self.number();
-        let label = if self.title.is_empty() {
-            format!("PR #{number}")
-        } else {
-            format!("#{number} {}", self.title)
-        };
-        Part::Link(label, self.url.clone())
-    }
-
-    pub(super) fn number(&self) -> &str {
-        self.url.rsplit('/').next().expect("GitHub PR URL")
-    }
-}
-
-impl Branch {
-    fn link(&self) -> Option<Part> {
-        if self
-            .repo
-            .split('/')
-            .chain(self.name.split('/'))
-            .any(|s| matches!(s, "" | "." | ".."))
-        {
-            return None;
-        }
-        let mut url = url::Url::parse("https://github.com").ok()?;
-        url.path_segments_mut()
-            .ok()?
-            .extend(self.repo.split('/'))
-            .push("tree")
-            .extend(self.name.split('/'));
-        Some(Part::Link(self.name.clone(), url.into()))
-    }
-}
 
 impl ChatWidget {
     pub(crate) fn record_live_push(&mut self, item: &ThreadItemPayload) {

@@ -1,14 +1,12 @@
 //! Match GitHub lookups in this turn to the destination of each push.
-use super::super::push_links::Branch;
-use super::super::push_links::Review;
 use super::Kind;
 use super::Outcome;
 use super::Part;
-use super::Turn;
 use super::github;
 use super::pattern;
-use crate::exec_cell::ExecCall;
 use regex_lite::Regex;
+use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -18,27 +16,71 @@ pub(super) struct Heads {
     branches: HashMap<String, HashMap<String, Option<Review>>>,
 }
 
-impl Turn {
-    // The transcript visits newer cells first. Index explicit branch information
-    // before rendering so an earlier lookup can identify a later push.
-    pub(in crate::transcript_view) fn with_lookups<'a>(
-        calls: impl Iterator<Item = &'a ExecCall>,
-    ) -> Self {
-        let mut turn = Self::default();
-        for call in calls {
-            if !call.is_user_shell_command()
-                && call.command.iter().any(|arg| arg.contains("view"))
-                && call
-                    .output
-                    .as_ref()
-                    .is_some_and(|o| o.aggregated_output().contains("\"headRefName\""))
-            {
-                turn.detect(call);
-            }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Branch {
+    pub repo: String,
+    pub name: String,
+    pub known: Option<Review>,
+    pub ambiguous: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Review {
+    pub url: String,
+    pub title: String,
+}
+
+impl Review {
+    pub fn valid(&self) -> bool {
+        let Some(path) = self.url.strip_prefix("https://github.com/") else {
+            return false;
+        };
+        let pieces = path.split('/').collect::<Vec<_>>();
+        let [owner, repo, "pull", number] = pieces.as_slice() else {
+            return false;
+        };
+        [owner, repo].into_iter().all(|s| {
+            !matches!(*s, "" | "." | "..")
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        }) && number.parse::<u64>().is_ok_and(|n| n > 0)
+            && !self.title.trim().is_empty()
+    }
+
+    pub fn link(&self) -> Part {
+        let number = self.number();
+        let label = if self.title.is_empty() {
+            format!("PR #{number}")
+        } else {
+            format!("#{number} {}", self.title)
+        };
+        Part::Link(label, self.url.clone())
+    }
+
+    pub fn number(&self) -> &str {
+        self.url
+            .rsplit_once('/')
+            .map_or(&self.url, |(_, number)| number)
+    }
+}
+
+impl Branch {
+    pub fn link(&self) -> Option<Part> {
+        if self
+            .repo
+            .split('/')
+            .chain(self.name.split('/'))
+            .any(|s| matches!(s, "" | "." | ".."))
+        {
+            return None;
         }
-        // Only subsequent confirmations can establish that a silent merge succeeded.
-        turn.merged.clear();
-        turn
+        let mut url = url::Url::parse("https://github.com").ok()?;
+        url.path_segments_mut()
+            .ok()?
+            .extend(self.repo.split('/'))
+            .push("tree")
+            .extend(self.name.split('/'));
+        Some(Part::Link(self.name.clone(), url.into()))
     }
 }
 

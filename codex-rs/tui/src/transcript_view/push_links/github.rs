@@ -22,24 +22,6 @@ pub(super) enum Reply {
     Limited(i64),
 }
 
-impl Review {
-    pub(super) fn valid(&self) -> bool {
-        let Some(path) = self.url.strip_prefix("https://github.com/") else {
-            return false;
-        };
-        let pieces = path.split('/').collect::<Vec<_>>();
-        let [owner, repo, "pull", number] = pieces.as_slice() else {
-            return false;
-        };
-        [owner, repo].into_iter().all(|s| {
-            !matches!(*s, "" | "." | "..")
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        }) && number.parse::<u64>().is_ok_and(|n| n > 0)
-            && !self.title.trim().is_empty()
-    }
-}
-
 pub(super) fn parse(key: &Key, body: &Value, public: bool) -> Result<Reply> {
     let (rows, repo, branch, link) = if public {
         (body, "/head/repo/full_name", "/head/ref", "html_url")

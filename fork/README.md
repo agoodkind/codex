@@ -807,6 +807,8 @@ Sigstore signs each Windows archive. The workflow updates the voice manifest wit
 
 LLD runs ThinLTO for all five release targets. It caches each optimized module, and the next release reuses the modules that did not change. The `codex-release-stamp` crate compiles the version and commit ID into `codex`. In the executable crate, those values would make LLD optimize its four large modules again in every Linux release. The `codex-allocator` crate selects the memory allocator because LLD copies allocator functions into most modules.
 
+The `codex-command-results` crate parses command output for chat headings. When only a parser rule changes, the linker can reuse optimized terminal UI and CLI modules. The terminal UI still handles rendering and GitHub lookups.
+
 The LLD version must match the LLVM version in the Rust toolchain. The release workflow uses the LLD that ships with that toolchain.
 
 An ARM64 call instruction can jump at most 128 MB, and the macOS executable contains more code than that. LLD adds small jumps called thunks for the longer calls. The release workflow sets `--slop_scale` to reserve more room for thunks. With LLD's default, the link can fail with `thunk range overrun`.

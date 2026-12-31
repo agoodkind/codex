@@ -1,6 +1,7 @@
 //! Match the executable before reading any command-specific output.
 use super::Kind;
 use super::Outcome;
+use super::PlainLine;
 use super::builds;
 use super::git_args;
 use super::infrastructure;
@@ -86,6 +87,7 @@ pub(super) fn detect(
     args: &[&str],
     output: &str,
     exit: i32,
+    plain_line: PlainLine,
 ) -> Option<Vec<Outcome>> {
     let program = program.rsplit(['/', '\\']).next()?.trim_end_matches(".exe");
     if !PROGRAMS.contains(&program) {
@@ -120,11 +122,8 @@ pub(super) fn detect(
         let linked = PR_LINK.replace_all(output, "$2 ($1)");
         clean = linked
             .lines()
-            .map(|line| {
-                crate::exec_cell::plain_output_text(
-                    crate::exec_cell::command_output_line(line).into_owned(),
-                )
-            })
+            .map(plain_line)
+            .map(|line| line.trim_end().to_owned())
             .collect::<Vec<_>>()
             .join("\n");
         &clean
