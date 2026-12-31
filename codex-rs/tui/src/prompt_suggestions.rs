@@ -1,8 +1,10 @@
 //! [ag] Ask Rex which connected client owns the pane.
 use codex_config::types::TuiPromptSuggestionKey;
+use codex_prompt_suggestions::AcceptKey;
 use codex_prompt_suggestions::SuggestionKeys;
 pub(crate) use codex_prompt_suggestions::SuggestionRequest;
 use codex_prompt_suggestions::mobile_block_owner;
+use crossterm::event::KeyCode;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -11,9 +13,24 @@ pub(crate) fn resolve_keys(
     configured: TuiPromptSuggestionKey,
     cancellation: CancellationToken,
 ) -> SuggestionKeys {
-    let mut keys = SuggestionKeys::new(configured);
+    let mut keys = SuggestionKeys::new(match configured {
+        TuiPromptSuggestionKey::Auto => None,
+        TuiPromptSuggestionKey::Space => Some(AcceptKey::Space),
+        TuiPromptSuggestionKey::Right => Some(AcceptKey::Right),
+        TuiPromptSuggestionKey::Tab => Some(AcceptKey::Tab),
+    });
     refresh_owner(&mut keys, cancellation);
     keys
+}
+
+pub(crate) fn accepts(keys: &SuggestionKeys, code: KeyCode) -> bool {
+    let key = match code {
+        KeyCode::Tab => AcceptKey::Tab,
+        KeyCode::Char(' ') => AcceptKey::Space,
+        KeyCode::Right => AcceptKey::Right,
+        _ => return false,
+    };
+    keys.accepts(key)
 }
 
 pub(crate) fn refresh_owner(keys: &mut SuggestionKeys, cancellation: CancellationToken) {

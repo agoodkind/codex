@@ -1,5 +1,8 @@
 //! [ag] Select the source and model for background requests and validate the reply.
 
+mod eligibility;
+pub use eligibility::Eligibility;
+pub use eligibility::TurnPhase;
 use serde::Deserialize;
 use std::time::Duration;
 

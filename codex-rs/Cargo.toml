@@ -55,7 +55,9 @@ members = [
     "restart-policy",
     "settings",
     "status-format",
+    "suggestion-input",
     "suggestion-policy",
+    "suggestion-state",
     "terminal-resume",
     "title-history",
     "tool-output-json",
@@ -273,7 +275,9 @@ codex-release-status = { path = "release-status" }
 codex-restart-policy = { path = "restart-policy" }
 codex-settings = { path = "settings" }
 codex-status-format = { path = "status-format" }
+codex-suggestion-input = { path = "suggestion-input" }
 codex-suggestion-policy = { path = "suggestion-policy" }
+codex-suggestion-state = { path = "suggestion-state" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-title-history = { path = "title-history" }
 codex-tool-output-json = { path = "tool-output-json" }

@@ -1,0 +1,73 @@
+//! [ag] Resolve the acceptance key for an automatic suggestion in the current terminal.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcceptKey {
+    Tab,
+    Space,
+    Right,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SuggestionKeys {
+    configured: Option<AcceptKey>,
+    mobile: Arc<AtomicBool>,
+}
+
+impl SuggestionKeys {
+    pub fn new(configured: Option<AcceptKey>) -> Self {
+        Self {
+            configured,
+            ..Self::default()
+        }
+    }
+
+    // Each refresh gets a new flag so an older query cannot overwrite its result.
+    pub fn refresh(&mut self, block: &str) -> Option<Arc<AtomicBool>> {
+        if self.configured.is_some() || !block.starts_with("block:") {
+            return None;
+        }
+        self.mobile = Arc::new(AtomicBool::new(false));
+        Some(Arc::clone(&self.mobile))
+    }
+
+    pub fn accepts(&self, key: AcceptKey) -> bool {
+        match self.configured {
+            Some(configured) => key == configured,
+            None => {
+                key == AcceptKey::Tab
+                    || (key == AcceptKey::Space && self.mobile.load(Ordering::Relaxed))
+            }
+        }
+    }
+}
+
+pub fn mobile_block_owner(session: &serde_json::Value, block: &str) -> bool {
+    let owner = session["windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|window| window["layers"].as_array().into_iter().flatten())
+        .flat_map(|layer| layer["blocks"].as_array().into_iter().flatten())
+        .find(|pane| pane["block_id"] == block)
+        .and_then(|pane| pane["owner"].as_str());
+    let Some(owner) = owner.filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    session["clients"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|client| {
+            client["client_id"] == owner
+                && client["connection_state"] == "connected"
+                && client["info"]["kind"] == "app"
+                && matches!(client["info"]["platform"].as_str(), Some("ios" | "android"))
+        })
+}

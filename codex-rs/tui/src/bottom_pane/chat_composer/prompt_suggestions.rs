@@ -108,11 +108,9 @@ impl ChatComposer {
             return true;
         }
         if key.kind == KeyEventKind::Press
-            && self
-                .fork
-                .suggestions
-                .automatic()
-                .is_some_and(|suggestion| suggestion.keys.accepts(key.code))
+            && self.fork.suggestions.automatic().is_some_and(|suggestion| {
+                crate::prompt_suggestions::accepts(&suggestion.keys, key.code)
+            })
             && !self
                 .fork
                 .suggestion_reserved

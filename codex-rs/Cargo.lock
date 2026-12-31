@@ -5027,11 +5027,10 @@ dependencies = [
 name = "codex-prompt-suggestions"
 version = "0.180.0"
 dependencies = [
- "codex-app-server-protocol",
- "codex-config",
  "codex-protocol",
+ "codex-suggestion-input",
  "codex-suggestion-policy",
- "crossterm",
+ "codex-suggestion-state",
  "serde",
  "serde_json",
  "tokio-util",
@@ -5626,7 +5625,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-suggestion-input"
+version = "0.180.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "codex-suggestion-policy"
+version = "0.180.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "codex-suggestion-state"
 version = "0.180.0"
 dependencies = [
  "serde",

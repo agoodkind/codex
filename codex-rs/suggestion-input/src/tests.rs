@@ -23,8 +23,19 @@ fn ag_auto_accepts_space_only_for_the_connected_mobile_owner() {
             mobile_block_owner(&session, "block:current"),
             Ordering::Relaxed,
         );
-        assert!(keys.accepts(KeyCode::Tab));
-        assert_eq!(keys.accepts(KeyCode::Char(' ')), expected);
+        assert!(keys.accepts(AcceptKey::Tab));
+        assert_eq!(keys.accepts(AcceptKey::Space), expected);
         assert!(!mobile_block_owner(&session, "block:missing"));
     }
+}
+
+#[test]
+fn ag_stale_mobile_owner_cannot_enable_space_for_a_new_request() {
+    let mut keys = SuggestionKeys::default();
+    let first = keys.refresh("block:first").unwrap();
+    let second = keys.refresh("block:second").unwrap();
+    first.store(true, Ordering::Relaxed);
+    assert!(!keys.accepts(AcceptKey::Space));
+    second.store(true, Ordering::Relaxed);
+    assert!(keys.accepts(AcceptKey::Space));
 }
