@@ -2,6 +2,23 @@
 
 use super::*;
 
+pub(super) fn apply_instruction_settings(config: &Config, instructions: &mut BaseInstructions) {
+    if config.model_catalog.is_none()
+        && matches!(
+            instructions.provenance,
+            Some(BaseInstructionsProvenance::Model { .. })
+        )
+    {
+        if !config.update_plan_enabled {
+            instructions.text = codex_prompts::without_update_plan_instructions(&instructions.text);
+        }
+        if config.request_user_input_blocking_only {
+            instructions.text =
+                crate::context::blocking_questions::instructions(&instructions.text);
+        }
+    }
+}
+
 impl Session {
     pub(super) fn unified_agent_version(
         &self,
@@ -15,8 +32,7 @@ impl Session {
         Some(policy.for_turn(config, model, self.multi_agent_version()?))
     }
 
-    /// Render the request copy without changing instructions persisted or inherited by forks.
-    // [ag] Use the admitted turn's model without changing the original rollout.
+    /// Use the admitted turn's model without changing the original rollout.
     pub(crate) async fn instructions_for_turn(
         &self,
         turn: &TurnContext,
@@ -29,14 +45,7 @@ impl Session {
         {
             original.clone_from(&model.slug);
             base.text = render_model_instructions(model);
-            if turn.config.model_catalog.is_none() {
-                if !turn.config.update_plan_enabled {
-                    base.text = codex_prompts::without_update_plan_instructions(&base.text);
-                }
-                if turn.config.request_user_input_blocking_only {
-                    base.text = crate::context::blocking_questions::instructions(&base.text);
-                }
-            }
+            apply_instruction_settings(&turn.config, &mut base);
         }
         base
     }

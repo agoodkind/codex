@@ -213,18 +213,6 @@ pub(crate) struct SessionConfiguration {
 }
 
 impl SessionConfiguration {
-    pub(super) fn model_client<'a>(&'a self, session: &'a Session) -> &'a ModelClient {
-        self.provider_update
-            .as_ref()
-            .map_or(&session.services.model_client, |update| &update.client)
-    }
-
-    pub(super) fn models_manager<'a>(&'a self, session: &'a Session) -> &'a SharedModelsManager {
-        self.provider_update
-            .as_ref()
-            .map_or(&session.services.models_manager, |update| &update.catalog)
-    }
-
     pub(super) fn environment_defaults(&self) -> ThreadEnvironmentDefaults {
         ThreadEnvironmentDefaults::new(
             self.inferred_environment_config(),
@@ -494,23 +482,10 @@ impl SessionConfiguration {
     ) -> ConstraintResult<Self> {
         let mut next_configuration = self.clone();
         if let Some(turn_extension_init) = &updates.turn_extension_init {
-            let mut extensions = turn_extension_init.clone();
-            let provider = extensions.remove::<crate::codex_thread::ProviderUpdate>();
-            if !provider
-                .as_ref()
-                .is_some_and(|update| update.inherit_extensions)
-            {
-                next_configuration.turn_extension_init = extensions;
-            }
-            if let Some(update) = provider {
-                let config = Arc::make_mut(&mut next_configuration.original_config_do_not_use);
-                config.model_provider_id.clone_from(&update.id);
-                config.model_provider = update.provider.info().clone();
-                config.model_catalog.clone_from(&update.configured_catalog);
-                config.model.clone_from(&updates.step_settings.model);
-                next_configuration.provider = Arc::clone(&update.provider);
-                next_configuration.provider_update = Some(update);
-            }
+            next_configuration.apply_turn_extensions(
+                turn_extension_init.clone(),
+                updates.step_settings.model.as_deref(),
+            );
         }
         if let Some(disabled_plugin_ids) = &updates.disabled_plugin_ids {
             next_configuration.disabled_plugin_ids = disabled_plugin_ids.clone();

@@ -27,7 +27,6 @@
 
 use codex_login::AuthOwner;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
@@ -176,7 +175,6 @@ use codex_thread_context_ids::ThreadContextIds;
 
 // [ag] See fork.rs.
 mod fork;
-use fork::filter_inherited_items;
 
 pub const OPENAI_BETA_HEADER: &str = "OpenAI-Beta";
 pub const X_CODEX_INSTALLATION_ID_HEADER: &str = "x-codex-installation-id";
@@ -1374,18 +1372,7 @@ impl ModelClient {
         effort: Option<ReasoningEffortConfig>,
         summary: ReasoningSummaryConfig,
     ) -> Reasoning {
-        // [ag] A missing selection lets the API choose. "none" explicitly disables reasoning.
-        let effort = if self.state.provider.info().env_key.is_some() {
-            effort.filter(|selected| {
-                model_info
-                    .supported_reasoning_levels
-                    .iter()
-                    .any(|level| &level.effort == selected)
-                    || model_info.default_reasoning_level.as_ref() == Some(selected)
-            })
-        } else {
-            effort.or_else(|| model_info.default_reasoning_level.clone())
-        };
+        let effort = self.request_effort(model_info, effort);
         let disabled = effort == Some(ReasoningEffortConfig::None);
         Reasoning {
             effort: effort.map(|effort| model_info.resolve_reasoning_effort(effort)),
@@ -1441,14 +1428,7 @@ impl ModelClient {
         include_internal: bool,
     ) -> Result<ResponsesApiRequest> {
         let mut input = prompt.get_formatted_input_for_request(model_info);
-        if let Some(outputs) = self.state.local_outputs.get() {
-            filter_inherited_items(
-                &mut input,
-                outputs,
-                model_info.use_responses_lite,
-                responses_metadata.request_kind,
-            )?;
-        }
+        self.filter_inherited_items(&mut input, model_info, responses_metadata)?;
         if !self.reasoning_effort_override_enabled(model_info) {
             // Unsupported models and disabled overrides must also accept saved history.
             // Filter only the request copy; persisted history remains unchanged.
@@ -1540,15 +1520,7 @@ impl ModelClient {
         .then_some(StreamOptions {
             reasoning_summary_delivery: codex_api::ReasoningSummaryDelivery::SequentialCutoff,
         });
-        let has_reasoning = reasoning.effort.is_some()
-            || reasoning.summary.is_some()
-            || reasoning.context.is_some();
-        let mut include = Vec::new();
-        if self.state.provider.info().env_key.is_none()
-            || (has_reasoning && reasoning.effort != Some(ReasoningEffortConfig::None))
-        {
-            include.push("reasoning.encrypted_content".to_string());
-        }
+        let (reasoning, mut include) = self.reasoning_fields(reasoning);
         if self.state.output_token_replay_enabled && is_openai {
             include.push("output.encrypted_content".to_string());
         }
@@ -1593,7 +1565,7 @@ impl ModelClient {
             tools,
             tool_choice: "auto".to_string(),
             parallel_tool_calls: prompt.parallel_tool_calls && !model_info.use_responses_lite,
-            reasoning: has_reasoning.then_some(reasoning),
+            reasoning,
             store: false,
             stream: true,
             stream_options,
@@ -2528,10 +2500,8 @@ impl ResponsesHttpExecutor<'_> {
                 request.access_programs,
                 &mut request.client_metadata,
             )?;
-            // [ag] Standard Responses servers reject private Codex request fields.
-            if self.client.state.provider.info().env_key.is_some() && !include_internal {
-                request.client_metadata = None;
-            }
+            self.client
+                .filter_client_metadata(&mut request.client_metadata, include_internal);
             let inference_trace_attempt = inference_trace.start_attempt();
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             if let Some(input) = tool_metadata::bounded_input(&request, &request.input) {
@@ -2925,9 +2895,8 @@ impl ModelClientSession {
                 ws_payload.access_programs,
                 &mut ws_payload.client_metadata,
             )?;
-            if self.client.state.provider.info().env_key.is_some() && !include_internal {
-                ws_payload.client_metadata = None;
-            }
+            self.client
+                .filter_client_metadata(&mut ws_payload.client_metadata, include_internal);
             let mut ws_request = ResponsesWsRequest::ResponseCreate(ws_payload);
             stamp_ws_stream_request_start_ms(&mut ws_request);
             let ResponsesWsRequest::ResponseCreate(payload) = &ws_request;

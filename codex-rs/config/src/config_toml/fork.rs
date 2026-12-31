@@ -32,6 +32,15 @@ pub struct ProviderReasoning {
     pub plan: HashMap<String, ReasoningEffort>,
 }
 
+impl super::ConfigToml {
+    pub fn take_provider_reasoning(&mut self) -> ProviderReasoning {
+        ProviderReasoning {
+            model_picker: std::mem::take(&mut self.model_picker),
+            plan: std::mem::take(&mut self.plan_mode_reasoning_effort_by_provider),
+        }
+    }
+}
+
 impl ProviderReasoning {
     pub fn effort(&self, provider: &str, model: &str, mode: ModeKind) -> Option<&ReasoningEffort> {
         match mode {
@@ -78,6 +87,19 @@ pub struct Compaction {
     #[serde(default)]
     #[schemars(range(min = 0, max = 99))]
     pub keep_recent_percent: u8,
+}
+
+impl Compaction {
+    pub fn validated_keep_percent(settings: Option<&Self>) -> io::Result<u8> {
+        let percent = settings.map_or(0, |settings| settings.keep_recent_percent);
+        if percent > 99 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "compaction.keep_recent_percent must be between 0 and 99",
+            ));
+        }
+        Ok(percent)
+    }
 }
 
 // [ag] Version 0.179.0+ag.38 stored providers in a list with an explicit ID.

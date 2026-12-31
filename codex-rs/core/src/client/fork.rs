@@ -1,31 +1,79 @@
-//! [ag] Supply the active client's request settings to the provider history filter.
+//! [ag] Apply the active provider's request settings and history filter.
 
 use super::*;
 use codex_analytics::CompactionImplementation;
 use codex_provider_history::LocalOutputs;
 use codex_provider_history::RequestFilter;
-
-pub(crate) fn filter_inherited_items(
-    input: &mut Vec<ResponseItem>,
-    outputs: &LocalOutputs,
-    lite: bool,
-    request_kind: Option<CodexResponsesRequestKind>,
-) -> Result<()> {
-    RequestFilter {
-        lite,
-        compaction_v2: matches!(
-            request_kind,
-            Some(CodexResponsesRequestKind::Compaction(metadata))
-                if matches!(metadata.implementation(), CompactionImplementation::ResponsesCompactionV2)
-        ),
-        instruction_kinds: [
-            BaseInstructionsFragment::KIND,
-            crate::context::world_state::IncrementalToolsUpdate::KIND,
-        ],
-    }.apply(input, outputs)
-}
+use codex_provider_request::ReasoningLevels;
+use std::collections::HashSet;
 
 impl ModelClient {
+    pub(super) fn filter_inherited_items(
+        &self,
+        input: &mut Vec<ResponseItem>,
+        model_info: &ModelInfo,
+        metadata: &CodexResponsesMetadata,
+    ) -> Result<()> {
+        let Some(outputs) = self.state.local_outputs.get() else {
+            return Ok(());
+        };
+        let compaction_v2 = matches!(
+            metadata.request_kind,
+            Some(CodexResponsesRequestKind::Compaction(compaction))
+                if matches!(compaction.implementation(), CompactionImplementation::ResponsesCompactionV2)
+        );
+        RequestFilter {
+            lite: model_info.use_responses_lite,
+            compaction_v2,
+            instruction_kinds: [
+                BaseInstructionsFragment::KIND,
+                crate::context::world_state::IncrementalToolsUpdate::KIND,
+            ],
+        }
+        .apply(input, outputs)
+    }
+
+    pub(super) fn request_effort(
+        &self,
+        model: &ModelInfo,
+        selected: Option<ReasoningEffortConfig>,
+    ) -> Option<ReasoningEffortConfig> {
+        ReasoningLevels::from(model)
+            .for_request(selected, self.state.provider.info().env_key.is_some())
+    }
+
+    pub(super) fn reasoning_fields(
+        &self,
+        reasoning: Reasoning,
+    ) -> (Option<Reasoning>, Vec<String>) {
+        let present = reasoning.effort.is_some()
+            || reasoning.summary.is_some()
+            || reasoning.context.is_some();
+        let mut include = Vec::new();
+        if codex_provider_request::include_encrypted_reasoning(
+            self.state.provider.info().env_key.is_some(),
+            present,
+            reasoning.effort.as_ref(),
+        ) {
+            include.push("reasoning.encrypted_content".to_string());
+        }
+        (present.then_some(reasoning), include)
+    }
+
+    /// Standard Responses servers reject private Codex fields.
+    pub(super) fn filter_client_metadata(
+        &self,
+        metadata: &mut Option<HashMap<String, String>>,
+        include_internal: bool,
+    ) {
+        if !codex_provider_request::include_client_metadata(
+            self.state.provider.info().env_key.is_some(),
+            include_internal,
+        ) {
+            *metadata = None;
+        }
+    }
+
     pub(crate) fn with_provider_limit_id(mut self, id: &str) -> Self {
         if !codex_model_provider::provider_uses_first_party_auth_path(self.state.provider.info()) {
             self.provider_limit_id = Some(id.to_owned());

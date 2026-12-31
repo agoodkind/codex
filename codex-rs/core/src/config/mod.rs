@@ -206,6 +206,8 @@ mod requirements;
 mod resolved_permission_profile;
 pub(crate) use guardian_policy::resolve_guardian_policy_text;
 pub(crate) use guardian_policy::resolve_guardian_reviewer;
+// [ag] Apply user preferences to new and open sessions.
+mod fork;
 // [ag] Read project preferences from the user's private settings.
 pub mod mcp_preferences;
 mod runtime_refresh;
@@ -3111,6 +3113,14 @@ fn resolve_web_search_config(config_toml: &ConfigToml) -> Option<WebSearchConfig
         .map(Into::into)
 }
 
+fn resolve_experimental_request_user_input_enabled(config_toml: &ConfigToml) -> bool {
+    config_toml
+        .tools
+        .as_ref()
+        .and_then(|tools| tools.experimental_request_user_input.as_ref())
+        .is_none_or(|config| config.enabled)
+}
+
 fn resolve_update_plan_enabled(config_toml: &ConfigToml) -> bool {
     config_toml
         .tools
@@ -3737,13 +3747,7 @@ impl Config {
                 "model_post_turn_compact_threshold_percent must be between 0 and 100",
             ));
         }
-        let compact_keep_percent = cfg.compaction.as_ref().map_or(0, |settings| settings.keep_recent_percent);
-        if compact_keep_percent > 99 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "compaction.keep_recent_percent must be between 0 and 99",
-            ));
-        }
+        let compact_keep_percent = codex_config::config_toml::Compaction::validated_keep_percent(cfg.compaction.as_ref())?;
         let async_compaction_threshold_percent = cfg.features.as_ref()
             .and_then(|features| features.async_compaction.as_ref())
             .and_then(|feature| match feature {
@@ -4396,9 +4400,9 @@ impl Config {
         }
         let web_search_mode = resolve_web_search_mode(&cfg, &features, &constrained_web_search_mode);
         let web_search_config = resolve_web_search_config(&cfg);
-        let user_input = cfg.tools.as_ref().and_then(|tools| tools.experimental_request_user_input.as_ref());
-        let experimental_request_user_input_enabled = user_input.is_none_or(|config| config.enabled);
-        let request_user_input_blocking_only = user_input.is_none_or(|config| config.mode == codex_config::config_toml::QuestionMode::Wait);
+        let experimental_request_user_input_enabled =
+            resolve_experimental_request_user_input_enabled(&cfg);
+        let request_user_input_blocking_only = fork::blocking_questions(cfg.tools.as_ref());
         let update_plan_enabled = resolve_update_plan_enabled(&cfg);
         let image_generation_storage = cfg
             .tools
@@ -4442,6 +4446,7 @@ impl Config {
 
         let agent_roles =
             load_agent_roles(fs, &cfg, &config_layer_stack, &mut startup_warnings).await?;
+        let provider_reasoning = Box::new(cfg.take_provider_reasoning());
 
         let openai_base_url = cfg
             .openai_base_url
@@ -5197,10 +5202,7 @@ impl Config {
                 .unwrap_or_default(),
             model_reasoning_effort: cfg.model_reasoning_effort,
             plan_mode_reasoning_effort: cfg.plan_mode_reasoning_effort,
-            provider_reasoning: Box::new(codex_config::config_toml::ProviderReasoning {
-                model_picker: cfg.model_picker,
-                plan: cfg.plan_mode_reasoning_effort_by_provider,
-            }),
+            provider_reasoning,
             model_reasoning_summary: cfg.model_reasoning_summary,
             model_catalog,
             model_verbosity: cfg.model_verbosity,

@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 codex-provider-history = { workspace = true }
+codex-provider-request = { workspace = true }
 codex-question-policy = { workspace = true }
 codex-suspension-policy = { workspace = true }
 codex-turn-stream = { workspace = true }

@@ -32,10 +32,7 @@ pub(crate) enum RuntimeConfigRefresh {
 #[serde(default)]
 struct McpRefreshToml {
     #[serde(flatten)]
-    provider_reasoning: Box<codex_config::config_toml::ProviderReasoning>, // [ag]
-    subagent_model: Option<codex_config::config_toml::SubagentModel>, // [ag]
-    compaction: Option<codex_config::config_toml::Compaction>,
-    tools: Option<codex_config::config_toml::ToolsToml>,
+    preferences: super::fork::UserPreferences, // [ag]
     features: Option<FeaturesToml>,
     plugins: codex_config::types::PluginsConfigToml,
     #[serde(rename = "apps")]
@@ -219,25 +216,7 @@ impl Config {
         }
         if !matches!(scope, RuntimeConfigRefresh::Mcp) {
             config.tool_suggest = resolve_tool_suggest_config_from_layer_stack(&layers);
-            let percent = cfg
-                .compaction
-                .map_or(0, |setting| setting.keep_recent_percent);
-            if percent > 99 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "compaction.keep_recent_percent must be between 0 and 99",
-                ));
-            }
-            config.compact_keep_percent = percent;
-            config.provider_reasoning = cfg.provider_reasoning; // [ag]
-            config.subagent_model = cfg.subagent_model; // [ag]
-            let questions = cfg
-                .tools
-                .and_then(|tools| tools.experimental_request_user_input);
-            config.experimental_request_user_input_enabled =
-                questions.as_ref().is_none_or(|cfg| cfg.enabled);
-            config.request_user_input_blocking_only = questions
-                .is_none_or(|cfg| cfg.mode == codex_config::config_toml::QuestionMode::Wait);
+            cfg.preferences.apply(&mut config)?;
         }
         config.config_layer_stack = layers
             .with_mcp_ema_cancellation(self.config_layer_stack.mcp_ema_cancellation().clone());

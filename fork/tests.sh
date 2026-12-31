@@ -34,6 +34,7 @@ readonly BUILD_ARGS=(
     -p codex-pane-policy
     -p codex-prompt-suggestions
     -p codex-provider-history
+    -p codex-provider-request
     -p codex-push-links
     -p codex-push-policy
     -p codex-question-policy

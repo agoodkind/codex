@@ -22,10 +22,13 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::debug;
 
+// [ag] Check the provider and retention target before reusing a request.
+mod fork;
+pub(super) use fork::running;
+
 #[derive(PartialEq, Eq)]
 struct CompactionAttempt {
-    keep: crate::compact_keep::KeepPercent,
-    provider_id: String,
+    settings: fork::TurnSettings,
     history_version: u64,
     model_slug: String,
     compaction_hash: Option<String>,
@@ -39,11 +42,6 @@ pub(crate) struct AsyncCompactionState {
     result: Option<oneshot::Receiver<Box<BackgroundCompactionCandidate>>>,
     tasks: TaskTracker,
     shutdown_cancellation: CancellationToken,
-}
-
-// [ag] A background compaction can still stream while the foreground model waits.
-pub(super) async fn running(sess: &Session) -> bool {
-    !sess.state.lock().await.async_compaction.tasks.is_empty()
 }
 
 impl AsyncCompactionState {
@@ -104,8 +102,7 @@ pub(super) async fn maybe_start(
         let mut state = sess.state.lock().await;
         let model_info = &step_context.settings.model_info;
         let attempt = CompactionAttempt {
-            keep: crate::compact_keep::KeepPercent::for_turn(turn_context),
-            provider_id: turn_context.config.model_provider_id.clone(),
+            settings: fork::TurnSettings::capture(turn_context),
             history_version: state.history.history_version(),
             model_slug: model_info.slug.clone(),
             compaction_hash: model_info.comp_hash.clone(),
@@ -182,9 +179,7 @@ pub(super) async fn take_ready(
     }
     let mut state = sess.state.lock().await;
     let attempt = state.async_compaction.last_attempt.as_ref()?;
-    if attempt.provider_id != turn_context.config.model_provider_id
-        || attempt.keep != crate::compact_keep::KeepPercent::for_turn(turn_context)
-    {
+    if !attempt.settings.matches(turn_context) {
         return None;
     }
     let mut result = state.async_compaction.result.take()?;
@@ -212,11 +207,10 @@ pub(crate) async fn wait_for_pending(
         let result = state.async_compaction.result.take()?;
         let model = &step_context.settings.model_info;
         let attempt = state.async_compaction.last_attempt.as_ref()?;
-        if attempt.keep != crate::compact_keep::KeepPercent::for_turn(&step_context.turn)
+        if !attempt.settings.matches(&step_context.turn)
             || attempt.history_version != state.history.history_version()
             || attempt.model_slug != model.slug
             || attempt.compaction_hash != model.comp_hash
-            || attempt.provider_id != step_context.turn.config.model_provider_id
             || attempt.auth_owner != step_context.turn.model_client.auth_owner()
         {
             return None;

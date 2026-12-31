@@ -489,6 +489,8 @@ use codex_utils_stream_parser::ProposedPlanSegment;
 mod fork;
 // [ag] Preserve pending questions across daemon updates.
 mod fork_questions;
+// [ag] Keep the provider settings and model catalog together.
+mod provider;
 // [ag] Restore the provider filter before assembling the next request.
 mod provider_replay;
 
@@ -1059,22 +1061,7 @@ impl Session {
                 .is_some(),
         )
         .await?;
-        // [ag] Seed fresh chats from the selected provider. A resumed chat may have explicitly cleared effort.
-        if config.model_provider.env_key.is_some()
-            && matches!(&conversation_history, InitialHistory::New)
-        {
-            let config = Arc::make_mut(&mut config);
-            config.model_reasoning_effort = config
-                .model_reasoning_effort
-                .take()
-                .filter(|effort| {
-                    model_info
-                        .supported_reasoning_levels
-                        .iter()
-                        .any(|level| &level.effort == effort)
-                })
-                .or_else(|| model_info.default_reasoning_level.clone());
-        }
+        provider::seed_effort(&mut config, &conversation_history, &model_info);
         // A side fork can inherit Persistent from either the parent or the server config.
         // Leave the effort unset so the resolved model supplies its default, if any.
         if matches!(&conversation_history, InitialHistory::Forked(_))
@@ -2079,24 +2066,11 @@ impl Session {
         }
     }
 
+    /// Render the request copy without changing instructions persisted or inherited by forks.
     pub(crate) async fn get_prompt_base_instructions(&self) -> BaseInstructions {
         let config = self.get_config().await;
         let mut instructions = self.get_base_instructions().await;
-        if config.model_catalog.is_none()
-            && matches!(
-                instructions.provenance,
-                Some(BaseInstructionsProvenance::Model { .. })
-            )
-        {
-            if !config.update_plan_enabled {
-                instructions.text =
-                    codex_prompts::without_update_plan_instructions(&instructions.text);
-            }
-            if config.request_user_input_blocking_only {
-                instructions.text =
-                    crate::context::blocking_questions::instructions(&instructions.text);
-            }
-        }
+        fork::apply_instruction_settings(&config, &mut instructions);
         instructions
     }
 
@@ -2238,11 +2212,9 @@ impl Session {
 
                 // Seed usage info from the recorded rollout so UIs can show token counts
                 // immediately on resume/fork.
-                if let Some(mut info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    // A temporary helper inherits context but must only report its own usage.
-                    if turn_context.config.ephemeral {
-                        info.total_token_usage.by_model = None;
-                    }
+                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
+                    let info =
+                        codex_provider_request::fork_usage(info, turn_context.config.ephemeral);
                     let mut state = self.state.lock().await;
                     state.set_token_info(Some(info));
                 }
@@ -2706,11 +2678,6 @@ impl Session {
             self.prepare_settings(&state.session_configuration, updates)?
         };
         Ok(configuration.thread_config_snapshot(configuration.environments.clone()))
-    }
-
-    pub(crate) async fn current_models_manager(&self) -> SharedModelsManager {
-        let state = self.state.lock().await;
-        Arc::clone(state.session_configuration.models_manager(self))
     }
 
     pub(crate) async fn selected_model_info(&self) -> Arc<ModelInfo> {
@@ -5944,17 +5911,9 @@ impl Session {
                 );
             }
             state.history.checkpoint_sampling(&mut items);
-            // [ag] A checkpoint can replace every earlier provider selection record.
             state
                 .session_configuration
-                .model_client(self)
-                .record_provider_replay(
-                    &state
-                        .session_configuration
-                        .original_config_do_not_use
-                        .model_provider_id,
-                    &mut items,
-                );
+                .record_checkpoint(self, &mut items);
             let replacement_history = items.clone();
             state
                 .history
@@ -6884,17 +6843,11 @@ impl Session {
         context: TokenUsageContext,
     ) -> CodexResult<()> {
         let token_info = if let Some(token_usage) = usage.provider.as_ref() {
-            let mut attributed = token_usage.clone();
-            if token_usage.reported_details.is_some() {
-                attributed.by_model = Some(vec![
-                    codex_protocol::protocol::ModelTokenUsage::from_response(
-                        turn_context.config.model_provider_id.clone(),
-                        settings.model_info.slug.clone(),
-                        token_usage,
-                    ),
-                ]);
-            }
-            let token_usage = &attributed;
+            let token_usage = &codex_provider_request::response_usage(
+                token_usage,
+                &turn_context.config.model_provider_id,
+                &settings.model_info.slug,
+            );
             let token_info = {
                 let mut state = self.state.lock().await;
                 match context {
