@@ -46,7 +46,7 @@ impl SessionHeaderHistoryCell {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if crate::fork_update::is_local_result(&status.notice) {
+        if status.notice.is_local_result() {
             return None;
         }
         status.write_header(&crate::status::update_palette(), &mut |span, url| {

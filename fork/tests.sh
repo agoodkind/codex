@@ -29,6 +29,7 @@ readonly BUILD_ARGS=(
     -p codex-provider-history
     -p codex-push-links
     -p codex-push-policy
+    -p codex-release-policy
     -p codex-release-status
     -p codex-settings
     -p codex-status-format

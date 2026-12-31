@@ -5166,6 +5166,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-release-policy"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "codex-build-info",
+ "codex-daemon-updates",
+ "pretty_assertions",
+ "semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "codex-release-stamp"
 version = "0.180.0"
 dependencies = [
@@ -5178,14 +5192,13 @@ version = "0.180.0"
 dependencies = [
  "anyhow",
  "chrono",
- "codex-build-info",
  "codex-daemon-updates",
+ "codex-release-policy",
  "codex-status-format",
  "libc",
  "pretty_assertions",
  "regex-lite",
  "semver",
- "serde",
  "serde_json",
 ]
 
@@ -5576,6 +5589,7 @@ version = "0.180.0"
 dependencies = [
  "codex-build-info",
  "codex-protocol",
+ "codex-release-policy",
  "ratatui",
 ]
 

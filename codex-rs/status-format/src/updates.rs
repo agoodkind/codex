@@ -1,6 +1,7 @@
 //! [ag] Build the Updates tab from installed and running versions.
 use super::ForkNotice;
 use super::ForkStatus;
+use super::NoticeStyle;
 use super::Palette;
 use codex_build_info::UPSTREAM_VERSION;
 use ratatui::style::Stylize;

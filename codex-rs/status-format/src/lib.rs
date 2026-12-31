@@ -4,6 +4,7 @@ pub mod providers;
 mod tests;
 pub mod updates;
 
+pub use codex_release_policy::ForkNotice;
 use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
@@ -22,27 +23,6 @@ pub fn session_label(side: bool) -> &'static str {
 }
 
 #[derive(Debug, Default, PartialEq)]
-pub enum ForkNotice {
-    #[default]
-    Checking,
-    Current,
-    Waiting(String),
-    Testing(String),
-    Building(String),
-    BuildingRevision(Option<String>),
-    Outdated,
-    Available(String),
-    Ready(String),
-    Conflict(String),
-    Blocked(String),
-    Stale,
-    InstallFailed(String),
-    CheckFailed(String),
-    ConfigRejected(String),
-    Unknown,
-}
-
-#[derive(Debug, Default, PartialEq)]
 pub struct ForkStatus {
     pub upstream: Option<String>,
     pub latest: Option<String>,
@@ -54,12 +34,17 @@ pub struct ForkStatus {
     pub link: Option<(String, String)>,
 }
 
-impl ForkNotice {
-    pub fn message(&self) -> Span<'static> {
+pub trait NoticeStyle {
+    fn message(&self) -> Span<'static>;
+    fn styled(&self, palette: &Palette) -> Span<'static>;
+}
+
+impl NoticeStyle for ForkNotice {
+    fn message(&self) -> Span<'static> {
         self.styled(&Palette::default())
     }
 
-    pub fn styled(&self, palette: &Palette) -> Span<'static> {
+    fn styled(&self, palette: &Palette) -> Span<'static> {
         match self {
             Self::Checking => "Checking for updates…".dim(),
             Self::Outdated => Span::styled("Release information is out of date", palette.attention),

@@ -1,6 +1,7 @@
 // [ag] Check fork installation, cleanup, and startup status.
 use super::*;
 use codex_release_status::State;
+use codex_status_format::NoticeStyle;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use pretty_assertions::assert_eq;

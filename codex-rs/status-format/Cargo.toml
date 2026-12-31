@@ -15,4 +15,5 @@ workspace = true
 [dependencies]
 codex-build-info = { workspace = true }
 codex-protocol = { workspace = true }
+codex-release-policy = { workspace = true }
 ratatui = { workspace = true }
