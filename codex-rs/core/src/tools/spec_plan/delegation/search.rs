@@ -61,7 +61,7 @@ impl ToolExecutor<ToolInvocation> for Search {
                 ));
             };
             let Query { query } = parse_arguments(arguments)?;
-            if query.trim().is_empty() {
+            if !codex_tool_policy::delegation::valid_web_query(&query) {
                 return Err(FunctionCallError::RespondToModel(
                     "Enter a nonempty web search query.".into(),
                 ));

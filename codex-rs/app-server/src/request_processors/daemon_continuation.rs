@@ -283,11 +283,12 @@ impl ThreadRequestProcessor {
         let valid: Vec<_> = approvals
             .into_iter()
             .filter(|approval| {
-                pending.matches(
+                pending.can_replay(
                     approval.thread_id,
                     approval.turn_id.as_deref(),
                     &approval.call_id,
-                ) && !daemon_threads.is_call_started(thread_id, &approval.call_id)
+                    || daemon_threads.is_call_started(thread_id, &approval.call_id),
+                )
             })
             .collect();
         if valid.is_empty() {
@@ -516,23 +517,15 @@ impl ThreadRequestProcessor {
                 }
                 RecoveryOutcome::Started { turn_id }
             }
-            Ok(TurnInputSubmission::NotSubmitted { reason }) => match reason {
-                NotSubmittedReason::NotIdle => RecoveryOutcome::RetryableFailure,
-                NotSubmittedReason::Superseded | NotSubmittedReason::PendingTriggerTurn => {
-                    RecoveryOutcome::Superseded
-                }
-                _ => RecoveryOutcome::Ineligible,
-            },
+            Ok(TurnInputSubmission::NotSubmitted { reason }) => {
+                codex_turn_recovery::declined(reason)
+            }
             Ok(TurnInputSubmission::Steered { .. } | TurnInputSubmission::Accepted) => {
                 unreachable!("continuation must start or decline")
             }
             Err(err) => {
                 tracing::warn!(%thread_id, %err, "Recovery continuation failed");
-                if err.retry_delay(1).is_some() {
-                    RecoveryOutcome::RetryableFailure
-                } else {
-                    RecoveryOutcome::PermanentFailure
-                }
+                RecoveryOutcome::failure(err.retry_delay(1).is_some())
             }
         }
     }

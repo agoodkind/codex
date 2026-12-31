@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
+pub use codex_daemon_updates::handoff::install::DaemonInstallAction;
+use codex_daemon_updates::handoff::install::Installation;
+use codex_daemon_updates::handoff::install::Package;
 use codex_install_context::CodexPackageManifest;
 use codex_install_context::InstallContext;
 
@@ -17,15 +20,6 @@ use crate::Daemon;
 use crate::install_lock::acquire_install_lock;
 use crate::managed_install;
 use crate::settings::DaemonSettings;
-
-/// [ag] The confirmation and the installer must agree on how to handle the daemon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DaemonInstallAction {
-    Stopped,
-    VerifyCurrent,
-    Handoff,
-    Restart,
-}
 
 /// The complete CLI package offered for a daemon installation.
 pub struct InstallRequest {
@@ -165,12 +159,7 @@ async fn prepare_from_package(
         let cancel = terminate.recv();
         #[cfg(not(unix))]
         let cancel = std::future::pending::<Option<()>>();
-        Box::pin(crate::update_loop::fork::recover(
-            daemon,
-            &root,
-            cancel,
-        ))
-        .await?;
+        Box::pin(crate::update_loop::fork::recover(daemon, &root, cancel)).await?;
     }
     let backend = daemon.running_backend_instance(settings).await?;
     anyhow::ensure!(
@@ -215,14 +204,9 @@ async fn prepare_from_package(
     let manifest_bytes = std::fs::read(source.join("codex-package.json"))?;
     let manifest: CodexPackageManifest = serde_json::from_slice(&manifest_bytes)?;
     let version = manifest.version.to_string();
-    // [ag] Keep official Linux replacements pinned.
-    let stable = stable_version(&version).is_some();
     let target = platform_target()?;
-    let automatic = stable
-        && (crate::APPLE_SILICON
-            || mode == InstallMode::Missing
-            || (codex_build_info::fork_version(&version).is_some()
-                && target == crate::FORK_TARGET));
+    let Package { stable, automatic } =
+        Package::classify(&version, target, mode == InstallMode::Missing);
     let mut metadata: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
     let entrypoint = if cfg!(windows) {
         "bin/codex.exe"
@@ -243,26 +227,15 @@ async fn prepare_from_package(
     let release_name = format!("{version}-{target}");
     // [ag] Recheck the same action under the installation locks. Never replace
     // a confirmed live handoff with a disruptive restart.
-    let install_action = |name: &str| -> Result<DaemonInstallAction> {
-        if backend.is_none() {
-            return Ok(DaemonInstallAction::Stopped);
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if mode == InstallMode::Replace
-            && crate::FORK_UPDATES
-            && automatic
-            && previous_root == root
-            && let Some(previous) = previous_release.as_deref()
-            && crate::update_loop::fork::supports_pair(previous, name)
-            && daemon.is_stable_standalone_release()?
-        {
-            if previous.file_name().and_then(|part| part.to_str()) == Some(name) {
-                return Ok(DaemonInstallAction::VerifyCurrent);
-            }
-            return Ok(DaemonInstallAction::Handoff);
-        }
-        Ok(DaemonInstallAction::Restart)
+    let installation = Installation {
+        running: backend.is_some(),
+        replacing: mode == InstallMode::Replace,
+        automatic,
+        same_root: previous_root == root,
+        previous: previous_release.as_deref(),
     };
+    let install_action =
+        |name: &str| installation.action(name, || daemon.is_stable_standalone_release());
     let action = install_action(&release_name)?;
     if mode == InstallMode::Replace {
         if !confirm(&InstallRequest {
@@ -714,14 +687,6 @@ fn package_tree(
         }
     }
     Ok(hasher.finalize().to_hex().to_string())
-}
-
-// [ag] Accept fork revisions on supported release platforms.
-fn stable_version(value: &str) -> Option<semver::Version> {
-    let (version, revision) = managed_install::release_version(value)?;
-    ((crate::FORK_UPDATES || revision == 0)
-        && (version.major, version.minor, version.patch) != (0, 0, 0))
-        .then_some(version)
 }
 
 pub(super) fn validate_package(root: &Path, entrypoint: &str) -> Result<()> {

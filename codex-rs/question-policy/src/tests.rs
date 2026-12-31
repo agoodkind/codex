@@ -140,7 +140,16 @@ fn ag_command_transfer_excludes_retries_network_requests_and_extra_permissions()
         parsed_cmd: Vec::new(),
     };
     assert!(review.can_transfer_command(&command));
+    let args = command.command.clone();
+    assert!(command::binds("call", &args, &command));
+    assert!(!command::binds("other", &args, &command));
+    assert!(!command::binds("call", &[], &command));
+    command.kind = ExecApprovalKind::HumanCommand;
+    assert!(review.can_transfer_command(&command));
+    assert!(!command::binds("call", &args, &command));
+    command.kind = ExecApprovalKind::Command;
     command.approval_id = Some("retry".into());
+    assert!(!command::binds("call", &args, &command));
     assert!(!review.can_transfer_command(&command));
     command.approval_id = None;
     command.network_approval_context = Some(NetworkApprovalContext {
@@ -154,4 +163,97 @@ fn ag_command_transfer_excludes_retries_network_requests_and_extra_permissions()
     command.additional_permissions = None;
     command.environment_id = Some("other".into());
     assert!(!review.can_transfer_command(&command));
+    assert!(command::binds("call", &args, &command));
+}
+
+#[test]
+fn ag_a_local_command_proposal_requires_more_checks_than_launch() {
+    use codex_protocol::models::SandboxPermissions;
+    use command::Launch;
+    use command::Proposal;
+
+    let launch = Launch {
+        needs_approval: true,
+        network: false,
+        shell_snapshot: false,
+    };
+    let ready = Proposal {
+        launch,
+        remote: false,
+        network_policy: false,
+        preapproved: false,
+        additional_permissions: false,
+        sandbox: SandboxPermissions::RequireEscalated,
+        completion_timeout: false,
+        tty: false,
+        login_shell: false,
+        same_directory: true,
+        non_root: false,
+    };
+    assert!(ready.can_prepare());
+    for invalid in [
+        Launch {
+            needs_approval: false,
+            ..launch
+        },
+        Launch {
+            network: true,
+            ..launch
+        },
+        Launch {
+            shell_snapshot: true,
+            ..launch
+        },
+    ] {
+        assert!(!invalid.can_review());
+        assert!(
+            !Proposal {
+                launch: invalid,
+                ..ready
+            }
+            .can_prepare()
+        );
+    }
+    for invalid in [
+        Proposal {
+            remote: true,
+            ..ready
+        },
+        Proposal {
+            network_policy: true,
+            ..ready
+        },
+        Proposal {
+            preapproved: true,
+            ..ready
+        },
+        Proposal {
+            additional_permissions: true,
+            ..ready
+        },
+        Proposal {
+            sandbox: SandboxPermissions::UseDefault,
+            ..ready
+        },
+        Proposal {
+            completion_timeout: true,
+            ..ready
+        },
+        Proposal { tty: true, ..ready },
+        Proposal {
+            login_shell: true,
+            ..ready
+        },
+        Proposal {
+            same_directory: false,
+            ..ready
+        },
+        Proposal {
+            non_root: true,
+            ..ready
+        },
+    ] {
+        assert!(!invalid.can_prepare());
+        assert!(invalid.launch.can_review());
+    }
 }

@@ -8,12 +8,13 @@ use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::ThreadSettingsAppliedEvent;
 use codex_protocol::protocol::TurnStartedEvent;
+use codex_suspension_policy::checkpoint;
+use codex_suspension_policy::checkpoint::Checkpoint;
+use codex_suspension_policy::checkpoint::ChildHistory;
 use std::sync::Arc;
 
 struct Capture {
-    revision: u64,
-    sequence: u64,
-    turn: Option<String>,
+    checkpoint: Checkpoint,
     results: Vec<crate::PendingAgentMessage>,
     wake: Option<String>,
 }
@@ -33,15 +34,16 @@ impl CodexThread {
         let Ok(state) = self.session.state.try_lock() else {
             return false;
         };
-        capture.revision == state.history.history_version()
-            && capture.sequence == state.history.input_sequence()
-            && capture.turn.as_deref() == turn_id
-            && self
-                .session
-                .input_queue
-                .temporary_results_for_update()
-                .as_ref()
-                == Some(&capture.results)
+        capture.checkpoint.matches(
+            state.history.history_version(),
+            state.history.input_sequence(),
+            turn_id,
+        ) && self
+            .session
+            .input_queue
+            .temporary_results_for_update()
+            .as_ref()
+            == Some(&capture.results)
     }
 
     // The host owns the checkpoint before we claim any unread report.
@@ -76,12 +78,13 @@ impl CodexThread {
     pub async fn ephemeral_history_for_update(&self) -> Option<Vec<RolloutItem>> {
         let session = &self.session;
         let config = self.config_snapshot().await;
-        if !config.ephemeral
-            || session.live_thread().is_some()
-            || session.is_hosted_worker()
-            || (self.session_source().is_non_root_agent()
-                && self.session_source().parent_thread_id().is_none())
-        {
+        if !checkpoint::can_capture(
+            config.ephemeral,
+            session.live_thread().is_some(),
+            session.is_hosted_worker(),
+            self.session_source().is_non_root_agent(),
+            self.session_source().parent_thread_id().is_some(),
+        ) {
             return None;
         }
         let active = {
@@ -106,8 +109,7 @@ impl CodexThread {
         let previous = metadata.last_started_turn_id.clone();
         checkpoint.resume_metadata = Some(metadata);
         let results = session.input_queue.temporary_results_for_update()?;
-        let wake = if active.is_none()
-            && !results.is_empty()
+        let wake = if checkpoint::needs_wake_check(active.is_some(), results.len())
             && (session.has_outstanding_durable_sleep()
                 || session.should_wake_on_agent_messages().await)
         {
@@ -167,10 +169,11 @@ impl CodexThread {
                 },
             )));
         }
-        if active.is_none()
-            && source.parent_thread_id().is_some()
-            && let Some(turn_id) = previous
-        {
+        if let ChildHistory::RecordStatus(turn_id) = checkpoint::child_history(
+            active.is_some(),
+            source.parent_thread_id().is_some(),
+            previous,
+        ) {
             let status = self.agent_status().await;
             let event = match status {
                 AgentStatus::Interrupted => {
@@ -227,9 +230,11 @@ impl CodexThread {
         session.services.thread_extension_data.insert(Capture {
             results,
             wake,
-            revision,
-            sequence,
-            turn: active.map(|turn| turn.sub_id.clone()),
+            checkpoint: Checkpoint {
+                revision,
+                sequence,
+                turn: active.map(|turn| turn.sub_id.clone()),
+            },
         });
         Some(history)
     }

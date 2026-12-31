@@ -6,7 +6,6 @@ use super::WorldStateUpdate;
 use crate::context::ContextualUserFragment;
 use codex_prompts::ResolvedCollaborationModeMessages;
 use codex_prompts::ResolvedModelMessages;
-use codex_prompts::without_update_plan_instructions;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
 use codex_protocol::models::ContentItem;
@@ -68,12 +67,11 @@ impl CollaborationModeState {
                 return instructions;
             }
             let mut instructions = instructions;
-            if !update_plan_enabled {
-                instructions = without_update_plan_instructions(&instructions);
-            }
-            if blocking_only {
-                instructions = crate::context::blocking_questions::instructions(&instructions);
-            }
+            codex_prompts::question_guidance::apply(
+                &mut instructions,
+                update_plan_enabled,
+                blocking_only,
+            );
             instructions
         });
         // Keep an empty-state snapshot so removing instructions clears retained history only once.

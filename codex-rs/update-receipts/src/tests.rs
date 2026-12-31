@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn ag_withdrawal_keeps_other_turns_and_non_user_inputs() {
+    let ids = ["requested".to_string()];
+    assert!(Withdrawal::for_turn("b", "a", &ids).is_none());
+    let Some(request) = Withdrawal::for_turn("a", "a", &ids) else {
+        panic!("the active turn should accept the withdrawal");
+    };
+    assert!(request.matches(true, &ids[0]));
+    assert!(!request.matches(false, &ids[0]));
+    assert!(!request.matches(true, "other"));
+    assert_eq!(
+        after_withdrawal(false, || unreachable!(), true),
+        AfterWithdrawal::Keep
+    );
+    assert_eq!(
+        after_withdrawal(true, || true, false),
+        AfterWithdrawal::Keep
+    );
+    assert_eq!(
+        after_withdrawal(true, || false, false),
+        AfterWithdrawal::ClearSteer
+    );
+    assert_eq!(
+        after_withdrawal(true, || false, true),
+        AfterWithdrawal::ClearSteerAndActivity
+    );
+}
+
+#[test]
 fn ag_recovery_receipt_matches_the_interrupted_turn() {
     let pending = [("steer".to_owned(), Some("previous".to_owned()))];
     let mut history = Queue::new(&pending).history(ThreadState::Active);

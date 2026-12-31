@@ -8,6 +8,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::time::Duration;
 
+pub mod metadata;
+
 pub const INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

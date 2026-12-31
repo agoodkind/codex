@@ -17,6 +17,10 @@ use super::UserMessageHistoryRecord;
 use super::UserMessageSource;
 use codex_input_dispatch::recovery;
 use codex_input_dispatch::recovery::FollowUps;
+use codex_input_dispatch::waiting;
+use codex_input_dispatch::waiting::Send as SendAction;
+use codex_input_dispatch::waiting::SendRequest;
+use codex_input_dispatch::waiting::Waiting;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 
@@ -31,26 +35,12 @@ pub(in crate::chatwidget) struct QueueForkState {
     pub(in crate::chatwidget) recovery_ids: HashSet<String>,
 }
 
-/// A steer can leave the server only before the model reads it.
-fn can_withdraw(steer: &PendingSteer) -> bool {
-    !steer.needs_confirmation
-        && !steer.optimistically_rendered
-        && steer.source != UserMessageSource::QuestionAnswer
-}
-
-fn is_shell_command(message: &QueuedUserMessage) -> bool {
-    match message.action {
-        QueuedInputAction::RunShell => true,
-        QueuedInputAction::Plain => message.user_message.text.starts_with('!'),
-        _ => false,
-    }
-}
-
-/// The server may already have these messages. Only a receipt can settle them.
 fn awaits_receipt(message: &QueuedUserMessage) -> bool {
-    !matches!(message.delivery, MessageDelivery::ReviewRequired(_))
-        && (message.is_unconfirmed()
-            || matches!(message.delivery, MessageDelivery::AwaitingAttachment(_)))
+    waiting::awaits_receipt(
+        matches!(message.delivery, MessageDelivery::ReviewRequired(_)),
+        message.is_unconfirmed(),
+        matches!(message.delivery, MessageDelivery::AwaitingAttachment(_)),
+    )
 }
 
 /// Commands and answers must stay separate from ordinary messages.
@@ -156,44 +146,44 @@ impl ChatWidget {
         false
     }
 
-    fn has_messages_to_take_back(&self) -> bool {
-        let takes_back_shell = self.takes_back_shell_command();
-        self.pending_image_submission.is_some()
-            || !self.input_queue.rejected_steers_queue.is_empty()
-            || self.withdrawable_steers().next().is_some()
-            || self.input_queue.queued_user_messages.iter().any(|message| {
-                !awaits_receipt(message) && (takes_back_shell || !is_shell_command(message))
-            })
+    fn waiting_input(&self) -> Waiting {
+        Waiting {
+            draft: !self.composer_is_empty(),
+            preparing_images: self.pending_image_submission.is_some(),
+            queued: self.input_queue.queued_user_messages.len(),
+            pending_steers: !self.input_queue.pending_steers.is_empty(),
+            rejected_steers: !self.input_queue.rejected_steers_queue.is_empty(),
+        }
     }
 
-    /// A shell command cannot share the composer with other text.
-    fn takes_back_shell_command(&self) -> bool {
-        self.composer_is_empty()
-            && self.pending_image_submission.is_none()
-            && self.input_queue.pending_steers.is_empty()
-            && self.input_queue.rejected_steers_queue.is_empty()
-            && self.input_queue.queued_user_messages.len() == 1
+    fn has_messages_to_take_back(&self) -> bool {
+        let waiting = self.waiting_input();
+        waiting.preparing_images
+            || waiting.rejected_steers
+            || self.withdrawable_steers().next().is_some()
+            || self
+                .input_queue
+                .queued_user_messages
+                .iter()
+                .any(|message| waiting.can_recall(message.into(), awaits_receipt(message)))
     }
 
     fn take_back_queued_messages(&mut self) {
         if self.block_recovered_recall() {
             return;
         }
-        let takes_back_shell = self.takes_back_shell_command();
+        let waiting = self.waiting_input();
         self.requeue_image_submission();
         self.request_steer_withdrawal();
 
         // The server answers for the steers. Leave them in the list until then.
         let steers = std::mem::take(&mut self.input_queue.pending_steers);
         let kept = self.split_off_queued_messages(|message| {
-            awaits_receipt(message) || (is_shell_command(message) && !takes_back_shell)
+            !waiting.can_recall(message.into(), awaits_receipt(message))
         });
         // Up restores the whole queue for editing. A leading command must not
         // interpret a separate message or the current draft as its arguments.
-        if self.input_queue.queued_user_messages.len() > 1
-            || !self.input_queue.rejected_steers_queue.is_empty()
-            || !self.composer_is_empty()
-        {
+        if self.waiting_input().restore_slash_as_text() {
             for message in &mut self.input_queue.queued_user_messages {
                 if message.action == QueuedInputAction::ParseSlash {
                     message.action = QueuedInputAction::Literal;
@@ -214,10 +204,14 @@ impl ChatWidget {
 
     fn withdrawable_steers(&self) -> impl Iterator<Item = &PendingSteer> {
         let cloud = self.thread_params_mode == crate::ThreadParamsMode::Cloud;
-        self.input_queue
-            .pending_steers
-            .iter()
-            .filter(move |steer| !cloud && can_withdraw(steer))
+        self.input_queue.pending_steers.iter().filter(move |steer| {
+            waiting::can_withdraw(
+                steer.source.into(),
+                cloud,
+                steer.needs_confirmation,
+                steer.optimistically_rendered,
+            )
+        })
     }
 
     /// Show each shortcut only while it works.
@@ -295,50 +289,46 @@ impl ChatWidget {
     }
 
     fn send_queued_now(&mut self) {
-        if self.workspace_pending() {
-            self.submit_draft(true);
-            return;
-        }
-        let running = self.is_user_turn_pending_or_running();
-        if !running && (!self.composer_is_empty() || !self.has_queued_follow_up_messages()) {
-            self.submit_draft(/*queue*/ false);
-            return;
-        }
-        if self.input_queue.submit_pending_steers_after_interrupt {
-            return;
-        }
-        if self.thread_params_mode == crate::ThreadParamsMode::Cloud {
-            self.show_queue_notice("Cloud chats cannot send queued messages early.");
-            return;
-        }
-        if self.input_queue.has_unconfirmed_messages() {
-            if self.queue_needs_review() {
-                self.show_queue_notice(
+        let request = SendRequest {
+            workspace_pending: self.workspace_pending(),
+            running: self.is_user_turn_pending_or_running(),
+            interrupt_pending: self.input_queue.submit_pending_steers_after_interrupt,
+            cloud: self.thread_params_mode == crate::ThreadParamsMode::Cloud,
+            unconfirmed: self.input_queue.has_unconfirmed_messages(),
+            needs_review: self.queue_needs_review(),
+            reviewing: self.review.is_review_mode,
+        };
+        match self.waiting_input().send_now(request) {
+            SendAction::QueueDraft => return self.submit_draft(true),
+            SendAction::SubmitDraft => return self.submit_draft(false),
+            SendAction::WaitForInterrupt => return,
+            SendAction::Cloud => {
+                return self.show_queue_notice("Cloud chats cannot send queued messages early.");
+            }
+            SendAction::ReviewDelivery => {
+                return self.show_queue_notice(
                     "Press Esc to edit the last message or Up to review the queue.",
                 );
-            } else {
-                self.show_queue_notice("Wait for Codex to confirm delivery before sending again.");
             }
-            return;
-        }
-        if !running {
-            if !self.input_queue.pending_steers.is_empty() {
-                self.show_queue_notice("Wait for Codex to confirm the pending messages.");
+            SendAction::WaitForReceipt => {
+                return self
+                    .show_queue_notice("Wait for Codex to confirm delivery before sending again.");
+            }
+            SendAction::WaitForSteer => {
+                return self.show_queue_notice("Wait for Codex to confirm the pending messages.");
+            }
+            SendAction::CancelReviewFirst => {
+                return self.show_queue_notice("Press Ctrl+C to cancel the review first.");
+            }
+            SendAction::Drain => {
+                self.combine_waiting_messages();
+                self.input_queue.recovered_queue = false;
+                self.maybe_send_next_queued_input();
+                self.refresh_pending_input_preview();
+                self.request_redraw();
                 return;
             }
-            self.combine_waiting_messages();
-            self.input_queue.recovered_queue = false;
-            self.maybe_send_next_queued_input();
-            self.refresh_pending_input_preview();
-            self.request_redraw();
-            return;
-        }
-        let steers_wait_for_review = self.review.is_review_mode
-            && (!self.input_queue.pending_steers.is_empty()
-                || !self.input_queue.rejected_steers_queue.is_empty());
-        if steers_wait_for_review {
-            self.show_queue_notice("Press Ctrl+C to cancel the review first.");
-            return;
+            SendAction::Interrupt => {}
         }
         self.submit_draft(/*queue*/ true);
         self.requeue_image_submission();

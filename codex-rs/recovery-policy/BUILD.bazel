@@ -1,0 +1,6 @@
+load("//:defs.bzl", "codex_rust_crate")
+
+codex_rust_crate(
+    name = "recovery-policy",
+    crate_name = "codex_recovery_policy",
+)

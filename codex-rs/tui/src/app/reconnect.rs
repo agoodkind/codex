@@ -10,7 +10,7 @@ use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::is_server_shutting_down_error;
 use crate::chatwidget::ReadOnlyThread;
 use crate::dynamic_tools_mcp::ThreadToolTransport;
-use codex_reconnect_policy::Handoff;
+use codex_reconnect_policy::ResumeAction;
 use codex_reconnect_policy::retry_delays;
 
 // [ag] See fork.rs.
@@ -105,15 +105,8 @@ pub(super) async fn reconnect(
         | ReconnectPresentation::Resume(_)
         | ReconnectPresentation::Overview => Some(tokio::time::Instant::now() + retry_budget),
     };
-    // [ag] A previous writer can still be closing while the new daemon accepts connections.
     let chat = thread_id.map(|id| backend_id.thread(id));
-    let local_chat = chat.filter(|_| matches!(target, AppServerTarget::LocalDaemon { .. }));
-    let previous = match &presentation {
-        ReconnectPresentation::Handoff(key)
-        | ReconnectPresentation::Resume(DeferredResume { key, .. }) => Some(*key),
-        _ => None,
-    };
-    let mut handoff = Handoff::new(local_chat, previous);
+    let mut handoff = presentation.handoff(&target, chat);
     // Track only the stage. Transport errors can contain endpoint credentials.
     let mut stage = "connecting to the server";
     let mut refused = None;
@@ -188,42 +181,33 @@ pub(super) async fn reconnect(
                     {
                         return Err(error);
                     }
-                    // [ag] Report a stalled update even if the daemon keeps refusing resumes.
                     Err(error)
-                        if matches!(target, AppServerTarget::LocalDaemon { .. })
-                            && thread_open::resume_blocked_by_update(&error) =>
+                        if let Some(action) = handoff.on_error(fork::Refusal(&error), || {
+                            deadline.saturating_duration_since(tokio::time::Instant::now())
+                        }) =>
                     {
-                        handoff.refused_by_update();
-                        refused = Some((Box::new(session), thread_id));
-                        return Err(error);
-                    }
-                    // A writer conflict alone must never renew the reconnect deadline.
-                    Err(error)
-                        if matches!(target, AppServerTarget::LocalDaemon { .. })
-                            && crate::app_server_session::is_active_writer_error(&error) =>
-                    {
-                        let remaining =
-                            deadline.saturating_duration_since(tokio::time::Instant::now());
-                        if handoff.retry_writer(remaining) {
-                            return Err(error);
+                        match action {
+                            ResumeAction::WaitForOwner => {
+                                refused = Some((Box::new(session), thread_id));
+                                return Err(error);
+                            }
+                            ResumeAction::RetryWriter => return Err(error),
+                            ResumeAction::ExternalWriter => {
+                                (None, Some((thread_id, ReadOnlyThread::ExternalWriter)))
+                            }
+                            ResumeAction::ReadHistory(provider) => {
+                                let mut view = thread_open::ThreadOpenState::provider(provider);
+                                let history = Box::pin(view.read_history(
+                                    &mut session,
+                                    &config,
+                                    &local_settings,
+                                    thread_id,
+                                ))
+                                .await?;
+                                provider_view = Some(view);
+                                (Some(history), None)
+                            }
                         }
-                        (None, Some((thread_id, ReadOnlyThread::ExternalWriter)))
-                    }
-                    // [ag] A provider restriction still permits reading saved history.
-                    Err(error)
-                        if let Some(provider) =
-                            crate::app_server_session::model_provider_error(&error) =>
-                    {
-                        let mut view = thread_open::ThreadOpenState::provider(provider);
-                        let history = Box::pin(view.read_history(
-                            &mut session,
-                            &config,
-                            &local_settings,
-                            thread_id,
-                        ))
-                        .await?;
-                        provider_view = Some(view);
-                        (Some(history), None)
                     }
                     // Draining servers and unloading threads both reject resume temporarily.
                     Err(error)
@@ -911,13 +895,10 @@ impl App {
             self.replace_chat_widget(ChatWidget::new_with_app_event(init));
             self.chat_widget.restore_reconnected_input(input, &[]);
         }
-        if let Some((key, forms)) = self.reconnect.fork.pending_forms.take()
-            && displayed.is_some_and(|id| reconnecting.thread(id) == key)
-            && !self.chat_widget.is_read_only_view()
-            && provider_view.is_none()
-        {
-            self.chat_widget.restore_reconnect_forms(forms);
-        }
+        self.restore_pending_forms(
+            displayed.map(|id| reconnecting.thread(id)),
+            provider_view.is_some(),
+        );
         if std::mem::take(&mut self.reconnect.fork.voice_ended) {
             self.chat_widget.add_info_message(
                 "The server disconnected and ended the voice call. Start voice again to continue."

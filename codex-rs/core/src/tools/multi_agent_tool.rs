@@ -4,6 +4,7 @@
 use crate::session::session::Session;
 use crate::tools::context::ToolInvocation;
 use crate::tools::registry::CoreToolRuntime;
+use codex_tool_policy::spawn;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiNamespace;
 use codex_tools::ResponsesApiNamespaceTool;
@@ -34,14 +35,7 @@ pub(super) fn multi_agent_v2_handler(
                 && let Some(catalog) = parameters.properties.as_mut()
             {
                 // [ag] A catalog cannot restore a model choice that the runtime removed.
-                catalog.remove("model_provider");
-                if !properties.contains_key("model") {
-                    catalog.remove("model");
-                } else if catalog.contains_key("model")
-                    && let Some(provider) = properties.remove("model_provider")
-                {
-                    catalog.insert("model_provider".to_owned(), provider);
-                }
+                spawn::constrain_catalog(catalog, &mut properties);
                 // Catalog overrides cannot enable the selector or require it.
                 if let Some(schema) = properties.remove("environment_ids") {
                     catalog.insert("environment_ids".to_string(), schema);
@@ -58,8 +52,7 @@ pub(super) fn multi_agent_v2_handler(
                 if let Some(required) = parameters.required.take() {
                     let mut required = required.into_vec();
                     required.retain(|name| {
-                        name != "model_provider"
-                            && (name != "model" || catalog.contains_key(name))
+                        spawn::allow_required(name, catalog.contains_key("model"))
                             && name != "environment_ids"
                             && (name != "service_tier" || catalog.contains_key(name))
                     });

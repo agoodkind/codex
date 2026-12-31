@@ -21,9 +21,13 @@ readonly BUILD_ARGS=(
     -p codex-build-info
     -p codex-utils-cli
     -p codex-config
+    -p codex-prompts
     -p codex-tui
+    -p codex-chat-tools
     -p codex-child-policy
     -p codex-cli-replacement
+    -p codex-compaction-policy
+    -p codex-credential-policy
     -p codex-daemon-cutover
     -p codex-daemon-lifecycle
     -p codex-daemon-updates
@@ -31,15 +35,20 @@ readonly BUILD_ARGS=(
     -p codex-handoff-policy
     -p codex-image-preview
     -p codex-input-dispatch
+    -p codex-mcp-commands
+    -p codex-mcp-routing
     -p codex-offline-input
     -p codex-pane-policy
     -p codex-prompt-suggestions
+    -p codex-provider-catalog
+    -p codex-provider-config
     -p codex-provider-history
     -p codex-provider-request
     -p codex-push-links
     -p codex-push-policy
     -p codex-question-policy
     -p codex-reconnect-policy
+    -p codex-recovery-policy
     -p codex-release-policy
     -p codex-release-status
     -p codex-request-admission
@@ -52,10 +61,12 @@ readonly BUILD_ARGS=(
     -p codex-suggestion-policy
     -p codex-suggestion-state
     -p codex-suspension-policy
+    -p codex-terminal-drop
     -p codex-terminal-resume
     -p codex-title-history
     -p codex-title-policy
     -p codex-tool-output-json
+    -p codex-tool-policy
     -p codex-transcript-format
     -p codex-turn-evidence
     -p codex-turn-recovery
@@ -67,6 +78,7 @@ readonly BUILD_ARGS=(
     -p codex-protocol
     -p codex-core
     -p codex-thread-store
+    -p codex-shell-command
     -p codex-hooks
     -p codex-mcp
     -p codex-message-history

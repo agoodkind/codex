@@ -1,6 +1,135 @@
 use super::*;
 
 #[test]
+fn ag_recovery_only_checks_live_chats_on_the_selected_daemon() {
+    let local = || Chat {
+        live: true,
+        archived: false,
+        owner: None,
+        parent_owned: false,
+        temporary: false,
+    };
+    assert!(local().can_recover(1));
+    assert!(
+        Chat {
+            owner: Some(1),
+            ..local()
+        }
+        .can_recover(1)
+    );
+    for chat in [
+        Chat {
+            live: false,
+            ..local()
+        },
+        Chat {
+            archived: true,
+            ..local()
+        },
+        Chat {
+            owner: Some(2),
+            ..local()
+        },
+        Chat {
+            parent_owned: true,
+            ..local()
+        },
+        Chat {
+            temporary: true,
+            ..local()
+        },
+    ] {
+        assert!(!chat.can_recover(1));
+    }
+    assert_eq!(recovery_turn(Some("a"), Some("b"), false), Some("a"));
+    assert_eq!(recovery_turn(Some("a"), Some("a"), false), None);
+    assert_eq!(recovery_turn(Some("a"), None, true), None);
+}
+
+#[test]
+fn ag_reconnect_preserves_deferred_launches_and_rejects_stale_forms() {
+    let chat = ("local", "chat");
+    let other = ("remote", "chat");
+    assert_eq!(
+        after_timeout(chat, Some(other), None, false),
+        Recovery::Ignore
+    );
+    assert_eq!(
+        after_timeout(chat, Some(chat), None, true),
+        Recovery::ShowNotice
+    );
+    assert_eq!(
+        after_timeout(chat, Some(chat), None, false),
+        Recovery::BeginHandoff
+    );
+    assert_eq!(
+        after_timeout(chat, Some(chat), Some(chat), false),
+        Recovery::Continue
+    );
+    assert!(can_restore_forms(chat, Some(chat), false, false));
+    assert!(!can_restore_forms(chat, Some(other), false, false));
+    assert!(!can_restore_forms(chat, Some(chat), true, false));
+    assert!(!can_restore_forms(chat, Some(chat), false, true));
+}
+
+struct Refusal {
+    updating: bool,
+    writer: bool,
+    provider: Option<&'static str>,
+}
+
+impl ResumeError for &Refusal {
+    type Provider = &'static str;
+
+    fn blocked_by_update(&self) -> bool {
+        self.updating
+    }
+    fn active_writer(&self) -> bool {
+        self.writer
+    }
+    fn provider_error(&self) -> Option<Self::Provider> {
+        self.provider
+    }
+}
+
+#[test]
+fn ag_only_local_update_refusals_allow_writer_retries() {
+    let mut local = Handoff::new(Some("chat"), None);
+    let mut remote = Handoff::new(None, Some("chat"));
+    let mut refusal = Refusal {
+        updating: false,
+        writer: true,
+        provider: None,
+    };
+    let remaining = || Duration::from_secs(9);
+    assert_eq!(
+        local.on_error(&refusal, remaining),
+        Some(ResumeAction::ExternalWriter)
+    );
+    refusal.updating = true;
+    assert_eq!(
+        local.on_error(&refusal, remaining),
+        Some(ResumeAction::WaitForOwner)
+    );
+    assert_eq!(remote.on_error(&refusal, remaining), None);
+    refusal.updating = false;
+    assert_eq!(
+        local.on_error(&refusal, remaining),
+        Some(ResumeAction::RetryWriter)
+    );
+    assert_eq!(
+        local.on_error(&refusal, || Duration::from_secs(8)),
+        Some(ResumeAction::ExternalWriter)
+    );
+    refusal.writer = false;
+    refusal.provider = Some("missing");
+    assert_eq!(
+        remote.on_error(&refusal, remaining),
+        Some(ResumeAction::ReadHistory("missing"))
+    );
+}
+
+#[test]
 fn ag_writer_retry_requires_a_matching_handoff_and_time_for_another_attempt() {
     let chat = ("local", "chat");
     let other = ("other", "chat");

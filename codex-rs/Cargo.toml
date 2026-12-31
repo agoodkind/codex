@@ -39,8 +39,11 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "chat-tools",
     "child-policy",
     "cli-replacement",
+    "compaction-policy",
+    "credential-policy",
     "daemon-cutover",
     "daemon-lifecycle",
     "daemon-updates",
@@ -48,15 +51,20 @@ members = [
     "handoff-policy",
     "image-preview",
     "input-dispatch",
+    "mcp-commands",
+    "mcp-routing",
     "offline-input",
     "pane-policy",
     "prompt-suggestions",
+    "provider-catalog",
+    "provider-config",
     "provider-history",
     "provider-request",
     "push-links",
     "push-policy",
     "question-policy",
     "reconnect-policy",
+    "recovery-policy",
     "release-policy",
     "release-status",
     "request-admission",
@@ -69,10 +77,12 @@ members = [
     "suggestion-policy",
     "suggestion-state",
     "suspension-policy",
+    "terminal-drop",
     "terminal-resume",
     "title-history",
     "title-policy",
     "tool-output-json",
+    "tool-policy",
     "transcript-format",
     "turn-evidence",
     "turn-recovery",
@@ -272,8 +282,11 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-chat-tools = { path = "chat-tools" }
 codex-child-policy = { path = "child-policy" }
 codex-cli-replacement = { path = "cli-replacement" }
+codex-compaction-policy = { path = "compaction-policy" }
+codex-credential-policy = { path = "credential-policy" }
 codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-lifecycle = { path = "daemon-lifecycle" }
 codex-daemon-updates = { path = "daemon-updates" }
@@ -281,15 +294,20 @@ codex-emoji-completion = { path = "emoji-completion" }
 codex-handoff-policy = { path = "handoff-policy" }
 codex-image-preview = { path = "image-preview" }
 codex-input-dispatch = { path = "input-dispatch" }
+codex-mcp-commands = { path = "mcp-commands" }
+codex-mcp-routing = { path = "mcp-routing" }
 codex-offline-input = { path = "offline-input" }
 codex-pane-policy = { path = "pane-policy" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
+codex-provider-catalog = { path = "provider-catalog" }
+codex-provider-config = { path = "provider-config" }
 codex-provider-history = { path = "provider-history" }
 codex-provider-request = { path = "provider-request" }
 codex-push-links = { path = "push-links" }
 codex-push-policy = { path = "push-policy" }
 codex-question-policy = { path = "question-policy" }
 codex-reconnect-policy = { path = "reconnect-policy" }
+codex-recovery-policy = { path = "recovery-policy" }
 codex-release-policy = { path = "release-policy" }
 codex-release-status = { path = "release-status" }
 codex-request-admission = { path = "request-admission" }
@@ -302,10 +320,12 @@ codex-suggestion-input = { path = "suggestion-input" }
 codex-suggestion-policy = { path = "suggestion-policy" }
 codex-suggestion-state = { path = "suggestion-state" }
 codex-suspension-policy = { path = "suspension-policy" }
+codex-terminal-drop = { path = "terminal-drop" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-title-history = { path = "title-history" }
 codex-title-policy = { path = "title-policy" }
 codex-tool-output-json = { path = "tool-output-json" }
+codex-tool-policy = { path = "tool-policy" }
 codex-transcript-format = { path = "transcript-format" }
 codex-turn-evidence = { path = "turn-evidence" }
 codex-turn-recovery = { path = "turn-recovery" }

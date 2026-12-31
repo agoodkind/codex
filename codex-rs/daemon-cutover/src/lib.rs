@@ -25,7 +25,51 @@ pub enum Recovery {
     Rollback,
 }
 
+/// The source can still own the public socket after an interrupted retirement.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublicOwner {
+    Unclaimed,
+    Predecessor,
+    Unexpected,
+}
+
+impl PublicOwner {
+    pub fn identify(source_pid: u32, active_pid: Option<u32>) -> Self {
+        match active_pid {
+            Some(pid) if pid == source_pid => Self::Predecessor,
+            Some(_) => Self::Unexpected,
+            None => Self::Unclaimed,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Promotion {
+    Resume,
+    SelectRelease,
+    CheckMarker,
+    RejectSelection,
+}
+
 impl Phase {
+    pub fn can_recover_after_exit(self, recoverable: bool) -> bool {
+        self == Self::Routing && recoverable
+    }
+
+    /// A public successor may have published its PID before recording completion.
+    pub fn interrupted_promotion(
+        self,
+        public_successor: bool,
+        previous_selected: bool,
+    ) -> Promotion {
+        match (self, public_successor, previous_selected) {
+            (Self::Promoted, true, true) => Promotion::SelectRelease,
+            (Self::Promoted, true, false) => Promotion::CheckMarker,
+            (_, _, true) => Promotion::Resume,
+            (_, _, false) => Promotion::RejectSelection,
+        }
+    }
+
     pub fn is_recovery_reader(
         self,
         recoverable: bool,

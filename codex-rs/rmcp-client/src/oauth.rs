@@ -76,6 +76,8 @@ use self::store_lock::OAuthStoreWriteOperation;
 
 use crate::McpKeyringStore;
 use codex_config::McpServerOAuthConfig;
+use codex_credential_policy::CURRENT;
+use codex_credential_policy::Logout;
 use codex_keyring_store::KeyringStore;
 use rmcp::transport::auth::AuthError;
 use rmcp::transport::auth::AuthorizationManager;
@@ -728,8 +730,8 @@ fn save_oauth_tokens_auto<K: KeyringStore + Clone + 'static>(
         // behind a stale Secrets entry.
         // [ag] Never turn a failed Keychain write into a plaintext login.
         Err(error)
-            if cfg!(target_os = "macos")
-                || error.downcast_ref::<OAuthStoreLockFailure>().is_some() =>
+            if !CURRENT
+                .allow_auto_file_write(error.downcast_ref::<OAuthStoreLockFailure>().is_some()) =>
         {
             telemetry::record_secure_error(&mut observation, error.as_ref());
             Err(error)
@@ -784,10 +786,11 @@ fn delete_login<K: KeyringStore + Clone + 'static>(
     url: &str,
 ) -> Result<bool> {
     let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Delete);
+    let logout = CURRENT.logout(store_mode.policy());
     let result = compute_store_key(server_name, url).and_then(|key| {
         #[cfg(target_os = "macos")]
         {
-            if matches!(store_mode, EnabledStoreMode::File) {
+            if logout == Logout::File {
                 return delete_oauth_tokens_from_file(server_name, url, &key);
             }
             // [ag] Deleting a fork login must not expose an older shared login.
@@ -827,13 +830,10 @@ fn delete_login<K: KeyringStore + Clone + 'static>(
             Ok(keyring_removed || file_removed)
         }
     });
-    let target = if cfg!(target_os = "macos") {
-        match store_mode {
-            EnabledStoreMode::File => Store::File,
-            _ => telemetry::keyring(keyring_backend_kind),
-        }
-    } else {
-        Store::Multiple
+    let target = match logout {
+        Logout::File => Store::File,
+        Logout::LocalKeyring => telemetry::keyring(keyring_backend_kind),
+        Logout::Both => Store::Multiple,
     };
     observation.record_delete_attempt(target, &result);
     result

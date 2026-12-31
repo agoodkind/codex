@@ -4,19 +4,16 @@ mod search;
 
 use super::*;
 use codex_protocol::config_types::ModeKind;
+#[cfg(test)]
 use codex_protocol::protocol::SessionSource;
+use codex_tool_policy::delegation::Coordinator;
+use codex_tool_policy::delegation::Extension;
 
-pub(super) fn selection(turn: &TurnContext, store: &ExtensionData) -> Option<ModeKind> {
-    if matches!(
-        turn.session_source,
-        SessionSource::SubAgent(_) | SessionSource::Internal(_)
-    ) {
-        return None;
-    }
-    store
-        .get::<ModeKind>()
-        .map(|mode| *mode)
-        .filter(|mode| mode.is_delegation())
+pub(super) fn selection(turn: &TurnContext, store: &ExtensionData) -> Option<Coordinator> {
+    Coordinator::select(
+        &turn.session_source,
+        store.get::<ModeKind>().as_deref().copied(),
+    )
 }
 
 pub(super) fn unavailable() -> codex_protocol::error::CodexErr {
@@ -27,7 +24,7 @@ pub(super) fn unavailable() -> codex_protocol::error::CodexErr {
 }
 
 pub(super) fn build(
-    mode: ModeKind,
+    coordinator: Coordinator,
     session: &Session,
     store: &ExtensionData,
     mut context: CoreToolPlanContext<'_>,
@@ -49,42 +46,46 @@ pub(super) fn build(
     if turn.config.update_plan_enabled {
         registry.add(PlanHandler);
     }
-    if turn.config.experimental_request_user_input_enabled && !turn.root_capabilities_restricted {
+    let questions = fork::questions(turn);
+    if questions.coordinator_picker() {
         registry.add(RequestUserInputHandler {
-            wait_for_answer: turn.config.request_user_input_blocking_only,
-            available_modes: vec![mode],
+            wait_for_answer: questions.blocking_only,
+            available_modes: vec![coordinator.mode()],
         });
     }
-    if mode != ModeKind::Delegation && tool_environment_mode(context.environments).has_environment()
-    {
+    if coordinator.inspection(tool_environment_mode(context.environments).has_environment()) {
         for handler in crate::tools::handlers::inspection::TOOLS {
             registry.add(handler);
         }
     }
 
-    let web = mode == ModeKind::DelegationWeb;
     let suppress = suppress_native_search(turn, turn.apps_enabled());
     let mut standalone = None;
     for executor in extension_tool_executors(session, store) {
         let name = executor.tool_name();
-        if web
-            && !suppress
-            && standalone_web_search_enabled(turn, model)
-            && turn.config.web_search_mode.value() != WebSearchMode::Disabled
-            && name == ToolName::namespaced("web", "run")
-            && registry.tool_policy.allows(&name)
-        {
-            registry.add(search::Search(ExtensionToolAdapter::new(executor)));
-            standalone = Some(name);
-        } else if turn.multi_agent_version == MultiAgentVersion::V3
-            && name.namespace == turn.config.multi_agent_v2.tool_namespace
-            && matches!(name.name.as_str(), "post" | "subscribe" | "unsubscribe")
-        {
-            registry.register_external(Arc::new(ExtensionToolAdapter::new(executor)));
+        match coordinator.extension(
+            &name,
+            turn.multi_agent_version,
+            turn.config.multi_agent_v2.tool_namespace.as_deref(),
+            || {
+                !suppress
+                    && standalone_web_search_enabled(turn, model)
+                    && turn.config.web_search_mode.value() != WebSearchMode::Disabled
+                    && registry.tool_policy.allows(&name)
+            },
+        ) {
+            Extension::Search => {
+                registry.add(search::Search(ExtensionToolAdapter::new(executor)));
+                standalone = Some(name);
+            }
+            Extension::Channel => {
+                registry.register_external(Arc::new(ExtensionToolAdapter::new(executor)));
+            }
+            Extension::Hidden => {}
         }
     }
     let mut hosted = Vec::new();
-    if web {
+    if coordinator.web() {
         hosted = hosted_model_tool_specs(turn, model, suppress, standalone.as_slice());
         hosted.retain(|spec| registry.tool_policy.allows(&ToolName::plain(spec.name())));
     }

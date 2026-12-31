@@ -648,7 +648,7 @@ impl McpConnectionSet {
                 && server.parent_socket.is_none()
                 && server.in_process_transport().is_none()
                 && let Some(registration) = registration
-                && let Some(tool) = browser_host::DesktopTool::identify(
+                && let Some(tool) = browser_host::identify(
                     &server_key,
                     registration.source(),
                     &configured_config,

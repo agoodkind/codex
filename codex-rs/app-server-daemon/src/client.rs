@@ -23,13 +23,26 @@ use tokio_tungstenite::client_async;
 use tokio_tungstenite::tungstenite::Message;
 
 // [ag] See fork.rs.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", all(test, unix)))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    all(test, unix)
+))]
 mod fork;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use fork::UpdateRequest;
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", all(test, unix)))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    all(test, unix)
+))]
 pub(crate) use fork::request_idle_shutdown;
-#[cfg(all(test, any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
 pub(crate) use fork::wait_for_update;
 
 pub(crate) const CONTROL_SOCKET_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -221,145 +234,7 @@ mod tests {
         (socket.as_path().to_owned(), events, acceptor)
     }
 
-    // [ag] Check that both the server and updater agree to restart.
-    #[tokio::test]
-    async fn ag_idle_restart_requires_server_and_updater_agreement() {
-        use codex_app_server_transport as transport;
-        let home = tempfile::tempdir().unwrap();
-        let (socket, mut events, acceptor) = control_socket(home.path()).await;
-        for idle in [false, true] {
-            let answer = async {
-                let Some(transport::TransportEvent::DaemonShutdownIfIdle {
-                    reply,
-                    acknowledged,
-                }) = events.recv().await
-                else {
-                    panic!("expected an idle shutdown request");
-                };
-                reply.send(idle).unwrap();
-                acknowledged.await.is_ok()
-            };
-            let (result, confirmed) = tokio::join!(
-                super::request_idle_shutdown(socket.as_path(), std::process::id()),
-                answer
-            );
-            assert_eq!((result.unwrap(), confirmed), (idle, idle));
-        }
-        acceptor.abort();
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[tokio::test]
-    async fn ag_update_requires_confirmation_after_active_turns_finish() {
-        use codex_app_server_transport::TransportEvent;
-        let home = tempfile::tempdir().unwrap();
-        let (socket, mut events, acceptor) = control_socket(home.path()).await;
-        let pid = std::process::id();
-        let canceled = async {
-            let Some(TransportEvent::DaemonUpdate {
-                ready,
-                acknowledged,
-            }) = events.recv().await
-            else {
-                panic!("Expected a scheduled update");
-            };
-            drop(acknowledged);
-            ready.send(()).unwrap();
-        };
-        let confirm_canceled = async {
-            let request = super::wait_for_update(socket.as_path(), pid).await.unwrap();
-            assert!(request.confirm().await.is_err());
-        };
-        tokio::join!(canceled, confirm_canceled);
-        for confirm in [false, true] {
-            let server = async {
-                let Some(TransportEvent::DaemonUpdate {
-                    ready,
-                    acknowledged,
-                }) = events.recv().await
-                else {
-                    panic!("Expected a scheduled update");
-                };
-                ready.send(()).unwrap();
-                acknowledged.await.is_ok()
-            };
-            let updater = async {
-                let request = super::wait_for_update(socket.as_path(), pid).await.unwrap();
-                if confirm {
-                    request.confirm().await.unwrap();
-                }
-            };
-            let (confirmed, ()) = tokio::join!(server, updater);
-            assert_eq!(confirmed, confirm);
-        }
-        let mut waiting = Box::pin(super::wait_for_update(socket.as_path(), pid));
-        let event = tokio::select! {
-            _ = &mut waiting => panic!("The server still has active turns"),
-            event = events.recv() => event,
-        };
-        let Some(TransportEvent::DaemonUpdate {
-            ready,
-            acknowledged,
-        }) = event
-        else {
-            panic!("Expected a scheduled update");
-        };
-        drop(waiting);
-        assert!(acknowledged.await.is_err());
-        assert!(ready.send(()).is_err());
-        acceptor.abort();
-    }
-
-    // [ag] Only an idle daemon can authorize an immediate restart.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[tokio::test]
-    async fn ag_prepares_idle_restart_and_leaves_busy_server_running() {
-        use codex_app_server_transport::TransportEvent;
-        let home = tempfile::tempdir().unwrap();
-        let (socket, mut events, acceptor) = control_socket(home.path()).await;
-        for available in [false, true] {
-            let server = async {
-                let Some(TransportEvent::PrepareUpdate { idle, confirm }) = events.recv().await
-                else {
-                    panic!("Expected a request for daemon availability");
-                };
-                idle.send(available).unwrap();
-                confirm.await.is_ok()
-            };
-            let updater = async {
-                let request = super::UpdateRequest::prepare(&socket, std::process::id())
-                    .await
-                    .unwrap();
-                assert_eq!(request.is_some(), available);
-                if let Some(request) = request {
-                    request.confirm().await.unwrap();
-                }
-            };
-            let (confirmed, ()) = tokio::join!(server, updater);
-            assert_eq!(confirmed, available);
-        }
-        acceptor.abort();
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[tokio::test]
-    async fn ag_promote_sends_pid_to_successor_socket() {
-        use codex_app_server_transport::TransportEvent;
-        let home = tempfile::tempdir().unwrap();
-        let (socket, mut events, acceptor) = control_socket(home.path()).await;
-        let pid = std::process::id();
-        let promote = async {
-            let Some(TransportEvent::Successor { command, reply }) = events.recv().await else {
-                panic!("Expected a promotion request");
-            };
-            assert_eq!(command, format!("promote:{pid}"));
-            reply.send("promoted".to_string()).unwrap();
-        };
-        let ((), result) = tokio::join!(promote, super::UpdateRequest::promote(&socket, pid));
-        result.unwrap();
-        acceptor.abort();
-    }
+    mod fork; // [ag]
 
     #[test]
     fn parses_version_from_codex_user_agent() {

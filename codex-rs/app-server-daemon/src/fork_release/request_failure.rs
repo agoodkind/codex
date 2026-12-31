@@ -1,5 +1,6 @@
 //! [ag] Classify release checks without retaining response contents or request URLs.
 
+use codex_daemon_updates::check::metadata;
 use std::fmt;
 use std::io::ErrorKind;
 use std::time::Duration;
@@ -65,7 +66,9 @@ impl RequestFailure {
                 .headers()
                 .get(RETRY_AFTER)
                 .and_then(|value| value.to_str().ok())
-                .and_then(|value| retry_after(value, now));
+                .and_then(|value| {
+                    metadata::retry_after(value, now, |date| httpdate::parse_http_date(date).ok())
+                });
             return Err(Self::http(status.as_u16(), delay));
         }
         Ok(response)
@@ -76,23 +79,9 @@ impl RequestFailure {
             kind: "http",
             status: Some(status),
             retry_after,
-            transient: matches!(status, 408 | 429 | 500..=599)
-                || (status == 403 && retry_after.is_some()),
+            transient: metadata::transient_http(status, retry_after),
         }
     }
-}
-
-fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
-    let value = value.trim();
-    if value.bytes().all(|byte| byte.is_ascii_digit()) {
-        let delay = Duration::from_secs(value.parse().ok()?);
-        now.checked_add(delay)?;
-        return Some(delay);
-    }
-    httpdate::parse_http_date(value)
-        .ok()?
-        .duration_since(now)
-        .ok()
 }
 
 impl From<Error> for RequestFailure {
@@ -103,18 +92,7 @@ impl From<Error> for RequestFailure {
             Error::Timeout(_) => ("timeout", true),
             Error::HostNotFound => ("dns", true),
             Error::ConnectionFailed => ("connection", true),
-            Error::Io(error) => match error.kind() {
-                ErrorKind::TimedOut => ("timeout", true),
-                ErrorKind::ConnectionReset => ("connectionReset", true),
-                ErrorKind::ConnectionRefused
-                | ErrorKind::ConnectionAborted
-                | ErrorKind::NetworkUnreachable
-                | ErrorKind::HostUnreachable
-                | ErrorKind::NetworkDown
-                | ErrorKind::BrokenPipe
-                | ErrorKind::UnexpectedEof => ("connection", true),
-                _ => ("io", false),
-            },
+            Error::Io(error) => metadata::classify_io(error.kind()),
             Error::Tls(_)
             | Error::TlsRequired
             | Error::NativeTls(_)

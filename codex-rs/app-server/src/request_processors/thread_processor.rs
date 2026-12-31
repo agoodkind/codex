@@ -4348,15 +4348,9 @@ impl ThreadRequestProcessor {
         let redact_resume_payloads =
             should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
-        // [ag] A registered recovery owns this canonical ID until its history is ready.
-        let exclusive = retry.force_exclusive
-            || match target {
-                ThreadResumeTarget::Client(_) => false,
-                ThreadResumeTarget::DaemonRecovery(_) => {
-                    !self.pending_recovery.contains(&params.thread_id)
-                }
-                ThreadResumeTarget::Update(..) => true,
-            };
+        let exclusive = target.resume_source().exclusive(retry.force_exclusive, || {
+            self.pending_recovery.contains(&params.thread_id)
+        });
         let mut permit = match retry.held_permit.take() {
             Some(permit) => permit,
             None => ResumePermit::acquire(self, params, exclusive).await?,
@@ -4804,13 +4798,11 @@ impl ThreadRequestProcessor {
                 return Ok(ControlFlow::Continue(()));
             }
         };
-        // [ag] A handoff supplies the model explicitly, which skips persisted effort.
-        // Restore the live selection even when the chat cleared a configured default.
-        if let ThreadResumeTarget::Update(_, reasoning_effort) = target {
-            config.model_reasoning_effort.clone_from(reasoning_effort);
-        } else if clear_reasoning_effort {
-            config.model_reasoning_effort = None;
-        }
+        codex_turn_recovery::restore_effort(
+            &mut config.model_reasoning_effort,
+            target.handoff_effort(),
+            clear_reasoning_effort,
+        );
         if let Some(settings) = persisted_model_settings {
             if restore_service_tier {
                 config.service_tier.clone_from(&settings.service_tier);
@@ -5167,11 +5159,13 @@ impl ThreadRequestProcessor {
         {
             let source_thread = if existing_thread.config_snapshot().await.ephemeral {
                 let extensions = existing_thread.thread_extension_data();
-                if params.path.is_some()
-                    || !extensions
+                if !codex_turn_recovery::can_reattach(
+                    params.path.is_some(),
+                    extensions
                         .get::<TemporaryRestart>()
-                        .is_some_and(|lease| lease.accepts(ticket))
-                {
+                        .and_then(|lease| lease.active_ticket()),
+                    ticket,
+                ) {
                     return Err(invalid_request(
                         "This temporary thread cannot resume from storage",
                     ));

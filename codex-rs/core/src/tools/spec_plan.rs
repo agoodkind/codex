@@ -122,6 +122,7 @@ use tracing::instrument;
 
 // [ag] Build a separate registry for the coordinator.
 mod delegation;
+mod fork; // [ag]
 
 const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 
@@ -1672,7 +1673,7 @@ fn add_core_utility_tools(
     }
 
     // [ag] Exclude mode changes from nested Code Mode calls.
-    if EnterPlanModeHandler::available(turn_context) {
+    if EnterPlanModeHandler::access(turn_context) != codex_tool_policy::PlanAccess::Hidden {
         registry.add_with_exposure(EnterPlanModeHandler, ToolExposure::DirectModelOnly);
     }
 
@@ -1689,22 +1690,8 @@ fn add_core_utility_tools(
         registry.add_with_exposure(handler, ToolExposure::DirectModelOnly);
     }
 
-    // [ag] Present the picker directly even when Code Mode defers other tools.
-    let blocking_only = turn_context.config.request_user_input_blocking_only;
-    if turn_context.config.experimental_request_user_input_enabled
-        && !(blocking_only && turn_context.root_capabilities_restricted)
-    {
-        let handler = RequestUserInputHandler {
-            wait_for_answer: blocking_only,
-            available_modes: request_user_input_available_modes(features),
-        };
-        let exposure = if blocking_only {
-            ToolExposure::DirectModelOnly
-        } else {
-            context.exposure_when_discoverable(registry, &handler.tool_name())
-        };
-        registry.add_with_exposure(handler, exposure);
-    }
+    let questions = fork::questions(turn_context);
+    fork::add_picker(context, registry, questions);
 
     let catalog_uses_message_user = context.model_info.deferred_message_user_tools;
     let message_namespace = if catalog_uses_message_user {
@@ -1720,9 +1707,7 @@ fn add_core_utility_tools(
     } else {
         ToolExposure::DirectModelOnly
     };
-    if !blocking_only
-        && turn_context.config.experimental_request_user_input_enabled
-        && !turn_context.root_capabilities_restricted
+    if questions.async_picker()
         && context
             .model_info
             .experimental_supported_tools
@@ -1758,7 +1743,7 @@ fn add_core_utility_tools(
                 .any(|tool| tool == "send_message_to_user_async"));
     let subagent_messages = features.subagent_async_messages_enabled
         && turn_context.session_source.parent_thread_id().is_some();
-    if !blocking_only && (root_messages || subagent_messages) {
+    if questions.async_messages(root_messages, subagent_messages) {
         let exposure = match (
             can_defer_user_messages,
             features.async_messages_in_code_mode,
@@ -1925,12 +1910,12 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
     if native_tools || can_spawn_v2 {
         let selection =
             crate::tools::handlers::multi_agents_spec::fork::Selection::new(&turn_context.config);
-        let lookup_enabled = !crate::agent::child_config::fork::forced(&turn_context.config)
-            && (turn_context
+        let lookup_enabled = selection.providers.lookup(
+            turn_context
                 .config
                 .features
-                .enabled(Feature::ModelCatalogLookup)
-                || selection.cross_provider);
+                .enabled(Feature::ModelCatalogLookup),
+        );
         let expose_service_tier = turn_context
             .config
             .multi_agent_v2
@@ -2066,7 +2051,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     None,
                     model_messages.multi_agent_tool_parameters_override("spawn_agent"),
                 );
-                if !selection.use_shared_by_default {
+                if !selection.providers.shared_by_default {
                     registry.register_trusted_with_native_review(spawn, exposure, native_review);
                 }
             }
@@ -2086,23 +2071,14 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     native_review,
                 );
                 if !v3 {
-                    if selection.cross_provider
-                        && context.tool_policy.allows(&ToolName::new(
-                            tool_namespace.map(str::to_owned),
-                            "followup_task",
-                        ))
-                    {
-                        registry.register_trusted_with_native_review(
-                            multi_agent_v2_handler(
-                                crate::tools::handlers::multi_agents_v2::fork::Followup,
-                                Some("provider_agents"),
-                                None,
-                                None,
-                            ),
-                            exposure,
-                            native_review,
-                        );
-                    }
+                    fork::add_provider_followup(
+                        context,
+                        registry,
+                        selection.providers,
+                        tool_namespace,
+                        exposure,
+                        native_review,
+                    );
                     registry.register_trusted_with_native_review(
                         multi_agent_v2_handler(
                             FollowupTaskHandlerV2,

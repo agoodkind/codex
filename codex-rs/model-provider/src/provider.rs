@@ -774,23 +774,20 @@ impl ModelProvider for ConfiguredModelProvider {
         // [ag] Keep a named API key independent of the signed-in account's catalog.
         let byok = self.info.env_key.is_some();
         let auth_manager = if byok { None } else { self.auth_manager() };
-        if self.info.discover_models == Some(false) {
-            let mut catalog = ModelsResponse { models: Vec::new() };
-            apply_model_settings(&self.info, &mut catalog.models);
-            return Arc::new(StaticModelsManager::new(
-                auth_manager,
-                catalog,
-                codex_models_manager::ModelOrigin::ExplicitConfig,
-            ));
-        }
-        if !byok && let Some(mut model_catalog) = config_model_catalog {
-            apply_model_settings(&self.info, &mut model_catalog.models);
-            return Arc::new(StaticModelsManager::new(
-                auth_manager,
-                model_catalog,
-                codex_models_manager::ModelOrigin::ExplicitConfig,
-            ));
-        }
+        let provider_catalog = match codex_provider_catalog::select(
+            &self.info,
+            config_model_catalog,
+            codex_models_manager::manager::model_for_id,
+        ) {
+            codex_provider_catalog::Source::Static(catalog) => {
+                return Arc::new(StaticModelsManager::new(
+                    auth_manager,
+                    catalog,
+                    codex_models_manager::ModelOrigin::ExplicitConfig,
+                ));
+            }
+            codex_provider_catalog::Source::Discover { provider_catalog } => provider_catalog,
+        };
         let endpoint = Arc::new(
             OpenAiModelsEndpoint::with_auth_source(
                 self.info.clone(),
@@ -805,7 +802,7 @@ impl ModelProvider for ConfiguredModelProvider {
             settings
         };
         let manager = OpenAiModelsManager::with_settings(settings, endpoint, auth_manager);
-        if byok || self.info.model_catalog_url.is_some() {
+        if provider_catalog {
             Arc::new(manager.with_provider_catalog())
         } else {
             Arc::new(manager)

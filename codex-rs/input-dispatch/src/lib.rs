@@ -4,6 +4,7 @@ pub mod recovery;
 pub mod submission;
 #[cfg(test)]
 mod tests;
+pub mod waiting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -34,6 +35,7 @@ pub enum Action<'a> {
     Plain(&'a str),
     Literal,
     Command,
+    Shell,
 }
 
 impl Action<'_> {
@@ -41,8 +43,12 @@ impl Action<'_> {
         match self {
             Self::Literal => true,
             Self::Plain(text) => !text.starts_with('!'),
-            Self::Command => false,
+            Self::Command | Self::Shell => false,
         }
+    }
+
+    pub fn is_shell(&self) -> bool {
+        matches!(self, Self::Shell) || matches!(self, Self::Plain(text) if text.starts_with('!'))
     }
 }
 

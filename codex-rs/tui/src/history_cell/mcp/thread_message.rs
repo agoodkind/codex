@@ -47,18 +47,16 @@ impl McpToolCallCell {
                     text = serde_json::from_str::<Value>(result.content.first()?.text()?).ok()?;
                     &text
                 };
-                if receipt.get("threadId")?.as_str()? != id {
-                    return None;
-                }
+                let queued = codex_command_results::thread_receipt(id, receipt)?;
                 if let Some(role @ ("Main chat" | "Side chat" | "External chat")) =
                     receipt.get("targetChat").and_then(Value::as_str)
                 {
                     message.label.push_str(&format!(" ({role})"));
                 }
-                message.action = match receipt.get("queued") {
-                    Some(Value::Bool(true)) => "Queued message for",
-                    Some(Value::Bool(false)) | None => "Sent message to",
-                    _ => return None,
+                message.action = if queued {
+                    "Queued message for"
+                } else {
+                    "Sent message to"
                 };
             }
         }

@@ -2188,6 +2188,7 @@ dependencies = [
  "codex-aws-auth",
  "codex-backend-client",
  "codex-build-info",
+ "codex-chat-tools",
  "codex-chatgpt",
  "codex-cloud-config",
  "codex-code-mode",
@@ -2231,6 +2232,7 @@ dependencies = [
  "codex-plugin",
  "codex-prompts",
  "codex-protocol",
+ "codex-provider-config",
  "codex-queue-extension",
  "codex-request-admission",
  "codex-rmcp-client",
@@ -2684,6 +2686,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-chat-tools"
+version = "0.180.0"
+dependencies = [
+ "codex-app-server-protocol",
+ "codex-protocol",
+ "codex-utils-path-uri",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "codex-chatgpt"
 version = "0.180.0"
 dependencies = [
@@ -3018,11 +3031,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-compaction-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-config"
 version = "0.180.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "codex-compaction-policy",
  "codex-execpolicy-rules",
  "codex-features",
  "codex-file-system",
@@ -3031,6 +3049,7 @@ dependencies = [
  "codex-model-provider-info",
  "codex-network-proxy",
  "codex-protocol",
+ "codex-provider-config",
  "codex-utils-absolute-path",
  "codex-utils-path",
  "codex-utils-path-uri",
@@ -3153,6 +3172,7 @@ dependencies = [
  "codex-child-policy",
  "codex-client",
  "codex-code-mode",
+ "codex-compaction-policy",
  "codex-config",
  "codex-connectors",
  "codex-context-fragments",
@@ -3180,6 +3200,7 @@ dependencies = [
  "codex-login",
  "codex-mcp",
  "codex-mcp-extension",
+ "codex-mcp-routing",
  "codex-memories-read",
  "codex-message-board",
  "codex-message-board-mcp",
@@ -3192,6 +3213,7 @@ dependencies = [
  "codex-prompts",
  "codex-protocol",
  "codex-protocol-test-support",
+ "codex-provider-config",
  "codex-provider-history",
  "codex-provider-request",
  "codex-question-policy",
@@ -3214,6 +3236,7 @@ dependencies = [
  "codex-thread-context-ids-test-support",
  "codex-thread-store",
  "codex-tool-call-id",
+ "codex-tool-policy",
  "codex-tools",
  "codex-turn-milestones",
  "codex-turn-stream",
@@ -3400,6 +3423,10 @@ dependencies = [
  "wiremock",
  "zip",
 ]
+
+[[package]]
+name = "codex-credential-policy"
+version = "0.180.0"
 
 [[package]]
 name = "codex-daemon-cutover"
@@ -4444,6 +4471,8 @@ dependencies = [
  "codex-features",
  "codex-http-client",
  "codex-login",
+ "codex-mcp-commands",
+ "codex-mcp-routing",
  "codex-model-provider",
  "codex-network-proxy",
  "codex-otel",
@@ -4469,7 +4498,6 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
- "serde_yaml",
  "sha1 0.10.6",
  "sha2 0.10.9",
  "tempfile",
@@ -4482,6 +4510,16 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "codex-mcp-commands"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "rmcp",
+ "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]
@@ -4515,6 +4553,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "wiremock",
+]
+
+[[package]]
+name = "codex-mcp-routing"
+version = "0.180.0"
+dependencies = [
+ "toml 0.9.11+spec-1.1.0",
 ]
 
 [[package]]
@@ -4691,6 +4736,7 @@ dependencies = [
  "codex-models-manager",
  "codex-otel",
  "codex-protocol",
+ "codex-provider-catalog",
  "codex-response-debug-context",
  "codex-runtime-agent-instance",
  "codex-secrets",
@@ -4741,6 +4787,7 @@ dependencies = [
  "codex-otel",
  "codex-prompts",
  "codex-protocol",
+ "codex-provider-catalog",
  "codex-utils-cached-str",
  "codex-utils-output-truncation",
  "opentelemetry_sdk",
@@ -5152,6 +5199,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-provider-catalog"
+version = "0.180.0"
+dependencies = [
+ "codex-model-provider-info",
+ "codex-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "codex-provider-config"
+version = "0.180.0"
+dependencies = [
+ "codex-model-provider-info",
+ "serde",
+ "serde_json",
+ "toml 0.9.11+spec-1.1.0",
+]
+
+[[package]]
 name = "codex-provider-history"
 version = "0.180.0"
 dependencies = [
@@ -5246,6 +5313,10 @@ name = "codex-reconnect-policy"
 version = "0.180.0"
 
 [[package]]
+name = "codex-recovery-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-release-policy"
 version = "0.180.0"
 dependencies = [
@@ -5337,6 +5408,7 @@ dependencies = [
  "codex-api",
  "codex-build-info",
  "codex-config",
+ "codex-credential-policy",
  "codex-exec-server",
  "codex-http-client",
  "codex-http-headers-helper",
@@ -5530,6 +5602,7 @@ version = "0.180.0"
 name = "codex-settings"
 version = "0.180.0"
 dependencies = [
+ "codex-compaction-policy",
  "codex-config",
  "codex-protocol",
  "color-eyre",
@@ -5752,6 +5825,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-terminal-drop"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "url",
+]
+
+[[package]]
 name = "codex-terminal-resume"
 version = "0.180.0"
 dependencies = [
@@ -5864,6 +5946,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-tool-policy"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
+]
+
+[[package]]
 name = "codex-tools"
 version = "0.180.0"
 dependencies = [
@@ -5925,6 +6014,7 @@ dependencies = [
  "codex-cli-replacement",
  "codex-cloud-config",
  "codex-command-results",
+ "codex-compaction-policy",
  "codex-config",
  "codex-connectors",
  "codex-context-fragments",
@@ -5973,6 +6063,7 @@ dependencies = [
  "codex-statsig",
  "codex-status-format",
  "codex-terminal-detection",
+ "codex-terminal-drop",
  "codex-terminal-resume",
  "codex-thread-store",
  "codex-title-policy",
@@ -6107,6 +6198,7 @@ dependencies = [
  "codex-exec-server",
  "codex-history",
  "codex-protocol",
+ "codex-recovery-policy",
  "codex-turn-evidence",
  "codex-utils-absolute-path",
  "pretty_assertions",

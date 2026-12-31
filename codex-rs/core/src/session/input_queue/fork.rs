@@ -5,6 +5,8 @@ use crate::IdleUpdateBlocker;
 use crate::agent::control::LocalAgentRuntime;
 use codex_suspension_policy::PendingMail;
 use codex_suspension_policy::saved_result_count;
+use codex_update_receipts::AfterWithdrawal;
+use codex_update_receipts::Withdrawal;
 
 impl PendingMailboxCommunication {
     fn pending_mail(&self) -> PendingMail {
@@ -70,10 +72,10 @@ impl InputQueue {
         client_ids: &[String],
     ) -> Vec<String> {
         let mut active = active_turn.lock().await;
-        let Some(running) = active
-            .as_mut()
-            .and_then(ActiveTurn::running_mut)
-            .filter(|running| running.turn_context.sub_id == turn_id)
+        let Some(running) = active.as_mut().and_then(ActiveTurn::running_mut) else {
+            return Vec::new();
+        };
+        let Some(request) = Withdrawal::for_turn(&running.turn_context.sub_id, turn_id, client_ids)
         else {
             return Vec::new();
         };
@@ -84,7 +86,7 @@ impl InputQueue {
                 matches!(
                     &entry.input,
                     TurnInput::UserInput { client_id: Some(id), metadata, .. }
-                        if metadata.origin.is_user() && client_ids.contains(id)
+                        if request.matches(metadata.origin.is_user(), id)
                 )
             })
             .filter_map(|entry| match entry.input {
@@ -92,10 +94,15 @@ impl InputQueue {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        if !withdrawn.is_empty() && !pending.has_user_input() {
+        let cleanup = codex_update_receipts::after_withdrawal(
+            !withdrawn.is_empty(),
+            || pending.has_user_input(),
+            pending.items.is_empty(),
+        );
+        if cleanup != AfterWithdrawal::Keep {
             pending.queued_steer = None;
             // A later wait must not resume for a message that is no longer there.
-            if pending.items.is_empty() {
+            if cleanup == AfterWithdrawal::ClearSteerAndActivity {
                 pending.notified_activity = None;
             }
         }

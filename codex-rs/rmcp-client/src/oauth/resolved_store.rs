@@ -6,6 +6,8 @@ use anyhow::Context;
 use anyhow::Result;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
+#[cfg(target_os = "macos")]
+use codex_credential_policy::Sharing;
 use codex_keyring_store::KeyringStore;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_otel::auth_storage::Operation;
@@ -497,29 +499,10 @@ fn resolve(
     #[cfg(not(target_os = "macos"))]
     let _ = (server_name, url);
     #[cfg(target_os = "macos")]
-    let result = if matches!(result, Ok(Some(_))) {
-        result
-    } else {
-        let home = codex_utils_home_dir::find_codex_home()?;
-        if !crate::keychain::sharing_allowed(&home, &compute_store_key(server_name, url)?)? {
-            return result;
-        }
-        match result {
-            Ok(None) => load(local.openai()),
-            other => other,
-        }
+    let result = match fork::sharing(server_name, url, &result)? {
+        Sharing::Stop => return result,
+        Sharing::TryShared => load(local.openai()),
+        Sharing::KeepLocal => result,
     };
-    match result {
-        Ok(Some(tokens)) => Ok(Some(tokens)),
-        Err(error) if error.downcast_ref::<OAuthStoreLockFailure>().is_some() => Err(error),
-        #[cfg(target_os = "macos")]
-        Err(error) if super::interaction_required(&error) => Ok(None),
-        result if matches!(mode, EnabledStoreMode::Keyring) => {
-            result.context("failed to read OAuth tokens from keyring")
-        }
-        Ok(None) => load(file),
-        Err(error) => {
-            load(file).with_context(|| format!("failed to read OAuth tokens from keyring: {error}"))
-        }
-    }
+    fork::finish_read(mode, result, || load(file))
 }

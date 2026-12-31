@@ -9,42 +9,17 @@ use anyhow::bail;
 use anyhow::ensure;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rmcp::model::ListSkillsResult;
+use codex_mcp_commands::skills;
 use rmcp::model::ReadResourceRequestParams;
 use rmcp::model::ResourceContents;
-use rmcp::model::ServerResult;
-use rmcp::model::Skill;
 use rmcp::model::SkillResource;
 use rmcp::model::SkillResources;
-use serde_json::Value;
 use serde_json::json;
 use tokio::sync::RwLock;
 use url::Url;
 
 use super::request;
 use crate::rmcp_client::ManagedClient;
-
-fn user_invocable(skill: &Skill) -> bool {
-    skill.frontmatter.extra.get("user-invocable") != Some(&Value::Bool(false))
-}
-
-pub(super) fn entries(
-    server: &str,
-    page: ListSkillsResult,
-) -> Result<(Vec<Value>, Option<String>)> {
-    let mut entries = Vec::new();
-    for skill in page.skills {
-        if !user_invocable(&skill) {
-            continue;
-        }
-        skill.validate()?;
-        entries.push(json!({
-            "server": server, "name": skill.frontmatter.name, "description": skill.frontmatter.description,
-            "skillUri": skill.uri, "arguments": []
-        }));
-    }
-    Ok((entries, page.next_cursor))
-}
 
 #[derive(Default)]
 pub(crate) struct SkillFiles(RwLock<HashMap<String, Vec<SkillResource>>>);
@@ -81,21 +56,6 @@ fn verify_file(file: &SkillResource, uri: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn verify_frontmatter(skill: &Skill, text: &str) -> Result<()> {
-    let normalized = text.replace("\r\n", "\n");
-    let body = normalized
-        .strip_prefix("---\n")
-        .context("Missing MCP skill frontmatter")?;
-    let (header, _) = body
-        .split_once("\n---\n")
-        .context("Incomplete MCP skill frontmatter")?;
-    ensure!(
-        serde_yaml::from_str::<Value>(header)? == serde_json::to_value(&skill.frontmatter)?,
-        "MCP skill frontmatter does not match skills/get"
-    );
-    Ok(())
-}
-
 pub(super) async fn load(
     client: &ManagedClient,
     timeout: Option<Duration>,
@@ -103,17 +63,8 @@ pub(super) async fn load(
     name: &str,
     uri: &str,
 ) -> Result<String> {
-    let ServerResult::GetSkillResult(result) =
-        request(client, timeout, "skills/get", json!({"uri": uri})).await?
-    else {
-        bail!("skills/get returned an unexpected response");
-    };
-    let skill = result.skill;
-    ensure!(
-        skill.uri == uri && skill.name() == name && user_invocable(&skill),
-        "MCP skill selection changed. Select the skill again."
-    );
-    skill.validate()?;
+    let result = request(client, timeout, "skills/get", json!({"uri": uri})).await?;
+    let skill = skills::selected(result, uri, name)?;
     let result = client
         .fetch_resource(ReadResourceRequestParams::new(uri.to_owned()), timeout)
         .await?;
@@ -131,7 +82,7 @@ pub(super) async fn load(
         returned_uri == uri,
         "MCP server returned the wrong skill URI"
     );
-    verify_frontmatter(&skill, text)?;
+    skills::verify_frontmatter(&skill, text)?;
     let directory = uri
         .strip_suffix("SKILL.md")
         .context("Invalid MCP skill URI")?;
@@ -168,7 +119,5 @@ pub(super) async fn load(
         }
         _ => bail!("Unknown MCP skill manifest format"),
     }
-    Ok(format!(
-        "Read supporting files with read_mcp_resource on MCP server {server}, resolving relative references under {directory}.\n\n{text}"
-    ))
+    Ok(skills::instructions(server, directory, text))
 }

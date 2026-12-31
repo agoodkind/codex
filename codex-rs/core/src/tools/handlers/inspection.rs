@@ -16,16 +16,15 @@ use codex_exec_server::GetMetadataOptions;
 use codex_exec_server::ReadFileOptions;
 use codex_exec_server::WalkEntryKind;
 use codex_exec_server::WalkOptions;
+use codex_tool_policy::inspection;
+use codex_tool_policy::inspection::MAX_RESULT_BYTES;
+use codex_tool_policy::inspection::SearchBudget;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
-const MAX_RESULT_BYTES: usize = 32 * 1024;
-const MAX_SEARCH_BYTES: u64 = 8 * MAX_FILE_BYTES;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Inspection {
@@ -127,25 +126,24 @@ impl Inspection {
 
         let needle = match self {
             Self::Search => query
-                .filter(|query| !query.is_empty())
+                .filter(|query| inspection::valid_literal(query))
                 .ok_or_else(|| error("Provide a nonempty query.".into()))?,
             _ => String::new(),
         };
         let mut output = String::new();
-        let mut remaining = MAX_SEARCH_BYTES;
+        let mut budget = SearchBudget::default();
         for file in paths {
             let info = fs
                 .get_metadata(&file, options, Some(&sandbox))
                 .await
                 .map_err(|err| error(err.to_string()))?;
-            if !info.is_file || info.size > MAX_FILE_BYTES || info.size > remaining {
+            if !budget.admit(info.is_file, info.size) {
                 if matches!(self, Self::Read) {
                     return Err(error("Select a regular file up to 1 MiB.".into()));
                 }
                 incomplete = true;
                 continue;
             }
-            remaining -= info.size;
             let bytes = fs
                 .read_file(
                     &file,
@@ -226,10 +224,7 @@ impl ToolExecutor<ToolInvocation> for Inspection {
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let mut text = self.inspect(invocation).await?;
-            if text.len() > MAX_RESULT_BYTES {
-                text.truncate(text.floor_char_boundary(MAX_RESULT_BYTES));
-                text.push_str("\nOutput truncated. Narrow the search or delegate the full review.");
-            }
+            inspection::limit_output(&mut text);
             Ok(boxed_tool_output(FunctionToolOutput::from_text(
                 text,
                 Some(true),

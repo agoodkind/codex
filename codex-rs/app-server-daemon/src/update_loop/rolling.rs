@@ -46,6 +46,8 @@ const RETIRE: Duration = Duration::from_millis(900);
 const FORCE: Duration = Duration::from_millis(300);
 
 use codex_daemon_cutover::Phase;
+use codex_daemon_cutover::Promotion;
+use codex_daemon_cutover::PublicOwner;
 use codex_daemon_cutover::Recovery;
 use codex_daemon_updates::handoff::supports_handoff;
 
@@ -303,7 +305,7 @@ impl Handoff<'_> {
                     journal.recoverable = journal.offline_key.is_some();
                     journal.advance(self.daemon, Phase::Routing)?;
                 }
-                if journal.phase == Phase::Routing && journal.recoverable
+                if journal.phase.can_recover_after_exit(journal.recoverable)
                     && !server.is_starting_or_running().await? {
                     // The original process exited before the confirmation arrived.
                     // Its remaining persistent chats can reopen on the verified successor.
@@ -391,11 +393,20 @@ impl Handoff<'_> {
                     let _operation = self.daemon.acquire_operation_lock().await?;
                     let _install = crate::install_lock::acquire_install_lock(self.root).await?;
                     operation = "reconcile_promotion";
-                    if journal.phase == Phase::Restarting && server.is_starting_or_running().await? {
-                        ensure!(server.active_pid().await? == journal.source_pid,
-                            "Another daemon claimed the public socket");
-                        journal.advance(self.daemon, Phase::Routing)?;
-                        anyhow::bail!("The previous daemon still owns the public socket");
+                    if journal.phase == Phase::Restarting {
+                        let active = if server.is_starting_or_running().await? {
+                            Some(server.active_pid().await?)
+                        } else {
+                            None
+                        };
+                        match PublicOwner::identify(journal.source_pid, active) {
+                            PublicOwner::Unexpected => anyhow::bail!("Another daemon claimed the public socket"),
+                            PublicOwner::Predecessor => {
+                                journal.advance(self.daemon, Phase::Routing)?;
+                                anyhow::bail!("The previous daemon still owns the public socket");
+                            }
+                            PublicOwner::Unclaimed => {}
+                        }
                     }
                     check_selection(self.daemon, self.root, self.previous)?;
                     self.promote(&mut journal, &worker, &expected).await?;
@@ -591,10 +602,17 @@ pub(crate) async fn recover(
     let server = pid_backend(daemon.backend_paths(&plan.settings));
     let successor = plan.successor();
     let worker = pid_backend(successor.backend_paths(&plan.settings));
-    if journal.phase == Phase::Promoted
+    let public_successor = journal.phase == Phase::Promoted
         && !worker.is_starting_or_running().await?
-        && server.is_starting_or_running().await?
-    {
+        && server.is_starting_or_running().await?;
+    let action = journal
+        .phase
+        .interrupted_promotion(public_successor, current == previous);
+    ensure!(
+        action != Promotion::RejectSelection,
+        "The selected release no longer matches the interrupted update"
+    );
+    if matches!(action, Promotion::SelectRelease | Promotion::CheckMarker) {
         let _operation = daemon.acquire_operation_lock().await?;
         let _install = crate::install_lock::acquire_install_lock(root).await?;
         // The updater exited after the PID rename but before recording completion.
@@ -604,7 +622,7 @@ pub(crate) async fn recover(
             root.join("current").canonicalize()? == current,
             "The selected release changed during recovery"
         );
-        if current == previous {
+        if action == Promotion::SelectRelease {
             plan.select()?;
         } else if fs::read_to_string(root.join("auto-update-version"))? != name {
             fs::write(stage.path().join("auto-update-version"), &name)?;
@@ -617,10 +635,6 @@ pub(crate) async fn recover(
         super::selected(daemon, root, &name, &plan.settings, plan.source).await;
         return Ok(true);
     }
-    ensure!(
-        current == previous,
-        "The selected release no longer matches the interrupted update"
-    );
     let (control, _) = plan.drive(terminate, journal).await?;
     ensure!(
         matches!(control, UpdateLoopControl::Continue),

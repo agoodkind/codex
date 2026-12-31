@@ -14,10 +14,12 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::turn_input::SuspendTurnOutcome;
+use codex_suspension_policy::PausedPrompt;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 struct Member {
     thread: Arc<CodexThread>,
@@ -25,13 +27,12 @@ struct Member {
 }
 
 impl Member {
-    fn command(&self) -> Option<&PendingQuestion> {
+    fn prompt(&self) -> PausedPrompt<Uuid> {
         self.pause
-            .as_ref()?
-            .question
             .as_ref()
-            .filter(|q| matches!(q.action, super::question::PendingAction::Command { .. }))
+            .map_or(PausedPrompt::None, UpdatePause::paused_prompt)
     }
+
     async fn prepare(
         thread: Arc<CodexThread>,
         cancel: &CancellationToken,
@@ -68,7 +69,7 @@ impl Member {
 
     async fn ready(&self) -> CodexResult<bool> {
         let session = &self.thread.session;
-        if has_other_work(session, self.command().is_some()).await {
+        if has_other_work(session, &self.prompt()).await {
             return Ok(false);
         }
         let commands = &session.services.unified_exec_manager;
@@ -247,24 +248,22 @@ fn commit(
         let Ok(turn) = session.active_turn.try_lock() else {
             return Ok(None);
         };
+        let prompt = member.prompt();
         if !member.thread.io.tx_sub.is_empty()
-            || session.approval_publications.len() != usize::from(member.command().is_some())
-            || session
-                .services
-                .unified_exec_manager
-                .startup_publications
-                .len()
-                != usize::from(member.command().is_some())
-            || if member
-                .pause
-                .as_ref()
-                .is_some_and(|pause| pause.question.is_some())
-            {
-                !session.services.elicitations.tool_results.exactly_one()
-                    || !session.services.elicitations.command_timeouts.exactly_one()
-            } else {
-                *session.subscribe_elicitation_pause_state().borrow()
-            }
+            || !prompt.publications_match(session.approval_publications.len(), || {
+                session
+                    .services
+                    .unified_exec_manager
+                    .startup_publications
+                    .len()
+            })
+            || !prompt.elicitations_match(
+                || *session.subscribe_elicitation_pause_state().borrow(),
+                || {
+                    session.services.elicitations.tool_results.exactly_one()
+                        && session.services.elicitations.command_timeouts.exactly_one()
+                },
+            )
         {
             return Ok(None);
         }

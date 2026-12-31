@@ -6,6 +6,7 @@ use super::*;
 use crate::compact::build_compaction_replacement_history;
 use crate::session::CompactedHistoryInstallation;
 use crate::session::PrefixCompactionInstallation;
+use codex_compaction_policy::Attempt;
 use codex_rollout_trace::CompactionCheckpointTracePayload;
 
 #[cfg(test)]
@@ -73,7 +74,9 @@ pub(super) async fn run_compaction(
         } else if fallback == CompactionFallback::Skip {
             return Ok(false);
         } else {
-            retention.reduce_if_needed(sess, &step_context.turn).await;
+            retention
+                .retry_after_rejection(Attempt::Background, sess, &step_context.turn)
+                .await?;
         }
     }
     let foreground_item = if started_item.is_none()
@@ -103,11 +106,9 @@ pub(super) async fn run_compaction(
         if foreground {
             return Ok(true);
         }
-        if !retention.reduce_if_needed(sess, &step_context.turn).await {
-            return Err(CodexErr::InvalidRequest(
-                "Conversation changed during compaction. Retry /compact.".into(),
-            ));
-        }
+        retention
+            .retry_after_rejection(Attempt::Foreground, sess, &step_context.turn)
+            .await?;
     }
 }
 
@@ -164,9 +165,7 @@ async fn build_and_install_compaction(
         )
     } else {
         let mut history = sess.clone_history().await;
-        let prefix = retention
-            .keep
-            .split(&mut history, turn_context.model_client.auth_owner());
+        let prefix = retention.split(&mut history, turn_context.model_client.auth_owner());
         let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
             codex_hooks::SamplingKind::ForegroundCompaction,
         );

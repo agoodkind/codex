@@ -7,6 +7,8 @@ use codex_protocol::protocol::ModelTokenUsage;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TokenUsageInfo;
 
+pub mod switching;
+
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +27,7 @@ impl<'a> From<&'a ModelInfo> for ReasoningLevels<'a> {
 }
 
 impl ReasoningLevels<'_> {
-    fn supports(&self, selected: &ReasoningEffort) -> bool {
+    pub fn supports(&self, selected: &ReasoningEffort) -> bool {
         self.supported.iter().any(|level| &level.effort == selected)
     }
 

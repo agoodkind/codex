@@ -3,8 +3,10 @@
 use super::*;
 use crate::app_event::PickerProvider;
 
-impl PickerProvider {
-    pub(crate) fn eligible(provider: &codex_app_server_protocol::ModelProviderSummary) -> bool {
+impl AppServerSession {
+    pub(crate) fn picker_eligible(
+        provider: &codex_app_server_protocol::ModelProviderSummary,
+    ) -> bool {
         use codex_app_server_protocol::GatewayAuth;
         use codex_app_server_protocol::ProviderSettings;
 
@@ -60,7 +62,7 @@ impl AppServerSession {
                 && page.supports_provider_switch
             {
                 for provider in page.data {
-                    if PickerProvider::eligible(&provider) {
+                    if Self::picker_eligible(&provider) {
                         labels.push(PickerProvider {
                             id: provider.id,
                             name: provider.name,

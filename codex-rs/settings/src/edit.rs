@@ -58,12 +58,7 @@ pub fn preference_edit(
 }
 
 pub fn percentage(raw: &str) -> color_eyre::Result<u8> {
-    let raw = raw.trim();
-    raw.strip_suffix('%')
-        .unwrap_or(raw)
-        .parse::<u8>()
-        .ok()
-        .filter(|n| *n <= 99)
+    codex_compaction_policy::settings_percentage(raw)
         .ok_or_else(|| color_eyre::eyre::eyre!("Enter a whole percentage from 0 to 99."))
 }
 

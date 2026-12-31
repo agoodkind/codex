@@ -1,7 +1,44 @@
 //! [ag] Fork additions to `reconnect`.
 
 use super::*;
+use crate::backend_id::ThreadKey;
+use codex_reconnect_policy::Handoff;
 use codex_reconnect_policy::OwnerChange;
+use codex_reconnect_policy::Recovery;
+use codex_reconnect_policy::ResumeError;
+
+impl ReconnectPresentation {
+    pub(super) fn handoff(
+        &self,
+        target: &AppServerTarget,
+        chat: Option<ThreadKey>,
+    ) -> Handoff<ThreadKey> {
+        let local = chat.filter(|_| matches!(target, AppServerTarget::LocalDaemon { .. }));
+        let previous = match self {
+            Self::Handoff(key) | Self::Resume(DeferredResume { key, .. }) => Some(*key),
+            _ => None,
+        };
+        Handoff::new(local, previous)
+    }
+}
+
+pub(super) struct Refusal<'a>(pub(super) &'a color_eyre::Report);
+
+impl ResumeError for Refusal<'_> {
+    type Provider = codex_app_server_protocol::ModelProviderError;
+
+    fn blocked_by_update(&self) -> bool {
+        thread_open::resume_blocked_by_update(self.0)
+    }
+
+    fn active_writer(&self) -> bool {
+        crate::app_server_session::is_active_writer_error(self.0)
+    }
+
+    fn provider_error(&self) -> Option<Self::Provider> {
+        crate::app_server_session::model_provider_error(self.0)
+    }
+}
 
 /// Fork state while a chat reconnects after a server update.
 #[derive(Default)]
@@ -58,28 +95,51 @@ pub(in crate::app) async fn wait_for_owner(refused: Option<(Box<AppServerSession
 }
 
 impl App {
+    pub(super) fn restore_pending_forms(
+        &mut self,
+        displayed: Option<ThreadKey>,
+        provider_restricted: bool,
+    ) {
+        if let Some((key, forms)) = self.reconnect.fork.pending_forms.take()
+            && codex_reconnect_policy::can_restore_forms(
+                key,
+                displayed,
+                self.chat_widget.is_read_only_view(),
+                provider_restricted,
+            )
+        {
+            self.chat_widget.restore_reconnect_forms(forms);
+        }
+    }
+
     // [ag] Keep launch overrides and input intact across retry windows.
     pub(in crate::app) fn continue_daemon_recovery(&mut self, error: &color_eyre::Report) -> bool {
         let Some(&UpdateTimeout(key)) = error.downcast_ref::<UpdateTimeout>() else {
             return false;
         };
-        if self.selected_backend_id() != key.backend_id
-            || self.reconnect_thread_id() != Some(key.thread_id)
-        {
-            return false;
-        }
-        if self.reconnect.fork.recovering != Some(key) {
-            self.reconnect.fork.recovering = Some(key);
-            if !matches!(
+        let selected = self
+            .reconnect_thread_id()
+            .map(|id| self.selected_backend_id().thread(id));
+        match codex_reconnect_policy::after_timeout(
+            key,
+            selected,
+            self.reconnect.fork.recovering,
+            matches!(
                 self.reconnect.presentation,
                 ReconnectPresentation::Resume(_)
-            ) {
+            ),
+        ) {
+            Recovery::Ignore => return false,
+            Recovery::Continue => return true,
+            Recovery::ShowNotice => {}
+            Recovery::BeginHandoff => {
                 self.reconnect.presentation = ReconnectPresentation::Handoff(key);
             }
-            self.chat_widget.show_daemon_recovery(key.thread_id);
-            if let Ok(mut state) = self.agents_overview.view_state.lock() {
-                state.connection_notice = Some(self.offline_overview_notice());
-            }
+        }
+        self.reconnect.fork.recovering = Some(key);
+        self.chat_widget.show_daemon_recovery(key.thread_id);
+        if let Ok(mut state) = self.agents_overview.view_state.lock() {
+            state.connection_notice = Some(self.offline_overview_notice());
         }
         true
     }

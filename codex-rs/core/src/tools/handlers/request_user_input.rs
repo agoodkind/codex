@@ -84,7 +84,7 @@ impl RequestUserInputHandler {
         let args = normalize_request_user_input_tool_args(args)
             .map_err(FunctionCallError::RespondToModel)?;
         if let Some(invocation) = background
-            && !args.questions.iter().any(|question| question.is_secret)
+            && codex_tool_policy::can_ask_in_background(&args.questions)
         {
             return fork::ask_in_background(invocation, args.questions).await;
         }

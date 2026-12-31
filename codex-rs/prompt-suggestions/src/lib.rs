@@ -15,6 +15,7 @@ pub use codex_suggestion_policy::Generation;
 pub use codex_suggestion_policy::Output;
 pub use codex_suggestion_policy::SUGGESTION_TIMEOUT;
 pub use codex_suggestion_policy::TurnPhase;
+pub use codex_suggestion_policy::background;
 pub use codex_suggestion_policy::parse_suggestion;
 pub use codex_suggestion_policy::validate_suggestion;
 pub use composer::ComposerHint;

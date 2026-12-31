@@ -19,6 +19,8 @@ pub use codex_suspension_policy::IdleUpdateBlocker;
 pub(crate) use codex_suspension_policy::IdleUpdateTarget;
 use codex_suspension_policy::PausedPrompt;
 use codex_suspension_policy::PendingPrompts;
+use codex_suspension_policy::tree::PauseStatus;
+use codex_suspension_policy::tree::pause_status;
 use codex_thread_store::LiveThread;
 use codex_thread_store::ThreadStoreResult;
 use std::sync::Arc;
@@ -218,11 +220,16 @@ impl CodexThread {
                 return Err(SuspendTurnOutcome::NotActive);
             };
             let context = &task.turn_context;
-            if context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
-                return Err(SuspendTurnOutcome::NotActive);
-            }
-            if task.kind != TurnKind::Regular || context.realtime_active {
-                return Err(SuspendTurnOutcome::UnsupportedTask);
+            match pause_status(
+                expected_turn_id,
+                &context.sub_id,
+                task.cancellation_token.is_cancelled(),
+                task.kind == TurnKind::Regular,
+                context.realtime_active,
+            ) {
+                PauseStatus::NotActive => return Err(SuspendTurnOutcome::NotActive),
+                PauseStatus::Unsupported => return Err(SuspendTurnOutcome::UnsupportedTask),
+                PauseStatus::Ready => {}
             }
             if !context.extension_data.insert_if(
                 UpdateRequest {
@@ -315,20 +322,22 @@ impl CodexThread {
 }
 
 async fn has_background_work(session: &Session) -> bool {
-    has_other_work(session, false).await || *session.subscribe_elicitation_pause_state().borrow()
+    has_other_work(session, &PausedPrompt::None).await
+        || *session.subscribe_elicitation_pause_state().borrow()
 }
 
-async fn has_other_work(session: &Session, reviewing_command: bool) -> bool {
+async fn has_other_work(session: &Session, prompt: &PausedPrompt<Uuid>) -> bool {
     session.conversation.running_state().await.is_some()
         || crate::session::async_compaction::running(session).await
         || session.services.code_mode_service.has_active_cells()
-        || session
-            .services
-            .unified_exec_manager
-            .startup_publications
-            .len()
-            != usize::from(reviewing_command)
-        || session.approval_publications.len() != usize::from(reviewing_command)
+        || !prompt.publications_match(
+            session
+                .services
+                .unified_exec_manager
+                .startup_publications
+                .len(),
+            || session.approval_publications.len(),
+        )
 }
 
 // [ag] A turn submitted before this operation wins the race with shutdown.

@@ -18,13 +18,13 @@ use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::ExecCommandRequest;
 use crate::unified_exec::UnifiedExecContext;
-use codex_protocol::approvals::ExecApprovalKind;
 use codex_protocol::approvals::ExecApprovalRequestEvent;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::launch_environment::ShellEnvironment;
 use codex_protocol::models::SandboxPermissions;
 use codex_protocol::protocol::HookEventName;
+use codex_question_policy::command;
 use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
@@ -77,27 +77,35 @@ fn has_tool_hooks(session: &Session, step: &StepContext) -> bool {
         })
 }
 
+fn launch_policy(request: &UnifiedExecRequest<'_>) -> command::Launch {
+    command::Launch {
+        needs_approval: matches!(
+            request.exec_approval_requirement,
+            ExecApprovalRequirement::NeedsApproval { .. }
+        ),
+        network: request.network.is_some(),
+        shell_snapshot: request.shell_snapshot.is_some(),
+    }
+}
+
 pub(crate) fn prepare(request: &UnifiedExecRequest<'_>, ctx: &ToolCtx) {
     let prepared = request.prepared;
     let environment = &prepared.turn_environment;
     let turn = &ctx.step_context.turn;
-    if !matches!(
-        request.exec_approval_requirement,
-        ExecApprovalRequirement::NeedsApproval { .. }
-    ) || request.network.is_some()
-        || request.shell_snapshot.is_some()
-        || environment.environment().is_remote()
-        || environment.config().network_policy.is_some()
-        || prepared.permissions.permissions_preapproved
-        || prepared.permissions.additional_permissions.is_some()
-        || prepared.permissions.sandbox_permissions != SandboxPermissions::RequireEscalated
-        || prepared.completion_timeout.is_some()
-        || prepared.tty
-        || prepared.resolved.shell.use_login_shell
-        || prepared.cwd != *environment.cwd()
-        || turn.session_source.is_non_root_agent()
-        || has_tool_hooks(&ctx.session, &ctx.step_context)
-    {
+    let proposal = command::Proposal {
+        launch: launch_policy(request),
+        remote: environment.environment().is_remote(),
+        network_policy: environment.config().network_policy.is_some(),
+        preapproved: prepared.permissions.permissions_preapproved,
+        additional_permissions: prepared.permissions.additional_permissions.is_some(),
+        sandbox: prepared.permissions.sandbox_permissions,
+        completion_timeout: prepared.completion_timeout.is_some(),
+        tty: prepared.tty,
+        login_shell: prepared.resolved.shell.use_login_shell,
+        same_directory: prepared.cwd == *environment.cwd(),
+        non_root: turn.session_source.is_non_root_agent(),
+    };
+    if !proposal.can_prepare() || has_tool_hooks(&ctx.session, &ctx.step_context) {
         return;
     }
     let proposal = Launch {
@@ -132,13 +140,7 @@ pub(in crate::session) fn bind(
         };
     };
     let (launch, policy) = prepared.as_ref();
-    if launch.call != request.call_id
-        || launch.command != request.command
-        || request.kind != ExecApprovalKind::Command
-        || request.approval_id.is_some()
-        || request.network_approval_context.is_some()
-        || request.additional_permissions.is_some()
-    {
+    if !command::binds(&launch.call, &launch.command, request) {
         return if restoring.is_some() {
             Err(())
         } else {
@@ -192,12 +194,7 @@ pub(crate) async fn before_launch(
         && state.accepted.swap(false, Ordering::AcqRel)
         && state.question.check_policy(&ctx.session, turn)
         && !has_tool_hooks(&ctx.session, &ctx.step_context)
-        && request.network.is_none()
-        && request.shell_snapshot.is_none()
-        && matches!(
-            request.exec_approval_requirement,
-            ExecApprovalRequirement::NeedsApproval { .. }
-        )
+        && launch_policy(request).can_review()
         && request.exec_approval_requirement
             == prepared
                 .approval_requirement(&ctx.session, &ctx.step_context)

@@ -10,6 +10,7 @@ use crate::key_hint::KeyBindingListExt;
 use crate::keymap::ListAction;
 use crate::keymap::RuntimeKeymap;
 use codex_protocol::ThreadId;
+use codex_transcript_format::disclosure as controls;
 use crossterm::event::KeyEvent;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
@@ -229,17 +230,16 @@ impl TranscriptView {
             return None;
         }
         let visible = self.visible_row(point.y)?;
-        if !visible.layout.is_control_row(visible.row)
-            && visible.layout.tool_control(visible.row).is_none()
-        {
-            return None;
-        }
-        // [ag] A click on a link must leave the disclosure unchanged.
-        if visible
-            .layout
-            .raw_link_at(visible.row, point.x - self.area.x)
-            .is_some()
-        {
+        if !controls::clickable(
+            visible.layout.is_control_row(visible.row),
+            visible.layout.tool_control(visible.row).is_some(),
+            || {
+                visible
+                    .layout
+                    .raw_link_at(visible.row, point.x - self.area.x)
+                    .is_some()
+            },
+        ) {
             return None;
         }
         let columns = visible.layout.disclosure_columns(visible.row);
@@ -326,20 +326,24 @@ impl TranscriptView {
             || self.activity_ids(cells, focused),
             |(_, id)| vec![id.clone()],
         );
-        let current = selected.map_or(layout.disclosure_row()?, |(row, _)| row);
-        if action == ListAction::MoveUp && selected.is_some() {
-            if let Some((row, id)) = layout.tool_controls().rfind(|(row, _)| *row < current) {
-                self.focus_row(cells, focused, &layout, row, vec![id.clone()]);
-            } else {
-                self.focus_activity(cells, focused, false);
+        let header = layout.disclosure_row()?;
+        if matches!(action, ListAction::MoveUp | ListAction::MoveDown) {
+            match controls::navigate(
+                layout.tool_controls(),
+                header,
+                selected.map(|(row, _)| row),
+                action == ListAction::MoveUp,
+            ) {
+                controls::Focus::Tool(row, id) => {
+                    self.focus_row(cells, focused, &layout, row, vec![id.clone()]);
+                    return Some(ViewAction::Changed);
+                }
+                controls::Focus::Group => {
+                    self.focus_activity(cells, focused, false);
+                    return Some(ViewAction::Changed);
+                }
+                controls::Focus::Outside => {}
             }
-            return Some(ViewAction::Changed);
-        }
-        if action == ListAction::MoveDown
-            && let Some((row, id)) = layout.tool_controls().find(|(row, _)| *row > current)
-        {
-            self.focus_row(cells, focused, &layout, row, vec![id.clone()]);
-            return Some(ViewAction::Changed);
         }
         match action {
             ListAction::Cancel => self.disclosure.focused = None,

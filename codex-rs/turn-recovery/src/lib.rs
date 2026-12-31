@@ -56,16 +56,21 @@ impl DaemonRecovery {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum RecoveryOutcome {
-    Started { turn_id: String },
-    AlreadyRunning,
-    Completed,
-    Superseded,
-    UserInterrupted,
-    Ineligible,
-    RetryableFailure,
-    PermanentFailure,
+pub use codex_recovery_policy::Checkpoint;
+pub use codex_recovery_policy::RecoveryOutcome;
+pub use codex_recovery_policy::ResumeSource;
+pub use codex_recovery_policy::can_reattach;
+pub use codex_recovery_policy::restore_effort;
+
+pub fn declined(reason: codex_protocol::turn_input::NotSubmittedReason) -> RecoveryOutcome {
+    use codex_protocol::turn_input::NotSubmittedReason;
+    match reason {
+        NotSubmittedReason::NotIdle => RecoveryOutcome::RetryableFailure,
+        NotSubmittedReason::Superseded | NotSubmittedReason::PendingTriggerTurn => {
+            RecoveryOutcome::Superseded
+        }
+        _ => RecoveryOutcome::Ineligible,
+    }
 }
 
 pub fn unfinished_turn(history: &[RolloutItem], previous: &str) -> Result<usize, RecoveryOutcome> {
@@ -193,6 +198,16 @@ impl<'a> PendingApprovals<'a> {
             turn,
             completed,
         }
+    }
+
+    pub fn can_replay(
+        &self,
+        thread: ThreadId,
+        turn: Option<&str>,
+        call: &str,
+        started: impl FnOnce() -> bool,
+    ) -> bool {
+        self.matches(thread, turn, call) && !started()
     }
 
     pub fn matches(&self, thread: ThreadId, turn: Option<&str>, call: &str) -> bool {

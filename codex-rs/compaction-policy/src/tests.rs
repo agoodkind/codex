@@ -1,0 +1,160 @@
+use super::*;
+use Exchange::Call;
+use Exchange::Other;
+use Exchange::Output;
+
+#[test]
+fn ag_settings_and_command_preserve_distinct_percentage_formats() {
+    for value in 0..=u8::MAX {
+        let expected = (value <= 99).then_some(value);
+        assert_eq!(settings_percentage(&value.to_string()), expected);
+        assert_eq!(settings_percentage(&format!(" {value}% ")), expected);
+        assert_eq!(
+            parse_compact_keep_percent(&format!("--keep {value}%")),
+            expected
+        );
+    }
+    assert_eq!(settings_percentage(" +10% "), Some(10));
+    assert_eq!(parse_compact_keep_percent(" --keep  000% "), Some(0));
+    for value in [
+        "--keep",
+        "--keep 1",
+        "--keep +1%",
+        "--keep 5% extra",
+        "1%",
+        "--save 1%",
+    ] {
+        assert_eq!(parse_compact_keep_percent(value), None);
+    }
+    for value in ["%", "-1%", "1.5%", "256%", "1%%", "1 %"] {
+        assert_eq!(settings_percentage(value), None);
+        assert_eq!(parse_compact_keep_percent(&format!("--keep {value}")), None);
+    }
+}
+
+#[test]
+fn ag_suffix_keeps_only_contiguous_items_within_the_percentage() {
+    let costs = [60, 0, 30, 0, 10];
+    let boundary = |percent| suffix_boundary(percent, &costs, |_| false, std::convert::identity);
+    assert_eq!(boundary(0), None);
+    assert_eq!(boundary(9), None);
+    assert_eq!(boundary(10), Some(4));
+    assert_eq!(boundary(39), Some(4));
+    assert_eq!(boundary(40), Some(2));
+    assert_eq!(boundary(99), Some(2));
+    assert_eq!(
+        suffix_boundary(90, &[1, 98, 1], |_| false, std::convert::identity),
+        Some(2)
+    );
+}
+
+#[test]
+fn ag_suffix_stops_at_checkpoints_and_skips_empty_tails() {
+    let costs = [60, 10, 0, 10, 0];
+    assert_eq!(
+        suffix_boundary(99, &costs, |i| i == 2, std::convert::identity),
+        Some(3)
+    );
+    assert_eq!(
+        suffix_boundary(99, &costs, |i| i == 3, std::convert::identity),
+        None
+    );
+    assert_eq!(
+        suffix_boundary(99, &[0, 0], |_| false, std::convert::identity),
+        None
+    );
+}
+
+#[test]
+fn ag_parallel_exchanges_keep_each_call_with_its_own_output_kind() {
+    let function = ("function", "same");
+    let search = ("search", "same");
+    let events = [
+        Other,
+        Call(function),
+        Call(search),
+        Output(search),
+        Output(function),
+        Other,
+    ];
+    let cut = suffix_boundary(
+        40,
+        &[60, 10, 10, 10, 10, 10],
+        |_| false,
+        |cut| complete_exchange_boundary(events.into_iter(), cut),
+    );
+    assert_eq!(cut, Some(5));
+    let unfinished = [Other, Call(function), Output(search), Other];
+    assert_eq!(complete_exchange_boundary(unfinished.into_iter(), 2), 4);
+}
+
+#[test]
+fn ag_suffix_requires_positive_cost_after_finishing_an_exchange() {
+    let events = [Other, Call("a"), Output("a"), Other];
+    let cut = suffix_boundary(
+        10,
+        &[80, 10, 10, 0],
+        |_| false,
+        |cut| complete_exchange_boundary(events.into_iter(), cut),
+    );
+    assert_eq!(cut, None);
+}
+
+#[test]
+fn ag_reusable_background_work_requires_provider_and_retention_to_match() {
+    let previous = BackgroundSettings {
+        keep_percent: 40,
+        provider_id: "first".into(),
+    };
+    assert!(previous.matches("first", || 40));
+    assert!(!previous.matches("first", || 0));
+    assert!(!previous.matches("second", || 40));
+}
+
+#[test]
+fn ag_oversized_history_retries_at_half_then_zero() {
+    let mut retention = Retention::new(51, Some(120), Some(100));
+    assert!(retention.fits(|| 99));
+    assert!(!retention.fits(|| 100));
+    assert_eq!(
+        retention.after_rejection(Attempt::Background),
+        Retry::Reduced(25)
+    );
+    assert_eq!(retention.keep_percent(), 25);
+    assert!(!retention.fits(|| 101));
+    assert_eq!(
+        retention.after_rejection(Attempt::Foreground),
+        Retry::Reduced(0)
+    );
+    assert!(retention.fits(|| panic!("ordinary compaction must skip estimation")));
+    assert_eq!(
+        retention.after_rejection(Attempt::Foreground),
+        Retry::ConversationChanged
+    );
+}
+
+#[test]
+fn ag_only_stale_background_results_allow_an_unchanged_foreground_retry() {
+    let mut retention = Retention::new(40, None, None);
+    assert!(retention.fits(|| panic!("unlimited compaction must skip estimation")));
+    assert_eq!(
+        retention.after_rejection(Attempt::Background),
+        Retry::Foreground
+    );
+    assert_eq!(retention.keep_percent(), 40);
+    assert_eq!(
+        retention.after_rejection(Attempt::Foreground),
+        Retry::ConversationChanged
+    );
+}
+
+#[test]
+fn ag_context_window_caps_retention_even_with_a_larger_total_limit() {
+    let mut retention = Retention::new(1, Some(50), Some(100));
+    assert!(!retention.fits(|| 50));
+    assert_eq!(
+        retention.after_rejection(Attempt::Foreground),
+        Retry::Reduced(0)
+    );
+    assert!(retention.fits(|| 100));
+}

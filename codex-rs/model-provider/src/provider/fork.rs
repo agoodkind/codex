@@ -4,9 +4,8 @@ use crate::auth::auth_manager_for_provider;
 use codex_login::AuthManager;
 use codex_login::AuthRuntimeConfig;
 use codex_model_provider_info::ModelProviderInfo;
-use codex_models_manager::manager::models_from_ids;
+use codex_models_manager::manager::model_for_id;
 use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ReasoningEffortPreset;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
@@ -56,56 +55,6 @@ impl ProviderAuthSource {
     }
 }
 
-// Exact provider settings override both remote and bundled capability metadata.
 pub(crate) fn apply_model_settings(provider: &ModelProviderInfo, models: &mut Vec<ModelInfo>) {
-    let Some(configured) = &provider.models else {
-        return;
-    };
-    let mut existing: std::collections::HashSet<_> =
-        models.iter().map(|model| model.slug.as_str()).collect();
-    let missing = configured
-        .iter()
-        .filter(|model| existing.insert(&model.id))
-        .map(|model| model.id.clone());
-    let mut additions = models_from_ids(missing).models;
-    let offset = models
-        .iter()
-        .map(|model| model.priority)
-        .max()
-        .unwrap_or(-1)
-        .saturating_add(1);
-    for model in &mut additions {
-        model.priority = model.priority.saturating_add(offset);
-    }
-    models.extend(additions);
-    for model in models {
-        let Some(settings) = configured
-            .iter()
-            .find(|entry| entry.id == model.slug)
-            .and_then(|entry| entry.reasoning.as_ref())
-        else {
-            continue;
-        };
-        model.supported_reasoning_levels = settings
-            .reasoning_efforts
-            .iter()
-            .map(|effort| {
-                model
-                    .supported_reasoning_levels
-                    .iter()
-                    .find(|preset| &preset.effort == effort)
-                    .cloned()
-                    .unwrap_or_else(|| ReasoningEffortPreset {
-                        effort: effort.clone(),
-                        description: String::new(),
-                    })
-            })
-            .collect();
-        model
-            .default_reasoning_level
-            .clone_from(&settings.default_reasoning_effort);
-        if let Some(summaries) = settings.supports_reasoning_summary {
-            model.supports_reasoning_summary_parameter = summaries;
-        }
-    }
+    codex_provider_catalog::apply_model_settings(provider, models, model_for_id);
 }

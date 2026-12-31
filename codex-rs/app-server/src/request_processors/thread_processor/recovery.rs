@@ -1,6 +1,24 @@
 //! [ag] Consume private restart settings before configuration loading.
 
 use super::*;
+use codex_turn_recovery::ResumeSource;
+
+impl ThreadResumeTarget {
+    pub(super) fn resume_source(&self) -> ResumeSource {
+        match self {
+            Self::Client(_) => ResumeSource::Client,
+            Self::DaemonRecovery(_) => ResumeSource::Daemon,
+            Self::Update(..) => ResumeSource::Handoff,
+        }
+    }
+
+    pub(super) fn handoff_effort(&self) -> Option<&Option<ReasoningEffort>> {
+        match self {
+            Self::Update(_, effort) => Some(effort),
+            _ => None,
+        }
+    }
+}
 
 impl ThreadRequestProcessor {
     pub(super) async fn prepare_resume(
