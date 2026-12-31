@@ -14,11 +14,13 @@ pub(super) fn describe(action: &Action, call: Option<&ExecCall>) -> Option<Phras
     let mut phrase = match action {
         Action::Read(name) => {
             let mut phrase = Phrase::new(Family::Files, "Read", name.clone());
-            if let [codex_protocol::parse_command::ParsedCommand::Read { path, .. }] =
-                call?.parsed.as_slice()
-            {
-                phrase.paths.push(path.clone());
-            }
+            let path = match call?.parsed.as_slice() {
+                [codex_protocol::parse_command::ParsedCommand::Read { path, .. }] => {
+                    Some(path.clone())
+                }
+                _ => None,
+            };
+            phrase.paths.push(path);
             phrase
         }
         Action::Program(tool, task) => Phrase::new(

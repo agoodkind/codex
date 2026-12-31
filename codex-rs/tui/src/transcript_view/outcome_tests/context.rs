@@ -154,7 +154,7 @@ fn ag_group_by_tool_and_context() {
         (
             "cat src/lib.rs",
             "cat tests/lib.rs",
-            "Read lib.rs and tests/lib.rs",
+            "Read src/lib.rs and tests/lib.rs",
         ),
         (
             "git branch alpha",
@@ -178,6 +178,79 @@ fn ag_group_by_tool_and_context() {
     assert_eq!(
         summary(&[run("cat a", "/one", ""), run("cat b", "/two", "")]),
         "▸ Read a, Read b"
+    );
+}
+
+#[test]
+fn ag_later_status_can_compact_an_earlier_list() {
+    let calls = [
+        run("gh pr list", "/configs", "[]"),
+        run("cat enrollments.json", "/configs", ""),
+        run("cat README.md", "/configs", ""),
+        run("cat wiring.tf", "/configs", ""),
+        run("git status -sb", "/configs", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&calls, true, None);
+    assert_eq!(
+        text(&render(&mut view, &calls, 120, 10)).trim(),
+        "▸ Listed pull requests, Read enrollments.json, README.md, wiring.tf, Checked configs status"
+    );
+    assert_eq!(
+        text(&render(&mut view, &calls, 160, 10)).trim(),
+        "▸ Listed pull requests, Read enrollments.json, README.md, and wiring.tf, Checked configs status"
+    );
+}
+
+#[test]
+fn ag_matching_basenames_distinguish_both_files_at_each_width() {
+    let calls = [
+        run("cat codex-rs/tui/assets/push-reviews.graphql", "/repo", ""),
+        run(
+            "cat codex-rs/push-links/src/push-reviews.graphql",
+            "/repo",
+            "",
+        ),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&calls, true, None);
+    for (width, expected) in [
+        (
+            120,
+            "▸ Read assets/push-reviews.graphql and src/push-reviews.graphql",
+        ),
+        (80, "▸ Read push-reviews.graphql (assets, src)"),
+        (48, "▸ Read push-r…graphql, +1 more"),
+    ] {
+        assert_eq!(text(&render(&mut view, &calls, width, 10)).trim(), expected);
+    }
+    let nested = [
+        run("cat codex-rs/one/src/lib.rs", "/repo", ""),
+        run("cat codex-rs/two/src/lib.rs", "/repo", ""),
+        run("cat vendor/two/src/lib.rs", "/repo", ""),
+    ];
+    assert_eq!(
+        summary(&nested),
+        "▸ Read one/src/lib.rs, codex-rs/two/src/lib.rs, and vendor/two/src/lib.rs"
+    );
+}
+
+#[test]
+fn ag_repeated_program_keeps_its_name_and_count() {
+    let calls = [
+        run("cargo clippy -p a", "/repo", ""),
+        run("cargo clippy -p b", "/repo", ""),
+        run("git diff --check", "/repo", ""),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&calls, true, None);
+    assert_eq!(
+        text(&render(&mut view, &calls, 48, 10)).trim(),
+        "▸ Ran cargo clippy ×2, +1 more"
+    );
+    assert_eq!(
+        summary(&calls),
+        "▸ Ran cargo clippy ×2, Checked unstaged whitespace"
     );
 }
 
