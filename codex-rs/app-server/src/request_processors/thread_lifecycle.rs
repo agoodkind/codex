@@ -655,9 +655,7 @@ async fn start_listener(
                     } else {
                         None
                     };
-                    let follow_up = independent_work::candidate(
-                        &event.msg, &outgoing_for_task, conversation_id,
-                    ).await;
+                    let follow_up = independent_work::candidate(&event.msg);
                     apply_bespoke_event_handling(
                         event,
                         conversation_id,
@@ -668,8 +666,8 @@ async fn start_listener(
                         thread_watch_manager.clone(),
                     )
                     .await;
-                    if let Some(done) = follow_up {
-                        independent_work::start(&conversation, done, &thread_outgoing).await;
+                    if follow_up {
+                        independent_work::start(&conversation).await;
                     }
                     if is_shutdown_complete {
                         break true;
