@@ -9,6 +9,9 @@ use super::tools::option;
 mod failures;
 mod git;
 mod github;
+mod invocation; // [ag] Identify operations inside command wrappers.
+mod reports; // [ag] Interpret confirmed outcomes before attempted actions.
+mod shell; // [ag] Read syntax hints only for display.
 #[cfg(test)]
 mod tests;
 
@@ -51,7 +54,38 @@ pub fn activity(command: &[String]) -> Option<Outcome> {
 }
 
 pub fn attempt(command: &[String], exit: i32, output: &str) -> Option<Outcome> {
-    parse(command, |argv| failures::label(argv, exit, output))
+    let previous = parse(command, |argv| failures::label(argv, exit, output));
+    // Preserve specific results, including completed steps of a failed command.
+    if previous.as_ref().is_some_and(|label| {
+        !matches!(
+            label.parts.as_slice(),
+            [
+                super::Part::Text("run "),
+                super::Part::Name(_),
+                super::Part::Text(" (exit "),
+                _,
+                _
+            ] | [
+                super::Part::Text("run "),
+                super::Part::Name(_),
+                super::Part::Text(" ("),
+                super::Part::Text("tests failed"),
+                ..
+            ]
+        )
+    }) {
+        return previous;
+    }
+    let improved = shell::summarize(command, exit, output);
+    // An attempted operation must never replace a confirmed test failure.
+    if previous
+        .as_ref()
+        .is_some_and(|op| op.parts.contains(&super::Part::Text("tests failed")))
+        && improved.as_ref().is_some_and(|op| op.verb == "tried to")
+    {
+        return previous;
+    }
+    improved.or(previous)
 }
 
 fn intent(argv: &[&str]) -> Option<Outcome> {

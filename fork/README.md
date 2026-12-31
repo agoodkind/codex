@@ -442,6 +442,10 @@ When a command fails without a more specific result, Codex shows what it tried t
 
 Some commands use nonzero exit codes for ordinary results. Codex distinguishes empty searches, pending pull request checks, missing pull requests, ancestry checks and file differences from execution errors. When a diagnostic identifies a cause, the heading can include a short reason such as **path not found** or **permission denied**.
 
+Codex reads literal parts of a command without expanding wildcards or evaluating shell expressions. If a command redirects output, the heading can show the log filename. Codex does not read that file to guess why the command failed.
+
+When a wrapper identifies the operation, Codex can show it alongside the environment. For example, a command inside a Parallels VM can show **Tried to run PowerShell in a Parallels VM**. A Ruff report from `uv run` can show **Ruff found 2 errors**.
+
 When two lookups share a verb, Codex can show it once. For example, **Viewed tags and releases for terrakube-io/terrakube** identifies the repository once. When the commands specify different repositories, the heading shows both.
 
 Codex combines related actions in the heading. For example, when Git creates a detached worktree, creates a branch there and switches to it, the heading shows the worktree and its new branch together. Opening the group reveals all three commands.
@@ -1070,6 +1074,9 @@ Fork Rust tests:
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
+| [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |
+| [Shell syntax](../codex-rs/command-results/src/activity/shell.rs) | Tests check redirection, filtering, nested commands and sensitive arguments. |
+| [Saved command comparison](../codex-rs/tui/src/transcript_view/command_results/tests/replay.rs) | The optional local test compares headings by call identity and times parsing and heading rendering separately. |
 | [Command details](../codex-rs/tui/src/transcript_view/outcome_tests/activity.rs) | Tests check worktree paths, separate command and output controls, and repeated confirmations. |
 | [GitHub push links](../codex-rs/tui/src/transcript_view/push_links/tests.rs) | Tests cover branch matching, login selection, shared requests, cache expiration, rate limits, and offline replay. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
