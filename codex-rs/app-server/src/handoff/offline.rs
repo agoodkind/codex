@@ -5,7 +5,6 @@ use codex_app_server_transport::daemon_recovery::InterruptedTurn;
 use codex_core::active_turn_record::Recorder;
 use codex_core::config::Config;
 use codex_extension_api::ThreadStartInput;
-use codex_protocol::ThreadId;
 use codex_turn_recovery::Predecessor;
 use codex_turn_recovery::Saved;
 use codex_turn_recovery::should_register;
@@ -82,9 +81,7 @@ impl TurnRecovery {
             exited_ms,
             transferred: owners.clone(),
         });
-        ids.into_iter()
-            .filter(|id| !owners.contains(id) && ThreadId::from_string(id).is_ok())
-            .collect()
+        ids
     }
 
     pub(crate) async fn interrupted(
@@ -96,10 +93,9 @@ impl TurnRecovery {
         let Some(source) = self.predecessor.get() else {
             return Ok(None);
         };
-        let thread_id = ThreadId::from_string(id)?;
-        if source.transferred.contains(id) || thread_id.to_string() != id {
+        let Some(thread_id) = codex_handoff_policy::history_thread(id, &source.transferred)? else {
             return Ok(None);
-        }
+        };
         let Some(path) = codex_rollout::find_thread_path_by_id_str(&self.home, id, state).await?
         else {
             return Ok(None);

@@ -25,6 +25,7 @@ use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSampleResponse;
 use codex_app_server_protocol::ThreadSource;
 use codex_prompt_suggestions::Generation;
+use codex_prompt_suggestions::Output as SuggestionOutput;
 use codex_prompt_suggestions::SUGGESTION_TIMEOUT;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 #[cfg(test)]
@@ -40,19 +41,23 @@ pub(super) enum Sample<'a> {
 }
 
 impl Sample<'_> {
+    fn output(&self) -> SuggestionOutput {
+        match self {
+            Self::Suggestion => SuggestionOutput::Suggestion,
+            Self::Rename(_) | Self::Review(_) => SuggestionOutput::Title,
+        }
+    }
+
     pub(super) fn model(&self, widget: &ChatWidget) -> Option<String> {
         let settings = &widget.local_settings.tui;
-        match self {
-            Self::Suggestion => settings.suggestion_model().map(str::to_owned),
-            Self::Rename(_) | Self::Review(_) => settings.title_model().map(str::to_owned),
-        }
-        .or_else(|| {
-            settings
-                .background
-                .provider
-                .as_ref()
-                .map(|_| widget.current_model().to_owned())
-        })
+        self.output()
+            .model(
+                settings.suggestion_model(),
+                settings.title_model(),
+                settings.background.provider.is_some(),
+                widget.current_model(),
+            )
+            .map(str::to_owned)
     }
 }
 
@@ -66,7 +71,8 @@ pub(super) async fn sample_suggestion(
     model_provider: Option<String>,
     usage: crate::token_usage::BackgroundUsage,
 ) -> Option<String> {
-    let rename = !matches!(kind, Sample::Suggestion);
+    let output = kind.output();
+    let rename = output == SuggestionOutput::Title;
     let deadline = tokio::time::Instant::now() + SUGGESTION_TIMEOUT;
     if model_provider.is_some() && matches!(handle, AppServerRequestHandle::Remote(_)) {
         let providers = tokio::select! {
@@ -95,14 +101,7 @@ pub(super) async fn sample_suggestion(
                 Sample::Suggestion => request.prompt("Return only the suggested message."),
             },
             effort: Some(ReasoningEffortConfig::Low),
-            thread_source: Some(ThreadSource::Feature(
-                if rename {
-                    "thread_title"
-                } else {
-                    "prompt_suggestion"
-                }
-                .to_owned(),
-            )),
+            thread_source: Some(ThreadSource::Feature(output.feature().to_owned())),
             ..Default::default()
         },
     });
@@ -119,13 +118,9 @@ pub(super) async fn sample_suggestion(
                 }
             };
             if let Some(row) = response.model_usage {
-                usage.record(if rename { "Titles" } else { "Suggestions" }, row);
+                usage.record(output.usage_label(), row);
             }
-            if response.source_turn_id != turn_id {
-                return None;
-            }
-            if rename { return response.text; }
-            return crate::prompt_suggestions::validate_suggestion(response.text.as_deref()?);
+            return output.sample_text(turn_id, &response.source_turn_id, response.text);
         }
     }
     let handle = handle.clone();
@@ -176,7 +171,9 @@ async fn start_prompt_thread(
                     approval_policy: Some(AskForApproval::Never),
                     ephemeral: true,
                     exclude_turns: true,
-                    thread_source: Some(ThreadSource::Feature("prompt_suggestion".to_string())),
+                    thread_source: Some(ThreadSource::Feature(
+                        SuggestionOutput::Suggestion.feature().to_owned(),
+                    )),
                     config: Some(config),
                     ..Default::default()
                 },
@@ -246,7 +243,7 @@ impl App {
         if let ServerNotification::ThreadStarted(started) = notification
             && started.thread.ephemeral
             && matches!(started.thread.thread_source.as_ref(),
-                Some(ThreadSource::Feature(feature)) if feature == "prompt_suggestion")
+                Some(ThreadSource::Feature(feature)) if feature == SuggestionOutput::Suggestion.feature())
         {
             self.threads.fork.hidden_prompt_threads.push_back(key);
             if self.threads.fork.hidden_prompt_threads.len() > 32 {
@@ -378,6 +375,7 @@ impl App {
         } else {
             Sample::Suggestion
         };
+        let output = kind.output();
         let model = kind.model(widget);
         let provider = widget.local_settings.tui.background.provider.clone();
         let usage = widget.fork.background_usage.clone();
@@ -540,7 +538,7 @@ impl App {
                     turn,
                     receiver,
                     cancellation.clone(),
-                    Some((usage, if rename { "Titles" } else { "Suggestions" })),
+                    Some((usage, output.usage_label())),
                 );
                 tokio::pin!(generation);
                 let result = tokio::select! {
@@ -558,13 +556,7 @@ impl App {
                 {
                     tracing::warn!(%error, rename, "generation fork failed");
                 }
-                if rename {
-                    result.ok()
-                } else {
-                    result
-                        .ok()
-                        .and_then(|text| crate::prompt_suggestions::parse_suggestion(&text))
-                }
+                result.ok().and_then(|text| output.temporary_text(text))
             };
             finish(request, Some(temporary_thread_id), text);
         });

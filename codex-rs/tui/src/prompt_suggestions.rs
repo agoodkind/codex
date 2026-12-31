@@ -3,8 +3,6 @@ use codex_config::types::TuiPromptSuggestionKey;
 use codex_prompt_suggestions::SuggestionKeys;
 pub(crate) use codex_prompt_suggestions::SuggestionRequest;
 use codex_prompt_suggestions::mobile_block_owner;
-pub(crate) use codex_prompt_suggestions::parse_suggestion;
-pub(crate) use codex_prompt_suggestions::validate_suggestion;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;

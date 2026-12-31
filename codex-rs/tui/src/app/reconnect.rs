@@ -10,6 +10,8 @@ use crate::app_server_session::ResumeModelSettings;
 use crate::app_server_session::is_server_shutting_down_error;
 use crate::chatwidget::ReadOnlyThread;
 use crate::dynamic_tools_mcp::ThreadToolTransport;
+use codex_reconnect_policy::Handoff;
+use codex_reconnect_policy::retry_delays;
 
 // [ag] See fork.rs.
 mod fork;
@@ -104,22 +106,18 @@ pub(super) async fn reconnect(
         | ReconnectPresentation::Overview => Some(tokio::time::Instant::now() + retry_budget),
     };
     // [ag] A previous writer can still be closing while the new daemon accepts connections.
-    let mut handoff = match &presentation {
+    let chat = thread_id.map(|id| backend_id.thread(id));
+    let local_chat = chat.filter(|_| matches!(target, AppServerTarget::LocalDaemon { .. }));
+    let previous = match &presentation {
         ReconnectPresentation::Handoff(key)
-        | ReconnectPresentation::Resume(DeferredResume { key, .. }) => {
-            key.backend_id == backend_id && Some(key.thread_id) == thread_id
-        }
-        _ => false,
+        | ReconnectPresentation::Resume(DeferredResume { key, .. }) => Some(*key),
+        _ => None,
     };
+    let mut handoff = Handoff::new(local_chat, previous);
     // Track only the stage. Transport errors can contain endpoint credentials.
     let mut stage = "connecting to the server";
     let mut refused = None;
-    let max_delay = Duration::from_secs(8);
-    for delay in [0, 1, 2, 4]
-        .into_iter()
-        .map(Duration::from_secs)
-        .chain(std::iter::repeat(max_delay))
-    {
+    for delay in retry_delays() {
         let deadline =
             foreground_deadline.unwrap_or_else(|| tokio::time::Instant::now() + retry_budget);
         let attempt = async {
@@ -141,10 +139,7 @@ pub(super) async fn reconnect(
             session.fork.recovery_turns.extend(active.clone());
             session.model_provider_override = model_provider_override.clone();
             let deferred = match &presentation {
-                ReconnectPresentation::Resume(resume)
-                    if resume.key.backend_id == backend_id
-                        && Some(resume.key.thread_id) == thread_id =>
-                {
+                ReconnectPresentation::Resume(resume) if Some(resume.key) == chat => {
                     session.model_provider_override.clone_from(&resume.provider);
                     Some(resume)
                 }
@@ -198,7 +193,7 @@ pub(super) async fn reconnect(
                         if matches!(target, AppServerTarget::LocalDaemon { .. })
                             && thread_open::resume_blocked_by_update(&error) =>
                     {
-                        handoff = true;
+                        handoff.refused_by_update();
                         refused = Some((Box::new(session), thread_id));
                         return Err(error);
                     }
@@ -207,10 +202,9 @@ pub(super) async fn reconnect(
                         if matches!(target, AppServerTarget::LocalDaemon { .. })
                             && crate::app_server_session::is_active_writer_error(&error) =>
                     {
-                        if handoff
-                            && deadline.saturating_duration_since(tokio::time::Instant::now())
-                                > max_delay
-                        {
+                        let remaining =
+                            deadline.saturating_duration_since(tokio::time::Instant::now());
+                        if handoff.retry_writer(remaining) {
                             return Err(error);
                         }
                         (None, Some((thread_id, ReadOnlyThread::ExternalWriter)))
@@ -293,12 +287,9 @@ pub(super) async fn reconnect(
             Err(_) => break,
         }
     }
-    if handoff
-        && matches!(target, AppServerTarget::LocalDaemon { .. })
-        && let Some(id) = thread_id
-    {
-        tracing::warn!(stage, thread_id = %id, "Continuing daemon recovery after a timeout");
-        return Err(UpdateTimeout(backend_id.thread(id)).into());
+    if let Some(key) = handoff.timed_out() {
+        tracing::warn!(stage, thread_id = %key.thread_id, "Continuing daemon recovery after a timeout");
+        return Err(UpdateTimeout(key).into());
     }
     tracing::warn!(stage, "automatic reconnect timed out");
     color_eyre::eyre::bail!("Automatic reconnect timed out while {stage}.");

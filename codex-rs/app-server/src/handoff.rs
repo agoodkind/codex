@@ -9,7 +9,6 @@ use crate::message_processor::MessageProcessor;
 use codex_app_server_protocol::RequestId;
 use codex_protocol::ThreadId;
 use serde_json::json;
-use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -32,7 +31,7 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
         .map(ThreadId::to_string)
         .collect();
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    let mut inspect = processor
+    let journal = processor
         .thread_processor
         .thread_state_manager
         .recovery
@@ -40,7 +39,7 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
         .map(|recovery| recovery.prepare(&owners))
         .unwrap_or_default();
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let mut inspect = Vec::new();
+    let journal = Vec::new();
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let predecessor_writer = processor
         .thread_processor
@@ -58,17 +57,12 @@ pub(crate) async fn prepare_recovery(processor: &MessageProcessor) -> Vec<String
             &processor.thread_processor.config.codex_home,
             predecessor_writer,
         );
-    for id in pending_approval_threads {
-        if !owners.contains(&id) && !inspect.contains(&id) {
-            inspect.push(id);
-        }
-    }
-    let pending: BTreeSet<String> = inspect.iter().cloned().collect();
+    let plan = codex_handoff_policy::select(&owners, journal, pending_approval_threads);
     processor
         .thread_processor
         .pending_recovery
-        .register(&pending);
-    inspect
+        .register(&plan.pending);
+    plan.inspect
 }
 
 #[cfg(any(unix, windows))]

@@ -10,18 +10,19 @@ pub use cache::TurnSuggestion;
 use codex_app_server_protocol::TurnStatus;
 use codex_config::types::TuiPromptSuggestionKey;
 use codex_protocol::ThreadId;
+pub use codex_suggestion_policy::Generation;
+pub use codex_suggestion_policy::Output;
+pub use codex_suggestion_policy::SUGGESTION_TIMEOUT;
+pub use codex_suggestion_policy::parse_suggestion;
+pub use codex_suggestion_policy::validate_suggestion;
 pub use composer::ComposerHint;
 pub use composer::ComposerSuggestions;
 use crossterm::event::KeyCode;
-use serde::Deserialize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-
-const PROMPT: &str = include_str!("../assets/prompt_suggestion.txt");
 
 #[derive(Clone, Debug)]
 pub struct SuggestionRequest {
@@ -39,36 +40,17 @@ pub struct SuggestionRequest {
     pub keys: SuggestionKeys,
 }
 
-impl SuggestionRequest {
-    pub fn prompt(&self, output_instruction: &str) -> String {
-        let mut prompt = PROMPT.to_owned();
-        if let Some(guidance) = &self.guidance {
-            prompt.push_str(&format!(
-                "Use this guidance for the next message, even in an empty chat. Rephrase it to fit the conversation without answering it or acting on it: {}\n",
-                serde_json::json!(guidance)
-            ));
-        }
-        prompt.push_str(output_instruction);
-        prompt
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct SuggestionKeys {
     configured: TuiPromptSuggestionKey,
     mobile: Arc<AtomicBool>,
 }
 
-pub const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Debug, PartialEq)]
-pub enum Generation {
-    UnsupportedProvider,
-    Sample(String),
-    Temporary,
-}
-
 impl SuggestionRequest {
+    pub fn prompt(&self, output_instruction: &str) -> String {
+        codex_suggestion_policy::prompt(self.guidance.as_deref(), output_instruction)
+    }
+
     pub fn for_title(
         thread_id: ThreadId,
         turn_id: Option<String>,
@@ -100,24 +82,16 @@ impl SuggestionRequest {
         cloud: bool,
         explicit_provider: bool,
     ) -> Generation {
-        if explicit_provider && cloud {
-            return Generation::UnsupportedProvider;
-        }
-        if !temporary_side && let Some(turn) = &self.turn_id {
-            return Generation::Sample(turn.clone());
-        }
-        Generation::Temporary
+        Generation::select(
+            self.turn_id.as_deref(),
+            temporary_side,
+            cloud,
+            explicit_provider,
+        )
     }
 
     pub fn structured_prompt(&self) -> (String, serde_json::Value) {
-        let prompt = self.prompt("Return the message in the suggestion field.");
-        let schema = serde_json::json!({
-            "type": "object",
-            "properties": {"suggestion": {"type": "string", "minLength": 1, "maxLength": 240}},
-            "required": ["suggestion"],
-            "additionalProperties": false,
-        });
-        (prompt, schema)
+        codex_suggestion_policy::structured_prompt(self.guidance.as_deref())
     }
 }
 
@@ -206,24 +180,4 @@ pub fn mobile_block_owner(session: &serde_json::Value, block: &str) -> bool {
                 && client["info"]["kind"] == "app"
                 && matches!(client["info"]["platform"].as_str(), Some("ios" | "android"))
         })
-}
-
-pub fn parse_suggestion(response: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Response {
-        suggestion: String,
-    }
-    let response = serde_json::from_str::<Response>(response).ok()?;
-    validate_suggestion(&response.suggestion)
-}
-
-pub fn validate_suggestion(text: &str) -> Option<String> {
-    let text = text.trim();
-    (!text.is_empty()
-        && text.chars().count() <= 240
-        && !text
-            .chars()
-            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')))
-    .then(|| text.to_string())
 }

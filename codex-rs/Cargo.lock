@@ -2208,6 +2208,7 @@ dependencies = [
  "codex-goal-extension",
  "codex-guardian-v2",
  "codex-guardian-v3",
+ "codex-handoff-policy",
  "codex-history-notes-extension",
  "codex-home",
  "codex-hooks",
@@ -4049,6 +4050,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-handoff-policy"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
+ "pretty_assertions",
+ "uuid",
+]
+
+[[package]]
 name = "codex-history"
 version = "0.180.0"
 dependencies = [
@@ -5007,6 +5017,7 @@ dependencies = [
  "codex-app-server-protocol",
  "codex-config",
  "codex-protocol",
+ "codex-suggestion-policy",
  "crossterm",
  "serde",
  "serde_json",
@@ -5164,6 +5175,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "codex-reconnect-policy"
+version = "0.180.0"
 
 [[package]]
 name = "codex-release-policy"
@@ -5594,6 +5609,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-suggestion-policy"
+version = "0.180.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "codex-tcp-tunnel"
 version = "0.180.0"
 dependencies = [
@@ -5822,6 +5845,7 @@ dependencies = [
  "codex-protocol-test-support",
  "codex-push-links",
  "codex-realtime-webrtc",
+ "codex-reconnect-policy",
  "codex-release-status",
  "codex-rmcp-client",
  "codex-rollout",
@@ -5839,6 +5863,7 @@ dependencies = [
  "codex-tool-output-json",
  "codex-transcript-format",
  "codex-uds",
+ "codex-update-receipts",
  "codex-user-input",
  "codex-utils-absolute-path",
  "codex-utils-approval-presets",
@@ -5987,6 +6012,10 @@ dependencies = [
  "uds_windows",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "codex-update-receipts"
+version = "0.180.0"
 
 [[package]]
 name = "codex-user-input"

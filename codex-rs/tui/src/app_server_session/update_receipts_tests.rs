@@ -10,6 +10,7 @@ use codex_app_server_transport::daemon_recovery::UPGRADE_INTERRUPTION;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::HashMap;
 
 async fn reconcile(
     pending: &[(String, Option<String>)],
