@@ -45,7 +45,7 @@ The focused terminal opens side chats and restores its draft after each restart.
 
 The test checks that the first model request after recovery includes both chat tools. The interrupted side chat asks for approval to send a message to its parent during that turn. The test verifies that the parent receives exactly one message.
 
-Run `node fork/tests/live-updates.mjs --messaging`. The first update interrupts a side chat during a model response. The second update runs while that chat is idle. Omit `CODEX_BUILD_C` to test only the first update. Add `--daemon-only` to keep the original CLI or `--smoke` to check messaging on package A without an update.
+Run `node fork/tests/live-updates.mjs --messaging`. The first update interrupts a side chat during a model response. It also interrupts a command in a chat that received a message from the side chat. The test checks that the recipient continues once without another message or a second command launch. The second update runs while that chat is idle. Omit `CODEX_BUILD_C` to test only the first update. Add `--daemon-only` to keep the original CLI or `--smoke` to check messaging on package A without an update.
 
 Use packages with the built-in `codex_threads` daemon MCP server. Each update also interrupts a separate main chat. While that chat resumes its turn, the test types `@resume-engi` and selects `resume-engine-ci-cutover` in **All Results**. Before the first update and after each CLI restart, it also opens **Chats** and finds the destination before typing a title. The test checks that the model reads the destination's reply each time.
 

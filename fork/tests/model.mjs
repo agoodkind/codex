@@ -209,6 +209,25 @@ export function createModel({
       else if (recovery && prompt !== "probe-store") {
         if (await recovery.respond(prompt, index, payload.input, call, reply))
           return holdResponse(prompt, "update", send, res);
+      } else if (!smoke && prompt === "probe-received-before") {
+        if (index === 0) {
+          call("exec_command", {
+            cmd: "exec /bin/bash ./echo.sh",
+            tty: true,
+            login: false,
+            yield_time_ms: 500,
+          });
+        } else if (index === 1) {
+          const result = lastOutput(payload.input, "resp-" + prompt + "-0");
+          assert.match(result, /Process running with session ID/);
+          return holdResponse(prompt, "the command", send, res);
+        } else {
+          assert.equal(index, 2, "Repeated recipient recovery");
+          assert(
+            JSON.stringify(payload.input).includes("Continue the unfinished work"),
+          );
+          reply("The command stopped during the update. I did not run it again.");
+        }
       } else if (
         prompt === "probe-parent" ||
         prompt.startsWith("probe-target-") ||
