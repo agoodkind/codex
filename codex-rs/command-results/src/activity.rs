@@ -10,6 +10,7 @@ mod failures;
 mod git;
 mod github;
 mod invocation; // [ag] Identify operations inside command wrappers.
+mod reports; // [ag] Interpret confirmed outcomes before attempted actions.
 mod shell; // [ag] Read syntax hints only for display.
 #[cfg(test)]
 mod tests;

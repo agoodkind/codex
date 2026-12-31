@@ -50,6 +50,36 @@ fn render_labels(call: &ExecCall, check_link: impl Fn(&str)) -> Vec<String> {
 }
 
 #[test]
+fn ag_saved_shell_results_distinguish_an_empty_search_from_a_missing_input() {
+    for (command, code, output, label) in [
+        ("rg -F needle *.md", 1, "", "found no matches in *.md"),
+        (
+            "rg -F needle missing-*.txt",
+            2,
+            "rg: missing-*.txt: No such file or directory (os error 2)",
+            "tried to search files (path not found, exit 2)",
+        ),
+        (
+            "LC_ALL=C make -C project test > tests.log 2>&1",
+            2,
+            "",
+            "tried to run tests with Make, output and errors redirected to tests.log (exit 2)",
+        ),
+        (
+            "env QUIET=1 go test ./...",
+            1,
+            "--- FAIL: TestExample (0.00s)",
+            "tried to run go test (tests failed, exit 1)",
+        ),
+    ] {
+        let mut call = completed(command, output);
+        call.output.as_mut().unwrap().exit_code = Some(code);
+        assert_eq!(labels(&call), vec![label]);
+        assert_eq!(call.output.as_ref().unwrap().aggregated_output(), output);
+    }
+}
+
+#[test]
 fn ag_commit_headers_identify_the_new_commits() {
     for (script, output, expected) in [
         (

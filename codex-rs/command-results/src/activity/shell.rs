@@ -179,6 +179,12 @@ pub(super) fn summarize(command: &[String], exit: i32, output: &str) -> Option<O
     let parsed = invocation(command)?;
     let words = parsed.words.iter().map(String::as_str).collect::<Vec<_>>();
     let inner = super::invocation::Command::resolve(&words)?;
+    if !parsed.filtered
+        && parsed.redirects.is_empty()
+        && let Some(report) = super::reports::result(&inner, output)
+    {
+        return Some(report);
+    }
     let program = inner.program;
     let args = inner.args;
     let attempt = |verb| Outcome::new(Kind::Attempt, "tried to").text(verb);
