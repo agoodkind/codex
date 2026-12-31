@@ -9,13 +9,11 @@ pub(super) fn apply_instruction_settings(config: &Config, instructions: &mut Bas
             Some(BaseInstructionsProvenance::Model { .. })
         )
     {
-        if !config.update_plan_enabled {
-            instructions.text = codex_prompts::without_update_plan_instructions(&instructions.text);
-        }
-        if config.request_user_input_blocking_only {
-            instructions.text =
-                crate::context::blocking_questions::instructions(&instructions.text);
-        }
+        codex_prompts::question_guidance::apply(
+            &mut instructions.text,
+            config.update_plan_enabled,
+            config.request_user_input_blocking_only,
+        );
     }
 }
 

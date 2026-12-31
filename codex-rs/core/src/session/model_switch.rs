@@ -14,9 +14,9 @@ use crate::state::TurnAdmission;
 use crate::state::TurnKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
-use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_provider_request::switching;
+use codex_provider_request::switching::Sampling;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -36,6 +36,13 @@ impl Generation {
 
 fn invalid(error: impl ToString) -> CodexErr {
     CodexErr::InvalidRequest(error.to_string())
+}
+
+fn sampling(settings: &ResolvedStepSettings) -> Sampling<'_> {
+    Sampling {
+        effort: settings.effective_reasoning_effort(),
+        tier: settings.service_tier.as_deref(),
+    }
 }
 
 impl Session {
@@ -70,11 +77,8 @@ impl Session {
     ) -> CodexResult<(TurnContext, bool)> {
         let config = &candidate.original_config_do_not_use;
         let provider_changed = config.model_provider_id != turn.config.model_provider_id;
-        if provider_changed && updates.turn_extension_init.is_none() {
-            return Err(invalid(
-                "The chat provider changed. Select the provider and model together.",
-            ));
-        }
+        switching::check_provider(provider_changed, updates.turn_extension_init.is_some())
+            .map_err(invalid)?;
         let environments = self.services.turn_environments.selections();
         let mut selected = current
             .selected()
@@ -86,18 +90,17 @@ impl Session {
         if updates.persist_effort {
             selected.effort_before_override = None;
         }
-        let model_changed = provider_changed
-            || selected.collaboration_mode.model() != current.selected_collaboration_mode().model();
-        if model_changed
-            && turn
-                .extension_data
-                .get::<crate::agent::helper_daybreak::SavedIntent>()
-                .is_some()
-        {
-            return Err(invalid(
-                "Change the model on the next turn when using a saved Daybreak choice.",
-            ));
-        }
+        let model_changed = switching::changes_model(
+            provider_changed,
+            current.selected_collaboration_mode().model(),
+            selected.collaboration_mode.model(),
+            || {
+                turn.extension_data
+                    .get::<crate::agent::helper_daybreak::SavedIntent>()
+                    .is_some()
+            },
+        )
+        .map_err(invalid)?;
         let catalog = candidate.models_manager(self);
         let mut model_info = if model_changed {
             Arc::new(
@@ -109,45 +112,27 @@ impl Session {
             Arc::clone(&current.model_info)
         };
         if model_changed {
-            // A new view owns the destination's review instructions. Keep every restriction
-            // the running execution already enforces, including on a switch back.
-            let destination = Arc::make_mut(&mut model_info);
-            for previous in [turn.model_info(), &current.model_info] {
-                if previous.origin == ModelOrigin::Synthetic
-                    || destination.origin == ModelOrigin::Synthetic
-                {
-                    return Err(invalid("Select a model with a complete catalog entry."));
-                }
-                let cyber = Some(MODEL_SPECIALTY_CYBER);
-                if (previous.model_specialty.as_deref() == cyber)
-                    != (destination.model_specialty.as_deref() == cyber)
-                    || previous.guardian != destination.guardian
-                    || previous.auto_review_model_override != destination.auto_review_model_override
-                {
-                    return Err(invalid(
-                        "This model requires a different approval policy. Select it after the turn finishes.",
-                    ));
-                }
-                destination.node_repl_disabled |= previous.node_repl_disabled;
-                destination.node_repl_auto_review_required |=
-                    previous.computer_use_review_required();
-            }
+            switching::preserve_restrictions(
+                Arc::make_mut(&mut model_info),
+                turn.model_info(),
+                &current.model_info,
+            )
+            .map_err(invalid)?;
         }
         let mut next = ResolvedStepSettings::new(Arc::new(selected), model_info, &self.features);
         next.mode_revision = current.mode_revision;
         next.mcp_approvals_reviewer_override = current.mcp_approvals_reviewer_override;
-        if updates
-            .step_settings
-            .service_tier
-            .as_ref()
-            .is_some_and(Option::is_some)
-            && next.service_tier.is_none()
-        {
-            return Err(invalid("The selected model does not support this speed."));
-        }
-        let restart = model_changed
-            || next.effective_reasoning_effort() != current.effective_reasoning_effort()
-            || next.service_tier != current.service_tier;
+        let restart = sampling(&next)
+            .requires_restart(
+                &sampling(current),
+                model_changed,
+                updates
+                    .step_settings
+                    .service_tier
+                    .as_ref()
+                    .is_some_and(Option::is_some),
+            )
+            .map_err(invalid)?;
         let mut context_config = (*turn.config).clone();
         context_config
             .model_provider_id

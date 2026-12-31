@@ -953,6 +953,9 @@ Fork Rust tests:
 | Side chat sessions | `ag_session_command_matches_the_active_chat`, `ag_queued_side_chat_fork_with_title_shows_continue_hint`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Terminal launch | `ag_terminal_launch_uses_the_source_and_keeps_paths_intact`, `ag_unknown_terminal_stays_in_place`, `ag_only_the_requested_session_confirms_startup`, `ag_failed_launcher_and_missing_confirmation_have_distinct_outcomes` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_uses_catalog_default_over_previous_effort` |
+| [Live model changes](../codex-rs/provider-request/src/switching/tests.rs) | The tests cover saved reasoning effort, provider changes and when to restart a request. |
+| [Question guidance](../codex-rs/prompts/src/question_guidance/tests.rs) | The test checks that the blocking picker instruction preserves the surrounding prompt. |
+| [Reaction results](../codex-rs/turn-stream/src/reaction/tests.rs) | The tests require an eligible user message and one successful reaction call. |
 | [Provider requests](../codex-rs/provider-request/src/tests.rs) | The tests check reasoning defaults, client metadata and which model receives credit for token usage after a fork. |
 | [Subagent runtime](../codex-rs/core/tests/suite/unified_agent_tests.rs) | `ag_new_chat_tools`, `ag_resume_preserves_v3_tools`, `ag_legacy_chat_restores_named_worker_on_second_resume` |
 | [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection`, `ag_subagent_model_saves_each_rule_and_restores_automatic` |

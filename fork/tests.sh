@@ -21,6 +21,7 @@ readonly BUILD_ARGS=(
     -p codex-build-info
     -p codex-utils-cli
     -p codex-config
+    -p codex-prompts
     -p codex-tui
     -p codex-child-policy
     -p codex-cli-replacement

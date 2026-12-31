@@ -4,6 +4,7 @@ mod model_instructions;
 mod model_messages;
 mod multi_agent_instructions;
 mod permissions_instructions;
+pub mod question_guidance; // [ag]
 mod realtime;
 mod review_exit;
 mod review_request;

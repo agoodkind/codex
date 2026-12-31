@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+pub mod reaction;
+
 #[cfg(test)]
 mod tests;
 

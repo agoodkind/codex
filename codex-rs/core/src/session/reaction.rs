@@ -46,7 +46,10 @@ pub(super) fn take_preference(metadata: &mut ResponsesApiClientMetadataUpdate) -
         Some(value)
     }
     let replacement = take(&mut metadata.replacement);
-    take(&mut metadata.patch).or(replacement).as_deref() == Some("true")
+    codex_turn_stream::reaction::enabled(
+        take(&mut metadata.patch).as_deref(),
+        replacement.as_deref(),
+    )
 }
 
 struct Target {
@@ -68,12 +71,13 @@ pub(super) fn select_target<'a>(
         return;
     };
     turn.extension_data.remove::<Target>();
-    if metadata.agent_reactions
-        && metadata.origin.is_user()
-        && let Some(id) = client_id.as_ref().filter(|id| !id.is_empty())
-    {
+    if let Some(id) = codex_turn_stream::reaction::target(
+        metadata.agent_reactions,
+        metadata.origin.is_user(),
+        client_id.as_deref(),
+    ) {
         turn.extension_data.insert(Target {
-            client_id: id.clone(),
+            client_id: id.to_owned(),
             recorded: OnceLock::new(),
         });
     }
@@ -175,26 +179,21 @@ struct Request {
 
 /// Wait for the full response and a successful tool result before publishing a reaction.
 #[derive(Default)]
-pub(super) struct Response {
-    outputs: usize,
-    successful_call: Option<String>,
-}
+pub(super) struct Response(codex_turn_stream::reaction::Response);
 
 impl Response {
     pub(super) fn observe(&mut self, item: &ResponseItem) {
-        if !matches!(item, ResponseItem::Reasoning { .. }) {
-            self.outputs += 1;
-        }
+        self.0
+            .observe(matches!(item, ResponseItem::Reasoning { .. }));
     }
 
     pub(super) fn observe_result(&mut self, result: Option<&ResponseItemEnvelope>) {
-        if self.outputs == 1
-            && let Some(ResponseItem::FunctionCallOutput {
-                call_id, output, ..
-            }) = result.map(|result| &result.item)
-            && output.success == Some(true)
+        if let Some(ResponseItem::FunctionCallOutput {
+            call_id, output, ..
+        }) = result.map(|result| &result.item)
         {
-            self.successful_call.clone_from(call_id);
+            self.0
+                .result(call_id.as_deref(), output.success == Some(true));
         }
     }
 
@@ -202,7 +201,7 @@ impl Response {
         let Some(request) = step.extension_data.remove::<Request>() else {
             return false;
         };
-        if self.successful_call.as_ref() != Some(&request.id) {
+        if !self.0.matches(&request.id) {
             return false;
         }
         let turn = &step.turn;
