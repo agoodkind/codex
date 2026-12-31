@@ -39,6 +39,7 @@ members = [
     "cli",
     "collaboration-mode-templates",
     "command-results",
+    "chat-tools",
     "child-policy",
     "cli-replacement",
     "compaction-policy",
@@ -277,6 +278,7 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
+codex-chat-tools = { path = "chat-tools" }
 codex-child-policy = { path = "child-policy" }
 codex-cli-replacement = { path = "cli-replacement" }
 codex-compaction-policy = { path = "compaction-policy" }

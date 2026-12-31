@@ -23,6 +23,7 @@ readonly BUILD_ARGS=(
     -p codex-config
     -p codex-prompts
     -p codex-tui
+    -p codex-chat-tools
     -p codex-child-policy
     -p codex-cli-replacement
     -p codex-compaction-policy

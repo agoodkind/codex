@@ -1072,6 +1072,7 @@ Fork Rust tests:
 | [Chat search retry](../codex-rs/tui/src/task_mentions/fork/tests.rs) | `ag_chat_mentions_retry_until_readable` |
 | [In-process MCP transport](../codex-rs/codex-mcp/src/in_process_tests.rs) | `ag_in_process_transport_survives_materialization_for_matching_transport` |
 | [Delegated turn queue](../codex-rs/ext/queue/src/service/fork_tests.rs) | `ag_delegated_turn_input_validation_and_payload_roundtrip` |
+| [Chat tool requests](../codex-rs/chat-tools/src/tests.rs) | The tests cover duplicate targets, cursor selection, response limits and approval replies. |
 | [Daemon chat tools eligibility and approval persistence](../codex-rs/app-server/src/daemon_threads/tests.rs) | `ag_daemon_threads_eligibility_checks_exclusions_and_promotion`, `ag_pending_chat_approval_extraction_and_decisions`, `ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once` |
 | [Claude Code messaging](../codex-rs/app-server/src/daemon_threads/claude/tests.rs) | The tests check message text, sender and recipient identity, optional session IDs and permission decisions. |
 | [Claude chat mentions](../codex-rs/tui/src/task_mentions/fork/tests.rs) | The picker selects the Claude session without requesting Codex chat history. |

@@ -37,14 +37,8 @@ mod response;
 mod server;
 pub(crate) mod tools;
 
-pub(crate) const NAMESPACE: &str = "codex_threads";
-pub(crate) const DELEGATION_TOOLS: &[&str] = &[
-    "create_thread",
-    "send_message_to_thread",
-    "fork_thread",
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    "send_message_to_claude",
-];
+pub(crate) use codex_chat_tools::DELEGATION_TOOLS;
+pub(crate) use codex_chat_tools::NAMESPACE;
 
 /// Marker inserted on threads created/resumed exclusively by a remote-control connection.
 #[derive(Clone, Copy, Debug)]

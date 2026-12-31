@@ -2188,6 +2188,7 @@ dependencies = [
  "codex-aws-auth",
  "codex-backend-client",
  "codex-build-info",
+ "codex-chat-tools",
  "codex-chatgpt",
  "codex-cloud-config",
  "codex-code-mode",
@@ -2682,6 +2683,17 @@ dependencies = [
  "cc",
  "libc",
  "pkg-config",
+]
+
+[[package]]
+name = "codex-chat-tools"
+version = "0.180.0"
+dependencies = [
+ "codex-app-server-protocol",
+ "codex-protocol",
+ "codex-utils-path-uri",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
