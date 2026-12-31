@@ -30,6 +30,76 @@ fn result(title: &str) -> CallToolResult {
 }
 
 #[test]
+fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
+    use codex_app_server_protocol::FunctionCallOutputKind;
+    use codex_app_server_protocol::ThreadItemPayload;
+    use codex_protocol::models::FunctionCallOutputBody;
+    let id = codex_protocol::ThreadId::new().to_string();
+    let inbound = |key: &str, body: &str| {
+        let item = ThreadItemPayload::FunctionCallOutput {
+            id: key.into(),
+            is_steer: false,
+            namespace: Some("codex_threads".into()),
+            name: "send_message_to_thread".into(),
+            kind: Some(FunctionCallOutputKind::Delegation),
+            output: FunctionCallOutputBody::Text(format!(
+                "<codex_delegation>\n  <source_thread_id>{id}</source_thread_id>\n  <input>{body}</input>\n</codex_delegation>"
+            )),
+        };
+        Arc::new(crate::history_cell::DeliveredPromptCell::from_tool_output(&item).unwrap())
+    };
+    let mut sent = McpToolCallCell::new(
+        "send".into(),
+        McpInvocation {
+            server: "codex_threads".into(),
+            environment_id: None,
+            tool: "send_message_to_thread".into(),
+            arguments: Some(json!({"threadId":id,"prompt":"private outgoing"})),
+        },
+        false,
+    );
+    sent.complete(
+        Duration::ZERO,
+        Ok(CallToolResult {
+            content: vec![],
+            structured_content: Some(json!({"threadId":id})),
+            is_error: None,
+            meta: None,
+        }),
+    );
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![
+        Arc::new(call("other")),
+        Arc::new(sent),
+        inbound("one", "**First reply**"),
+        inbound("two", "Second reply"),
+    ];
+    let mut view = TranscriptView::default();
+    let closed = parked_screen(&mut view, &cells, None);
+    assert!(closed.contains("▸ Sent a message to"), "{closed}");
+    assert_eq!(
+        closed.matches("▸ Received a message from").count(),
+        2,
+        "{closed}"
+    );
+    assert!(
+        !closed.contains("reply") && !closed.contains("private outgoing"),
+        "{closed}"
+    );
+    let row = closed
+        .lines()
+        .position(|l| l.contains("Received a message"))
+        .unwrap() as u16;
+    assert!(view.toggle_disclosure_at(&cells, 4, row));
+    let opened = turn_screen(&mut view, &cells);
+    assert!(
+        opened.contains("First reply") && !opened.contains("Second reply"),
+        "{opened}"
+    );
+    assert!(view.toggle_disclosure_at(&cells, 4, row));
+    assert!(!turn_screen(&mut view, &cells).contains("First reply"));
+}
+
+#[test]
 fn ag_tool_group_keeps_the_gap_after_a_prompt_when_the_call_finishes() {
     check_tool_gap(prompt("Look up the issue"), 4);
 }

@@ -10,6 +10,7 @@ mod claude;
 
 #[derive(Debug)]
 pub(crate) struct DeliveredPromptCell {
+    message_id: Option<String>,
     heading: String,
     markdown: String,
 }
@@ -20,6 +21,7 @@ impl DeliveredPromptCell {
             return message;
         }
         Self {
+            message_id: None,
             heading: format!("Sent by Codex from task {source_thread_id}"),
             markdown,
         }
@@ -37,19 +39,35 @@ impl DeliveredPromptCell {
                 codex_state::automation_instructions(*kind, namespace.as_deref(), name, output)
         {
             return Some(Self {
+                message_id: None,
                 heading: "Sent by scheduled task".to_string(),
                 markdown: instructions.to_owned(),
             });
         }
         if let Some((source, prompt)) = crate::dynamic_tools::parse_delegated_tool_output(item) {
+            if let ThreadItemPayload::FunctionCallOutput { id, name, .. } = item
+                && name == "send_message_to_thread"
+                && let Some(peer) = super::thread_message::peer(&source)
+            {
+                return Some(Self {
+                    message_id: Some(id.clone()),
+                    heading: format!("Received a message from {peer}"),
+                    markdown: prompt,
+                });
+            }
             return Some(Self::new(&source, prompt));
         }
         // The delegation kind alone says nothing about which thread sent it.
         let markdown = crate::dynamic_tools::marked_delegation_text(item)?.into_owned();
         Some(Self {
+            message_id: None,
             heading: "Prompt".to_string(),
             markdown,
         })
+    }
+
+    pub(crate) fn is_thread_message(&self) -> bool {
+        self.message_id.is_some()
     }
 
     fn render_lines(&self, width: u16, list_spacing: ListSpacing) -> Vec<HyperlinkLine> {
@@ -81,6 +99,35 @@ impl DeliveredPromptCell {
 }
 
 impl HistoryCell for DeliveredPromptCell {
+    fn tool_call_labels(&self) -> Vec<String> {
+        self.message_id
+            .iter()
+            .map(|_| self.heading.clone())
+            .collect()
+    }
+
+    fn activity_ids(&self) -> Vec<String> {
+        self.message_id
+            .iter()
+            .map(|id| format!("thread-message:{id}"))
+            .collect()
+    }
+
+    fn tool_details(&self, index: usize, width: u16, _input: bool) -> Option<ToolDetails> {
+        if !self.is_thread_message() || index != 0 {
+            return None;
+        }
+        let output = crate::markdown::render_markdown_for_viewport_with_list_spacing(
+            &self.markdown,
+            width.max(1),
+            ListSpacing::Uniform,
+        );
+        Some(ToolDetails {
+            input: None,
+            output: normalize_whitespace_only_hyperlink_lines(output),
+        })
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         visible_lines(self.display_hyperlink_lines(width))
     }
