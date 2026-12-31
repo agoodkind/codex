@@ -815,7 +815,11 @@ impl App {
                 tui.frame_requester().schedule_frame();
             }
             // [ag] Redraw the header when the fork status changes.
-            AppEvent::ForkStatusChanged => self.schedule_immediate_resize_reflow(tui),
+            AppEvent::ForkStatusChanged => {
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+                crate::fork_update::refresh_result(&tui.frame_requester());
+                self.schedule_immediate_resize_reflow(tui);
+            }
             AppEvent::InsertHistoryCell(mut cell) => {
                 self.prepare_collab_history(app_server, cell.as_mut());
                 self.insert_history_cell(tui, cell);

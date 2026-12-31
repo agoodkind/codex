@@ -78,7 +78,16 @@ impl RestartLoop {
                 chrono::Utc::now().timestamp_millis() as u64
             })
         {
-            app.chat_widget.add_to_history(notice);
+            crate::fork_update::show_completion(notice, &app.chat_widget.frame_requester());
+        } else if crate::cli_restart::failed_candidate().is_some() {
+            use ratatui::style::Stylize;
+            crate::fork_update::show_result(
+                ratatui::text::Line::from(
+                    "Codex could not restart after the update. Run codex update to retry.",
+                )
+                .red(),
+                &app.chat_widget.frame_requester(),
+            );
         }
     }
 

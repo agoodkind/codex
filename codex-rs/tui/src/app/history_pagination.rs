@@ -413,6 +413,8 @@ impl App {
             if turn.status == TurnStatus::Interrupted
                 && history_cell::InterruptionNotice::is_update(turn)
             {
+                // [ag] Loading older pages must not repeat a terminal update.
+                #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
                 if show_interruption
                     && let Some(target) = self.view_for_thread_mut(thread_id)
                     && let Some(cell) = target.chat_widget.update_interruption_cell(turn)

@@ -19,7 +19,7 @@ use std::cell::Cell;
 
 // [ag] Keep update messages out of conversation history.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-mod update_notice;
+pub(crate) mod update_notice;
 
 struct NewBackendControl<'a>(Line<'a>, Option<(usize, String)>);
 
@@ -423,7 +423,11 @@ impl ChatWidget {
         options: crate::bottom_pane::ComposerRenderOptions<'a>,
     ) -> RenderableItem<'a> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if let Some(notice) = update_notice::current() {
+        if let Some(notice) = update_notice::current()
+            && (notice.updating
+                || self.bottom_pane.has_active_view()
+                || self.blocked_thread_view().is_some())
+        {
             let pane = notice.with_composer(self.composer_pane_renderable(options));
             return options.separate_from_transcript(pane);
         }
