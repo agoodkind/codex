@@ -35,6 +35,8 @@ pub enum Kind {
     Lookup,
     Inspection,
     Attempt,
+    /// The command reported an ordinary result through a nonzero exit code.
+    Observation,
     NewReview,
     Check,
     Build,

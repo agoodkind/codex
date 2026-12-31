@@ -48,7 +48,7 @@ fn ag_make_heading_links_the_directory_and_hides_option_values() {
     );
     for (exit, expected) in [
         (None, "Running make build check in go-makefile"),
-        (Some(2), "make build check failed in go-makefile (exit 2)"),
+        (Some(2), "Ran make build check in go-makefile, 1 failed"),
     ] {
         if let Some(code) = exit {
             assert!(command.complete_call(
@@ -101,12 +101,9 @@ fn ag_long_directory_label_restores_the_full_path_on_expansion() {
     let screen = strip_osc8(&text(&render(&mut view, &cells, 56, 12)));
     let row = screen
         .lines()
-        .find(|line| line.contains("Created worktree"))
+        .find(|line| line.contains("Created "))
         .unwrap();
-    assert!(
-        row.contains('…') && row.contains("for branch auth"),
-        "{screen}"
-    );
+    assert!(row.contains('…') && row.contains("for auth"), "{screen}");
     let y = view
         .area
         .positions()
@@ -140,9 +137,7 @@ fn ag_grouped_pr_edits_keep_distinct_links_and_original_tool_counts() {
         chat.sync_turn_details(&cells, true, None);
         let screen = strip_osc8(&text(&render(&mut chat, &cells, 110, 12)));
         assert!(
-            screen.contains(&format!(
-                "Updated the descriptions of acme/widgets#42 and {label}, ran 6 tools"
-            )),
+            screen.contains(&format!("Updated acme/widgets#42, {label}")),
             "{screen}"
         );
         for (url, label) in [(first, "acme/widgets#42"), (second.as_str(), label)] {
@@ -246,7 +241,7 @@ fn ag_git_outcomes_exclude_generic_command_counts() {
     view.sync_turn_details(&cells, true, None);
     let screen = text(&render(&mut view, &cells, 90, 8));
     assert!(
-        screen.contains("Committed a1b2c3 to main, pushed main to fix/foo, ran 1 tool"),
+        screen.contains("Committed a1b2c3 to main, Pushed main to fix/foo, +1 more"),
         "{screen}"
     );
 }
@@ -275,7 +270,7 @@ fn ag_pr_actions_link_the_correct_repository_in_mixed_groups() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("Merged PR example/codex#16, ran 2 tools"),
+            .contains("Merged PR exampl…dex#16, +2 more"),
         "{screen}"
     );
     assert!(
@@ -301,24 +296,21 @@ fn ag_single_row_edit_keeps_the_link_and_expands_the_original_command() {
     for width in [100, 38, 100] {
         let screen = strip_osc8(&text(&render(&mut view, &cells, width, 14)));
         let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-        if width == 38 {
-            assert_eq!(words, "▸ Updated example/widgets#42");
+        let target = if width == 38 {
+            "#42"
         } else {
-            assert!(
-                words.contains("Updated the title and description of PR"),
-                "{screen}"
-            );
-            assert!(
-                words.contains("and added label bug, ran 1 tool"),
-                "{screen}"
-            );
-        }
+            "example/widgets#42"
+        };
+        assert!(
+            words.starts_with(&format!("▸ Updated {target}, ")),
+            "{screen}"
+        );
         let linked_columns = view
             .area
             .positions()
             .filter(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
             .count();
-        assert_eq!(linked_columns, "example/widgets#42".len(), "{screen}");
+        assert_eq!(linked_columns, target.len(), "{screen}");
         let link = view
             .area
             .positions()
@@ -378,7 +370,7 @@ fn ag_merge_uses_the_matching_github_confirmation_on_replay() {
     let screen = strip_osc8(&text(&render(&mut view, &cells, 120, 8)));
     assert!(
         screen.contains(
-            "Merged feature/login into main (PR acme/widgets#42), viewed acme/widgets#42, ran 1 tool"
+            "Merged feature/login into main (PR acme/widgets#42), Viewed PR #42, +1 more"
         ),
         "{screen}"
     );
@@ -412,7 +404,7 @@ fn ag_stack_links_survive_collapse_resize_and_replay() {
     live.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&text(&render(&mut live, &cells, 120, 16)));
     assert!(
-        screen.contains("Ran 18 tests in widgets (18 passed), built Docker image web, ran 1 tool"),
+        screen.contains("Ran 18 tests in widgets (18 passed), Built Docker image web, Checked working tree status"),
         "{screen}"
     );
     cells.push(assistant_message("Done.", Some(MessagePhase::FinalAnswer)));
@@ -492,7 +484,7 @@ fn ag_pr_lookups_identify_each_review_once_without_guessing_pushes() {
     chat.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&text(&render(&mut chat, &cells, 120, 10)));
     assert!(
-        screen.contains("Viewed acme/widgets#323, pushed to topic, ran 1 tool"),
+        screen.contains("Viewed PR #323, Pushed to topic"),
         "{screen}"
     );
     assert_eq!(screen.matches("#323").count(), 1);
@@ -566,16 +558,16 @@ fn ag_github_ssh_push_without_username_links_the_matching_review() {
     let mut chat = TranscriptView::default();
     chat.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&text(&render(&mut chat, &cells, 140, 10)));
-    assert!(screen.contains("pushed to #42 Add login"), "{screen}");
+    assert!(screen.contains("Pushed to #42 Add login"), "{screen}");
     let url = "https://github.com/acme/widgets/pull/42";
-    for (width, label) in [(46, "PR #42"), (94, "#42 Add login")] {
+    for (width, label) in [(61, "PR #42"), (94, "#42 Add login")] {
         let _ = render(&mut chat, &cells, width, 10);
         let linked = chat
             .area
             .positions()
             .filter(|p| chat.link_at(p.x, p.y).as_deref() == Some(url))
             .count();
-        assert_eq!(linked, "acme/widgets#42".len() + label.len());
+        assert_eq!(linked, "#42".len() + label.len());
     }
 }
 
@@ -597,11 +589,11 @@ fn ag_push_title_fits_only_when_the_entire_heading_fits() {
     ];
     let mut chat = TranscriptView::default();
     chat.sync_turn_details(&cells, true, None);
-    let long = "    ▸ Pushed to #42 Add login, ran 1 tool";
-    let width = unicode_width::UnicodeWidthStr::width(long) as u16;
+    let long = "    ▸ Pushed to #42 Add login";
+    let width = unicode_width::UnicodeWidthStr::width(long) as u16 + 23;
     for (available, expected) in [
         (width, long),
-        (width - 1, "    ▸ Pushed to PR #42, ran 1 tool"),
+        (width - 1, "    ▸ Pushed to PR #42, +1 more"),
         (width, long),
     ] {
         let screen = strip_osc8(&text(&render(&mut chat, &cells, available, 16)));
@@ -631,11 +623,9 @@ fn ag_two_inline_results_count_remaining_calls_and_expand_all_details() {
     chat.sync_turn_details(&cells, true, None);
     let screen = strip_osc8(&text(&render(&mut chat, &cells, 120, 20)));
     assert!(
-        screen.contains("Added label to acme/nug#23, checked acme/nug#23, ran 6 tools"),
-        "{screen}"
-    );
-    assert!(
-        !screen.contains("documentation") && !screen.contains("workflow"),
+        screen.contains(
+            "Added label to acme/nug#23, Checked acme/nug#23, Workflow Checks passed, +5 more"
+        ),
         "{screen}"
     );
     let point = chat

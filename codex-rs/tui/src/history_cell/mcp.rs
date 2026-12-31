@@ -144,7 +144,12 @@ impl McpToolCallCell {
         self.result = Some(result);
     }
 
-    fn success(&self) -> Option<bool> {
+    // [ag] Distinguish a stopped invocation from a tool error in group totals.
+    pub(crate) fn interrupted(&self) -> bool {
+        matches!(&self.result, Some(Err(message)) if message == "interrupted")
+    }
+
+    pub(crate) fn success(&self) -> Option<bool> {
         match self.result.as_ref() {
             Some(Ok(result)) => Some(!result.is_error),
             Some(Err(_)) => Some(false),

@@ -147,14 +147,16 @@ pub(super) fn detect(
             .into_iter()
             .collect(),
     };
-    if !results.is_empty()
-        && exit != 0
-        && !reviews::pending(program, args, exit)
-        && !(exit == 2
+    if reviews::pending(program, args, exit)
+        || (exit == 2
             && matches!(program, "terraform" | "tofu")
             && args.contains(&"plan")
             && args.contains(&"-detailed-exitcode"))
     {
+        for op in &mut results {
+            op.kind = Kind::Observation;
+        }
+    } else if !results.is_empty() && exit != 0 {
         let label = match args {
             ["stack", "submit", ..] if program == "gh" => "stack submission failed",
             _ => "command failed",
