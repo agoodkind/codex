@@ -17,6 +17,7 @@ use crate::bottom_pane::slash_commands::SlashCommandItem;
 use crate::bottom_pane::slash_commands::find_slash_command;
 use crate::goal_display::GOAL_USAGE;
 use crate::goal_files::GoalDraft;
+use codex_compaction_policy::parse_compact_keep_percent;
 use std::sync::Arc;
 
 // [ag] Local preferences and saved chats remain available before verification.
@@ -44,19 +45,6 @@ const SIDE_SLASH_COMMAND_UNAVAILABLE_HINT: &str =
 const GOAL_USAGE_HINT: &str = "Example: /goal improve benchmark coverage";
 const RAW_USAGE: &str = "Usage: /raw [on|off]";
 const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
-
-// [ag] Treat an explicit 0% as a one-time override of the configured percentage.
-fn parse_compact_keep_percent(args: &str) -> Option<u8> {
-    let mut words = args.split_whitespace();
-    let (Some("--keep"), Some(value), None) = (words.next(), words.next(), words.next()) else {
-        return None;
-    };
-    let digits = value.strip_suffix('%')?;
-    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<u8>().ok().filter(|value| *value < 100)
-}
 
 impl ChatWidget {
     fn start_compaction(&mut self, keep_percent: Option<u8>) {

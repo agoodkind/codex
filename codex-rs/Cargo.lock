@@ -3018,11 +3018,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-compaction-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-config"
 version = "0.180.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "codex-compaction-policy",
  "codex-execpolicy-rules",
  "codex-features",
  "codex-file-system",
@@ -3153,6 +3158,7 @@ dependencies = [
  "codex-child-policy",
  "codex-client",
  "codex-code-mode",
+ "codex-compaction-policy",
  "codex-config",
  "codex-connectors",
  "codex-context-fragments",
@@ -5534,6 +5540,7 @@ version = "0.180.0"
 name = "codex-settings"
 version = "0.180.0"
 dependencies = [
+ "codex-compaction-policy",
  "codex-config",
  "codex-protocol",
  "color-eyre",
@@ -5929,6 +5936,7 @@ dependencies = [
  "codex-cli-replacement",
  "codex-cloud-config",
  "codex-command-results",
+ "codex-compaction-policy",
  "codex-config",
  "codex-connectors",
  "codex-context-fragments",

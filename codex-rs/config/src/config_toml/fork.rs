@@ -92,7 +92,7 @@ pub struct Compaction {
 impl Compaction {
     pub fn validated_keep_percent(settings: Option<&Self>) -> io::Result<u8> {
         let percent = settings.map_or(0, |settings| settings.keep_recent_percent);
-        if percent > 99 {
+        if !codex_compaction_policy::valid_percent(percent) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "compaction.keep_recent_percent must be between 0 and 99",

@@ -41,6 +41,7 @@ members = [
     "command-results",
     "child-policy",
     "cli-replacement",
+    "compaction-policy",
     "daemon-cutover",
     "daemon-lifecycle",
     "daemon-updates",
@@ -275,6 +276,7 @@ codex-websocket-client = { path = "websocket-client" }
 codex-command-results = { path = "command-results" }
 codex-child-policy = { path = "child-policy" }
 codex-cli-replacement = { path = "cli-replacement" }
+codex-compaction-policy = { path = "compaction-policy" }
 codex-daemon-cutover = { path = "daemon-cutover" }
 codex-daemon-lifecycle = { path = "daemon-lifecycle" }
 codex-daemon-updates = { path = "daemon-updates" }

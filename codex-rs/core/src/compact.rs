@@ -43,6 +43,7 @@ use codex_analytics::CompactionStrategy;
 use codex_analytics::CompactionTrigger;
 use codex_analytics::now_unix_seconds;
 use codex_async_utils::OrCancelExt;
+use codex_compaction_policy::Attempt;
 use codex_context_fragments::AnnotatedContent;
 use codex_context_fragments::RenderedFragment;
 use codex_context_fragments::set_annotated_content;
@@ -293,11 +294,9 @@ async fn run_compact_task_inner_impl(
         if let Some(summary) = result {
             return Ok(summary);
         }
-        if !retention.reduce_if_needed(&sess, &turn_context).await {
-            return Err(CodexErr::InvalidRequest(
-                "Conversation changed during compaction. Retry /compact.".into(),
-            ));
-        }
+        retention
+            .retry_after_rejection(Attempt::Foreground, &sess, &turn_context)
+            .await?;
     }
 }
 
@@ -329,10 +328,10 @@ async fn run_local_attempt(
     );
 
     let mut history = sess.clone_history().await;
-    let prefix = retention
-        .keep
-        .split(&mut history, turn_context.model_client.auth_owner());
+    let prefix = retention.split(&mut history, turn_context.model_client.auth_owner());
     let prefix_snapshot = prefix.as_ref().map(|_| history.clone());
+    let use_response_summary =
+        prefix.is_some() || matches!(compaction_metadata.phase(), CompactionPhase::PostTurn);
     let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
     history.record_items(
         &[prompt.into()],
@@ -410,8 +409,7 @@ async fn run_local_attempt(
                 &mut client_session,
                 &responses_metadata,
                 &prompt,
-                prefix.is_none()
-                    && !matches!(compaction_metadata.phase(), CompactionPhase::PostTurn),
+                !use_response_summary,
             )
             .await;
             if budget_audio
@@ -466,9 +464,7 @@ async fn run_local_attempt(
         Some(snapshot) => snapshot,
         None => sess.clone_history().await,
     };
-    let summary_suffix = if prefix.is_some()
-        || matches!(compaction_metadata.phase(), CompactionPhase::PostTurn)
-    {
+    let summary_suffix = if use_response_summary {
         get_last_assistant_message_from_turn(compaction_response.output.iter())
             .filter(|summary| !summary.trim().is_empty())
             .ok_or_else(|| {

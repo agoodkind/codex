@@ -24,6 +24,7 @@ readonly BUILD_ARGS=(
     -p codex-tui
     -p codex-child-policy
     -p codex-cli-replacement
+    -p codex-compaction-policy
     -p codex-daemon-cutover
     -p codex-daemon-lifecycle
     -p codex-daemon-updates
