@@ -26,7 +26,11 @@ fn ag_failed_lookup_identifies_the_file_and_revision() {
     view.sync_turn_details(&cells, true, None);
     let screen = |view: &mut TranscriptView| strip_osc8(&text(&render(view, &cells, 112, 16)));
     let title = "Tried to view missing-demo-file.txt at HEAD (exit 128)";
-    for needle in [title, title, "git show HEAD:missing-demo-file.txt"] {
+    for needle in [
+        "Ran cargo fmt and tried to view missing-demo-file.txt at HEAD",
+        title,
+        "git show HEAD:missing-demo-file.txt",
+    ] {
         let s = screen(&mut view);
         assert!(!s.contains("fatal:"), "{s}");
         let (y, line) = s

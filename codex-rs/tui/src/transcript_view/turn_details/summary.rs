@@ -1,9 +1,12 @@
 //! [ag] Render tool headings with the terminal's link destinations.
 use super::ToolGroup;
+use super::command_results::Kind;
+use super::command_results::Part;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use codex_transcript_format::tools::Header;
 use codex_transcript_format::tools::HeaderLine;
 pub(super) use codex_transcript_format::tools::Summary;
+use ratatui::style::Stylize;
 use ratatui::text::Span;
 
 impl HeaderLine for HyperlinkLine {
@@ -36,6 +39,30 @@ impl ToolGroup {
         self.heading()
             .has_short_header(arrow)
             .then(|| Box::new(self.render_header(arrow, true)))
+            .or_else(|| self.short_reviews(arrow))
+    }
+
+    // [ag] Keep review links clickable when the full result would wrap.
+    fn short_reviews(&self, arrow: &str) -> Option<Box<HyperlinkLine>> {
+        let mut results = self.summary.outcomes.iter().rev().flatten();
+        let first = results.next()?;
+        let verb = match first.kind {
+            Kind::NewReview if first.verb == "created" => "Created",
+            Kind::Review if first.verb.starts_with("updated ") => "Updated",
+            _ => return None,
+        };
+        let mut line = HyperlinkLine::from(format!("{arrow} {verb}"));
+        for op in std::iter::once(first).chain(results).take(2) {
+            if op.kind != first.kind || op.verb != first.verb {
+                return None;
+            }
+            let [Part::Text("PR "), Part::Link(label, url), ..] = op.parts.as_slice() else {
+                return None;
+            };
+            line.push_span(" ".into(), None);
+            line.push_span(Span::raw(label.clone()).bold().underlined(), Some(url));
+        }
+        Some(Box::new(line))
     }
 
     fn render_header(&self, arrow: &str, numbers_only: bool) -> HyperlinkLine {

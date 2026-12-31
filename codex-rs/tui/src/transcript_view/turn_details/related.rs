@@ -136,11 +136,12 @@ impl ToolGroup {
                 previous = Some((i, cwd));
             }
         }
-        // Show failed attempts before the two-result limit hides later commands.
-        results.sort_by_key(|r| r.first().is_some_and(|op| op.kind == Kind::Attempt));
         // Count routine lookups separately when the group reports a confirmed result.
         if has_result {
             results.retain(|r| r.first().is_none_or(|op| op.kind != Kind::Inspection));
+        }
+        if self.brief.is_none() {
+            super::brief::combine_changes(results);
         }
     }
 }

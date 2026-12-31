@@ -82,6 +82,7 @@ pub(super) fn label(args: &[&str]) -> Option<Outcome> {
     let verb = match (*resource, *op) {
         ("release", "list") => "viewed releases",
         ("release", "view") => "viewed release",
+        ("search", "prs") => return Some(read("searched PRs")),
         ("pr", "list") => "listed pull requests",
         ("pr", "diff") => "viewed pull request diff",
         ("issue", "list") => "listed issues",

@@ -1,5 +1,7 @@
 #[path = "outcome_tests/activity.rs"]
 mod activity;
+#[path = "outcome_tests/ordered.rs"]
+mod ordered; // [ag] Exercise chronological command summaries.
 use super::*;
 use crate::exec_cell::CommandOutput;
 use crate::exec_cell::new_active_exec_command;
@@ -181,7 +183,7 @@ fn ag_created_pr_survives_turn_collapse_and_replay() {
     let mut view = TranscriptView::default();
     let screen = strip_osc8(&parked_screen(&mut view, &cells, None));
     assert!(
-        heading_text(&screen).contains("▸ Created PR #1624 in example/configs"),
+        heading_text(&screen).contains("▸ Created #1624"),
         "{screen}"
     );
     cells.push(command(
@@ -284,7 +286,7 @@ fn ag_pr_actions_link_the_correct_repository_in_mixed_groups() {
 }
 
 #[test]
-fn ag_wrapped_edit_keeps_the_link_and_expands_the_original_command() {
+fn ag_single_row_edit_keeps_the_link_and_expands_the_original_command() {
     let url = "https://github.com/example/widgets/pull/42";
     let cells = vec![
         command(
@@ -299,14 +301,18 @@ fn ag_wrapped_edit_keeps_the_link_and_expands_the_original_command() {
     for width in [100, 38, 100] {
         let screen = strip_osc8(&text(&render(&mut view, &cells, width, 14)));
         let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            words.contains("Updated the title and description of PR"),
-            "{screen}"
-        );
-        assert!(
-            words.contains("and added label bug, ran 1 tool"),
-            "{screen}"
-        );
+        if width == 38 {
+            assert_eq!(words, "▸ Updated example/widgets#42");
+        } else {
+            assert!(
+                words.contains("Updated the title and description of PR"),
+                "{screen}"
+            );
+            assert!(
+                words.contains("and added label bug, ran 1 tool"),
+                "{screen}"
+            );
+        }
         let linked_columns = view
             .area
             .positions()
@@ -419,7 +425,11 @@ fn ag_stack_links_survive_collapse_resize_and_replay() {
         for width in [120, 36, 120] {
             let screen = strip_osc8(&text(&render(&mut chat, &cells, width, 20)));
             let words = heading_text(&screen);
-            assert!(words.contains("Created PR #41 in acme/widgets from branch auth, created PR #42 in acme/widgets from branch api"),"{screen}");
+            if width == 36 {
+                assert!(words.contains("Created #41 #42"), "{screen}");
+            } else {
+                assert!(words.contains("Created PR #41 in acme/widgets from branch auth, created PR #42 in acme/widgets from branch api"),"{screen}");
+            }
             assert!(
                 !screen.contains("Docker") && !screen.contains("18 tests"),
                 "{screen}"

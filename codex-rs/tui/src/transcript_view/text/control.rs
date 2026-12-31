@@ -11,14 +11,18 @@ pub(super) fn display_rows(
     width: u16,
 ) -> Vec<HyperlinkLine> {
     let available = usize::from(width).saturating_sub(indent);
-    let fitted = if anchor == DisclosureAnchor::Outcome && !label.line.to_string().starts_with('▾')
-    {
+    let collapsed = anchor == DisclosureAnchor::Outcome && !label.line.to_string().starts_with('▾');
+    let fitted = if collapsed {
         crate::transcript_view::turn_details::directories::fit(label, available)
     } else {
         None
     };
     let label = fitted.as_ref().unwrap_or(label);
     if anchor == DisclosureAnchor::Outcome && available > 2 && label.width() > available {
+        if collapsed {
+            let short = compact_outcome(label, available);
+            return vec![display_line(&short, anchor, indent, width)];
+        }
         return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
             std::slice::from_ref(label),
             crate::wrapping::RtOptions::new(available),
@@ -28,6 +32,18 @@ pub(super) fn display_rows(
         .collect();
     }
     vec![display_line(label, anchor, indent, width)]
+}
+
+// [ag] Keep the disclosure on one row, including during a resize.
+fn compact_outcome(label: &HyperlinkLine, width: usize) -> HyperlinkLine {
+    let mut line = truncate_line_to_width(label.line.clone(), width - 1);
+    let hyperlinks = project_hyperlink_columns(&label.hyperlinks, 0..line.width(), 0);
+    line.spans.push("…".into());
+    HyperlinkLine {
+        line,
+        hyperlinks,
+        source: None,
+    }
 }
 
 fn display_line(
