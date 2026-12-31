@@ -33,6 +33,8 @@ use std::time::Instant;
 use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 
+mod account; // [ag]
+
 const AGENT_NAMES: &str = include_str!("../../../assets/agent/fork_names.txt");
 
 /// Initial input delivered after a spawned agent acquires execution capacity.
@@ -837,12 +839,7 @@ impl LocalAgentControl {
                 Some(id) => parent.session.turn_context_for_sub_id(id).await,
                 None => None,
             };
-            // [ag] Fresh children also inherit the parent model's base instructions.
-            if parent.config_snapshot().await.model_provider_id != config.model_provider_id {
-                start_options
-                    .thread_extension_init
-                    .insert(crate::ProviderChanged);
-            }
+            account::mark_provider_change(&mut start_options, &parent).await;
             let spawn_owner = helper_daybreak::eligible_owner(&parent.session);
             let saved_program = turn.as_ref().and_then(|turn| {
                 turn.extension_data
@@ -1246,15 +1243,12 @@ impl LocalAgentControl {
         self.ensure_resume_history_in_session(thread_id, &history.items, required_session_id)
             .await?;
         let mut config = config;
-        crate::agent::child_config::fork::select_account(
+        account::resume(
             &mut config,
             &stored_thread.model_provider,
-        )
-        .map_err(CodexErr::InvalidRequest)?;
-        if let Some(model) = stored_thread.model {
-            config.model = Some(model);
-            config.model_reasoning_effort = stored_thread.reasoning_effort;
-        }
+            stored_thread.model,
+            stored_thread.reasoning_effort,
+        )?;
         let resumed_agent_path = stored_thread
             .agent_path
             .as_deref()

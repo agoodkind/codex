@@ -1,6 +1,8 @@
 //! [ag] Resolve a subagent account without changing the parent thread.
 
 use super::*;
+use codex_child_policy::account;
+use codex_child_policy::account::Preference;
 use codex_config::config_toml::SubagentModelMode;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::SharedModelsManager;
@@ -40,14 +42,16 @@ pub(crate) fn alternatives(config: &Config) -> Vec<&str> {
     ids
 }
 
+fn unavailable(id: &str) -> String {
+    format!("Subagent provider `{id}` is unavailable. Choose an allowed account in /config.")
+}
+
 pub(crate) fn select_account(config: &mut Config, id: &str) -> Result<(), String> {
     if id == config.model_provider_id {
         return Ok(());
     }
     if !allowed(config, id) {
-        return Err(format!(
-            "Subagent provider `{id}` is unavailable. Choose an allowed account in /config."
-        ));
+        return Err(unavailable(id));
     }
     config.model_provider = config.model_providers[id].clone();
     config.model_provider_id = id.to_owned();
@@ -61,22 +65,19 @@ pub(crate) fn select<'a>(
     provider: Option<&str>,
     model: Option<&'a str>,
 ) -> Result<Option<&'a str>, String> {
-    let choice = turn.config.subagent_model.as_ref().filter(|choice| {
-        choice.mode == SubagentModelMode::Force
-            || (choice.mode == SubagentModelMode::Default && model.is_none() && provider.is_none())
-    });
-    let (provider, model) = match choice {
-        Some(choice) => (Some(choice.provider.as_str()), Some(choice.model.as_str())),
-        None => (provider, model),
-    };
-    if let Some(id) = provider {
-        if id.trim().is_empty() || model.is_none_or(|m| m.trim().is_empty()) {
-            return Err("Specify both model_provider and model for the subagent.".to_owned());
+    let preference = turn.config.subagent_model.as_ref().map(|choice| {
+        let provider = choice.provider.as_str();
+        let model = choice.model.as_str();
+        match choice.mode {
+            SubagentModelMode::Prefer => Preference::Prefer,
+            SubagentModelMode::Default => Preference::Default { provider, model },
+            SubagentModelMode::Force => Preference::Force { provider, model },
         }
+    });
+    let selection = account::select(preference, provider, model)?;
+    if let Some(id) = selection.provider {
         if !eligible(config, id) {
-            return Err(format!(
-                "Subagent provider `{id}` is unavailable. Choose an allowed account in /config."
-            ));
+            return Err(unavailable(id));
         }
         select_account(config, id)?;
         config
@@ -84,7 +85,7 @@ pub(crate) fn select<'a>(
             .api_key()
             .map_err(|err| err.to_string())?;
     }
-    Ok(model)
+    Ok(selection.model)
 }
 
 pub(crate) fn catalog(

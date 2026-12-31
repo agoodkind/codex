@@ -2709,6 +2709,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-child-policy"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
+]
+
+[[package]]
 name = "codex-cli"
 version = "0.180.0"
 dependencies = [
@@ -3144,6 +3151,7 @@ dependencies = [
  "codex-async-utils",
  "codex-attachment-store",
  "codex-build-info",
+ "codex-child-policy",
  "codex-client",
  "codex-code-mode",
  "codex-config",
