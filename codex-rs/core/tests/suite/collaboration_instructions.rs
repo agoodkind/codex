@@ -264,6 +264,10 @@ async fn catalog_collaboration_messages_refresh_without_mode_or_model_change(
             ModeKind::Plan => {
                 model_with_collaboration_messages(MODEL, Some(INACTIVE), Some(instructions))
             }
+            // [ag] This fixture tests the two modes with catalog messages.
+            ModeKind::Delegation | ModeKind::DelegationFiles | ModeKind::DelegationWeb => {
+                unreachable!("the catalog refresh cases only use Default and Plan")
+            }
         }],
     };
     let server = MockServer::start().await;
