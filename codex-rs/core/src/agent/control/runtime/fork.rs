@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::IdleUpdateBlocker;
+use codex_suspension_policy::tree;
 
 impl LocalAgentRuntime {
     // [ag] A sibling waiting for a message must not freeze the agent that can reply.
@@ -64,37 +65,27 @@ impl LocalAgentRuntime {
         if state.disposition.get().is_some() || state.members.is_closed() {
             return Err(IdleUpdateBlocker::ShuttingDown);
         }
-        let passive = watchers
-            .iter()
-            .filter(|(id, _)| waiting_children.contains(id))
-            .map(|(_, count)| *count)
-            .sum::<usize>();
-        if state.members.len() != members + passive {
+        let expected = tree::expected_members(members, waiting_children, watchers.iter());
+        if state.members.len() != expected {
             return Err(IdleUpdateBlocker::ActiveChild);
         }
         if state.incomplete_history.load(Ordering::Acquire) {
             return Err(IdleUpdateBlocker::IncompleteHistory);
         }
-        let mut receipts = queued_results().ok_or(IdleUpdateBlocker::PendingMail)?;
+        let queued = queued_results().ok_or(IdleUpdateBlocker::PendingMail)?;
         let pending = self
             .mailboxes
             .pending_results_for_update()
             .ok_or(IdleUpdateBlocker::PendingMail)?;
-        if !pending.is_empty() {
-            if !save_results {
-                return Err(IdleUpdateBlocker::PendingMail);
-            }
-            // Only save_results_after_eviction can reopen these parent writers.
-            let agents = self.registry.live_agents();
-            for (parent, count) in pending {
-                if !agents.iter().any(|agent| agent.agent_id == Some(parent))
-                    || self.registry.evicted_environments(parent).is_none()
-                {
-                    return Err(IdleUpdateBlocker::PendingMail);
-                }
-                receipts += count;
-            }
-        }
+        // Only save_results_after_eviction can reopen these parent writers.
+        let mut agents = None;
+        let receipts = tree::expected_receipts(queued, pending, save_results, |parent| {
+            agents
+                .get_or_insert_with(|| self.registry.live_agents())
+                .iter()
+                .any(|agent| agent.agent_id == Some(parent))
+                && self.registry.evicted_environments(parent).is_some()
+        })?;
         if self.unconfirmed_results.load(Ordering::Acquire) != receipts {
             return Err(IdleUpdateBlocker::OutstandingWrites);
         }

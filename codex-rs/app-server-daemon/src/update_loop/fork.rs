@@ -16,7 +16,8 @@ use anyhow::Result;
 use anyhow::ensure;
 use codex_app_server_transport::daemon_recovery;
 pub(super) use codex_daemon_updates::handoff::Source;
-pub(crate) use codex_daemon_updates::handoff::supports_pair;
+use codex_daemon_updates::handoff::install;
+pub(super) use codex_daemon_updates::handoff::supports_pair;
 use codex_daemon_updates::newer_release;
 use std::fs;
 #[cfg(unix)]
@@ -63,13 +64,14 @@ pub(super) fn download_source(
     current: &str,
     target: &str,
 ) -> Option<Source> {
-    match trigger {
-        UpdateTrigger::Scheduled => Some(Source::Scheduled),
-        UpdateTrigger::Cli | UpdateTrigger::Manual if supports_pair(Path::new(current), target) => {
-            Some(Source::Manual)
-        }
-        UpdateTrigger::Cli | UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => None,
+    if matches!(trigger, UpdateTrigger::RestoreProduction(_)) {
+        return None;
     }
+    install::download_source(
+        trigger == UpdateTrigger::Scheduled,
+        Path::new(current),
+        target,
+    )
 }
 
 // [ag] A foreground package replacement must not stop a busy daemon or its

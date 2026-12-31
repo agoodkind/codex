@@ -8,6 +8,42 @@ mod tests;
 
 const RECOVERY_TRIGGER: &str = "daemon_recovery";
 
+/// A withdrawal can only remove a requested user message from the active turn.
+pub struct Withdrawal<'a> {
+    client_ids: &'a [String],
+}
+
+impl<'a> Withdrawal<'a> {
+    pub fn for_turn(active: &str, requested: &str, client_ids: &'a [String]) -> Option<Self> {
+        (active == requested).then_some(Self { client_ids })
+    }
+
+    pub fn matches(&self, user_origin: bool, id: &str) -> bool {
+        user_origin && self.client_ids.iter().any(|client| client == id)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AfterWithdrawal {
+    Keep,
+    ClearSteer,
+    ClearSteerAndActivity,
+}
+
+pub fn after_withdrawal(
+    removed: bool,
+    has_user_input: impl FnOnce() -> bool,
+    empty: bool,
+) -> AfterWithdrawal {
+    if !removed || has_user_input() {
+        AfterWithdrawal::Keep
+    } else if empty {
+        AfterWithdrawal::ClearSteerAndActivity
+    } else {
+        AfterWithdrawal::ClearSteer
+    }
+}
+
 /// A restored steer must identify the exact interrupted turn, even after repeated updates.
 pub fn recovery_client_turn_id(trigger: Option<&str>, previous_turn_id: &str) -> Option<String> {
     (trigger == Some(RECOVERY_TRIGGER)).then(|| format!("{RECOVERY_TRIGGER}:{previous_turn_id}"))

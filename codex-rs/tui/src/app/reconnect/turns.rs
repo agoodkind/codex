@@ -6,16 +6,14 @@ pub(in crate::app) type OpenChat = (ThreadId, Arc<Mutex<ThreadEventStore>>);
 
 impl ThreadEventStore {
     fn recovery_turn(&self) -> Option<String> {
-        let id = self.active_turn_id()?;
-        if self.pending_interrupt_turn_id.as_deref() == Some(id)
-            || self
-                .session
+        codex_reconnect_policy::recovery_turn(
+            self.active_turn_id(),
+            self.pending_interrupt_turn_id.as_deref(),
+            self.session
                 .as_ref()
-                .is_some_and(|session| session.read_only_history)
-        {
-            return None;
-        }
-        Some(id.to_owned())
+                .is_some_and(|session| session.read_only_history),
+        )
+        .map(str::to_owned)
     }
 }
 
@@ -29,15 +27,16 @@ impl App {
             .thread_event_channels
             .iter()
             .filter(|&(&id, channel)| {
-                channel.attachment() == ThreadEventAttachment::Live
-                    && !channel.archived
-                    && self
-                        .thread_backend_id(id)
-                        .is_none_or(|owner| owner == backend)
-                    && !self.agents().is_parent_owned(id)
-                    && !self.threads.side_threads.get(&id).is_some_and(|side| {
+                codex_reconnect_policy::Chat {
+                    live: channel.attachment() == ThreadEventAttachment::Live,
+                    archived: channel.archived,
+                    owner: self.thread_backend_id(id),
+                    parent_owned: self.agents().is_parent_owned(id),
+                    temporary: self.threads.side_threads.get(&id).is_some_and(|side| {
                         side.storage == crate::app_server_session::SideChatStorage::Temporary
-                    })
+                    }),
+                }
+                .can_recover(backend)
             })
             .map(|(&id, channel)| (id, Arc::clone(&channel.store)))
             .collect()

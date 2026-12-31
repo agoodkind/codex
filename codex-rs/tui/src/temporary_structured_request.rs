@@ -18,6 +18,8 @@ use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
+use codex_prompt_suggestions::Output as BackgroundOutput;
+use codex_prompt_suggestions::background::DISABLED_FOR_SUGGESTIONS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::openai_models::ReasoningEffort;
 use color_eyre::eyre::eyre;
@@ -66,9 +68,9 @@ pub(crate) async fn start_temporary_thread(
     let (source, permissions, preferred_approval_policy) = match kind {
         TemporaryThreadKind::PromptSuggestion | TemporaryThreadKind::Title => (
             if kind == TemporaryThreadKind::PromptSuggestion {
-                "prompt_suggestion"
+                BackgroundOutput::Suggestion.feature()
             } else {
-                "thread_title"
+                BackgroundOutput::Title.feature()
             },
             Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
             Some(AskForApproval::Never),
@@ -195,12 +197,9 @@ pub(crate) async fn isolated_thread_config(
     ]);
     if kind == TemporaryThreadKind::PromptSuggestion {
         // Fork history can select a multi-agent version independently of feature flags.
-        config.insert("agents.enabled".to_string(), false.into());
-        config.insert("features.sleep_tool".to_string(), false.into());
-        config.insert(
-            "features.send_message_to_user_async".to_string(),
-            false.into(),
-        );
+        for setting in DISABLED_FOR_SUGGESTIONS {
+            config.insert(setting.to_owned(), false.into());
+        }
     }
     // Fail closed if the remote-effective MCP configuration cannot be read.
     let mut servers = crate::config_update::read_mcp_servers(request_handle, cwd).await?;

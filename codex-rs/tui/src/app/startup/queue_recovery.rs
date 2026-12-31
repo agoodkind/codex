@@ -8,6 +8,7 @@ use super::AppServerSession;
 use super::AppServerTarget;
 use crate::app_server_session::LocalUpdateReceipts;
 use crate::reactive::Task;
+use codex_input_dispatch::waiting::ReceiptLookup;
 use codex_protocol::ThreadId;
 use std::time::Duration;
 
@@ -20,13 +21,15 @@ struct Pending {
 
 impl Pending {
     fn current(app: &App, server: &AppServerSession) -> Option<Self> {
-        if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
-            || app.reconnect.offline
-            || app.selected_backend_id() != server.backend_id()
-            || app.chat_widget.is_read_only_view()
-            || app.chat_widget.daemon_updating()
-            || app.chat_widget.server_retiring()
-        {
+        let lookup = ReceiptLookup {
+            local: matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. }),
+            offline: app.reconnect.offline,
+            selected_backend: app.selected_backend_id() == server.backend_id(),
+            read_only: app.chat_widget.is_read_only_view(),
+            daemon_updating: app.chat_widget.daemon_updating(),
+            server_retiring: app.chat_widget.server_retiring(),
+        };
+        if !lookup.allowed() {
             return None;
         }
         let messages = app.chat_widget.local_update_pending();

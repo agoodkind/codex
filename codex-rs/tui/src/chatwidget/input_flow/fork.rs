@@ -25,9 +25,8 @@ impl<'a> From<&'a QueuedUserMessage> for Action<'a> {
         match entry.action {
             QueuedInputAction::Plain => Self::Plain(&entry.user_message.text),
             QueuedInputAction::Literal => Self::Literal,
-            QueuedInputAction::ParseSlash
-            | QueuedInputAction::PersistentCommand
-            | QueuedInputAction::RunShell => Self::Command,
+            QueuedInputAction::ParseSlash | QueuedInputAction::PersistentCommand => Self::Command,
+            QueuedInputAction::RunShell => Self::Shell,
         }
     }
 }

@@ -391,7 +391,8 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String, keep_percent: Option<u
     let local_reset = config.features.enabled(Feature::TokenBudget);
     // Reject invalid settings before interrupting. Ordinary turn construction
     // validates again after teardown, when a Guardian refresh may have landed.
-    let admission = if matches!(keep_percent, Some(100..)) {
+    let valid_percent = keep_percent.is_none_or(codex_compaction_policy::valid_percent);
+    let admission = if !valid_percent {
         Err("Use a whole percentage from 0 to 99.".to_string())
     } else if local_reset {
         Ok(())

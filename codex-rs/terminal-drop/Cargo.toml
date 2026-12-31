@@ -1,0 +1,18 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-terminal-drop"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_terminal_drop"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+url = { workspace = true }

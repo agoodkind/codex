@@ -7,9 +7,13 @@ use crate::context_manager::is_user_turn_boundary;
 use crate::session::CompactionPrefix;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
+use codex_compaction_policy::Attempt;
+use codex_compaction_policy::Retry;
 use codex_history::ResponseItemEnvelope;
 use codex_login::AuthOwner;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
+use codex_protocol::error::CodexErr;
+use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::WarningEvent;
@@ -67,20 +71,12 @@ impl KeepPercent {
                 }
             })
             .collect::<Vec<_>>();
-        let mut remaining = costs.iter().sum::<i128>() * i128::from(self.0) / 100;
-        let mut cut = items.len();
-        for (index, cost) in costs.iter().enumerate().rev() {
-            // Keep prior checkpoints in the summary input, including local user-role summaries.
-            if is_checkpoint(&items[index].item) || *cost > remaining {
-                break;
-            }
-            remaining -= cost;
-            if *cost > 0 {
-                cut = index;
-            }
-        }
-        let cut = complete_exchange_boundary(items, cut);
-        (cut < items.len() && costs[cut..].iter().any(|cost| *cost > 0)).then_some(cut)
+        codex_compaction_policy::suffix_boundary(
+            self.0,
+            &costs,
+            |index| is_checkpoint(&items[index].item),
+            |cut| complete_exchange_boundary(items, cut),
+        )
     }
 }
 
@@ -95,12 +91,7 @@ fn is_checkpoint(item: &ResponseItem) -> bool {
 }
 
 // Check the assembled history before advancing the window or publishing a checkpoint.
-pub(crate) struct Retention {
-    pub(crate) keep: KeepPercent,
-    limit: Option<i64>,
-    over_limit: bool,
-    reduced: bool,
-}
+pub(crate) struct Retention(codex_compaction_policy::Retention);
 
 impl Retention {
     pub(crate) fn new(turn: &TurnContext) -> Self {
@@ -108,17 +99,19 @@ impl Retention {
             AutoCompactTokenLimitScope::Total => turn.model_info().auto_compact_token_limit(),
             AutoCompactTokenLimitScope::BodyAfterPrefix => None,
         };
-        let limit = turn
-            .model_context_window()
-            .into_iter()
-            .chain(auto_limit)
-            .min();
-        Self {
-            keep: KeepPercent::for_turn(turn),
-            limit,
-            over_limit: false,
-            reduced: false,
-        }
+        Self(codex_compaction_policy::Retention::new(
+            KeepPercent::for_turn(turn).0,
+            turn.model_context_window(),
+            auto_limit,
+        ))
+    }
+
+    pub(crate) fn split(
+        &self,
+        history: &mut ContextManager,
+        auth_owner: Option<AuthOwner>,
+    ) -> Option<CompactionPrefix> {
+        KeepPercent(self.0.keep_percent()).split(history, auth_owner)
     }
 
     pub(crate) fn fits(
@@ -127,29 +120,28 @@ impl Retention {
         items: &[ResponseItemEnvelope],
         instructions: &str,
     ) -> bool {
-        if self.keep.0 == 0 {
-            return true;
-        }
-        self.over_limit = self
-            .limit
-            .is_some_and(|limit| history.estimate_items(items, instructions) >= limit);
-        !self.over_limit
+        self.0.fits(|| history.estimate_items(items, instructions))
     }
 
-    pub(crate) async fn reduce_if_needed(&mut self, sess: &Session, turn: &TurnContext) -> bool {
-        if !self.over_limit {
-            return false;
+    pub(crate) async fn retry_after_rejection(
+        &mut self,
+        attempt: Attempt,
+        sess: &Session,
+        turn: &TurnContext,
+    ) -> CodexResult<()> {
+        match self.0.after_rejection(attempt) {
+            Retry::Foreground => Ok(()),
+            Retry::ConversationChanged => Err(CodexErr::InvalidRequest(
+                "Conversation changed during compaction. Retry /compact.".into(),
+            )),
+            Retry::Reduced(percent) => {
+                let message = format!(
+                    "The summary and recent history exceed the context limit. Codex will retry compaction with a {percent}% retention target."
+                );
+                sess.send_event(turn, EventMsg::Warning(WarningEvent { message }))
+                    .await;
+                Ok(())
+            }
         }
-        // Bound retries to one smaller suffix followed by ordinary compaction.
-        self.keep.0 = if self.reduced { 0 } else { self.keep.0 / 2 };
-        self.reduced = true;
-        self.over_limit = false;
-        let message = format!(
-            "The summary and recent history exceed the context limit. Codex will retry compaction with a {}% retention target.",
-            self.keep.0
-        );
-        sess.send_event(turn, EventMsg::Warning(WarningEvent { message }))
-            .await;
-        true
     }
 }

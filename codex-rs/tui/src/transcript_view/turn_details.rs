@@ -10,7 +10,9 @@ use crate::history_cell::FinalMessageSeparator;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
+use codex_command_results::group as command_group;
 use codex_protocol::models::MessagePhase;
+use codex_transcript_format::disclosure as controls;
 
 pub(super) mod brief; // [ag] Update one compact row in first-seen action order.
 pub(super) mod directories; // [ag] Show the shortest distinct directory labels.
@@ -212,11 +214,7 @@ fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
 
 impl ToolGroup {
     fn collapsed_heading(&self) -> HyperlinkLine {
-        let search = self
-            .last_call
-            .as_deref()
-            .is_some_and(|label| label.starts_with("Search"));
-        self.header(if search { "⌕" } else { "▸" })
+        self.header(controls::collapsed_control(self.last_call.as_deref()))
     }
 
     // Walk backwards so completion and phase information are known before folding a row.
@@ -361,17 +359,13 @@ impl TurnDetails {
                 }
             }
             // [ag] Keep thread messages and new review links visible when the turn folds.
-            if any
+            let thread_message = any
                 .downcast_ref::<crate::history_cell::McpToolCallCell>()
                 .is_some_and(|call| call.is_thread_message())
                 || any
                     .downcast_ref::<crate::history_cell::DeliveredPromptCell>()
-                    .is_some_and(|call| call.is_thread_message())
-                || outcomes
-                    .iter()
-                    .flatten()
-                    .any(|op| op.kind == command_results::Kind::NewReview)
-            {
+                    .is_some_and(|call| call.is_thread_message());
+            if command_group::standalone(thread_message, &outcomes) {
                 group.finish(rows, cells);
                 group.summary.outcomes = outcomes.into_iter().rev().collect();
                 group.push(rows, index, summary_ids(cell.as_ref()), calls);
@@ -458,7 +452,10 @@ impl TurnDetails {
                     && !exec.is_active()
                     && exec.iter_calls().all(|call| {
                         call.output.as_ref().is_some_and(|output| {
-                            output.exit_code == Some(0) || output.activity.label.get().is_some()
+                            command_group::has_result(
+                                output.exit_code,
+                                output.activity.label.get().is_some(),
+                            )
                         })
                     })
                 {

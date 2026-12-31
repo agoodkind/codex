@@ -27,6 +27,9 @@ use codex_app_server_protocol::ThreadSource;
 use codex_prompt_suggestions::Generation;
 use codex_prompt_suggestions::Output as SuggestionOutput;
 use codex_prompt_suggestions::SUGGESTION_TIMEOUT;
+use codex_prompt_suggestions::background;
+use codex_prompt_suggestions::background::Event as PromptEvent;
+use codex_prompt_suggestions::background::Route;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 #[cfg(test)]
 use serde_json::json;
@@ -240,31 +243,33 @@ impl App {
             self.threads.fork.suggestions.remove(&key);
             self.cancel_title_review(id);
         }
-        if let ServerNotification::ThreadStarted(started) = notification
-            && started.thread.ephemeral
-            && matches!(started.thread.thread_source.as_ref(),
-                Some(ThreadSource::Feature(feature)) if feature == SuggestionOutput::Suggestion.feature())
+        let event = match notification {
+            ServerNotification::ThreadStarted(started) => PromptEvent::Started {
+                ephemeral: started.thread.ephemeral,
+                suggestion: matches!(started.thread.thread_source.as_ref(),
+                    Some(ThreadSource::Feature(feature)) if feature == SuggestionOutput::Suggestion.feature()),
+            },
+            ServerNotification::ItemCompleted(_) => PromptEvent::ItemCompleted,
+            ServerNotification::TurnCompleted(_) => PromptEvent::TurnCompleted,
+            ServerNotification::ThreadTokenUsageUpdated(_) => PromptEvent::Usage,
+            ServerNotification::ThreadProviderRateLimitsUpdated(_) => PromptEvent::ProviderLimits,
+            _ => PromptEvent::Other,
+        };
+        let state = &mut self.threads.fork;
+        let sender = state.prompt_requests.get(&key);
+        let route = background::route(
+            &mut state.hidden_prompt_threads,
+            key,
+            sender.is_some(),
+            event,
+        );
+        if route == Route::Forward
+            && let Some(sender) = sender
+            && sender.send(notification.clone()).is_err()
         {
-            self.threads.fork.hidden_prompt_threads.push_back(key);
-            if self.threads.fork.hidden_prompt_threads.len() > 32 {
-                self.threads.fork.hidden_prompt_threads.pop_front();
-            }
-            return true;
+            state.prompt_requests.remove(&key);
         }
-        if let Some(sender) = self.threads.fork.prompt_requests.get(&key) {
-            if matches!(
-                notification,
-                ServerNotification::ItemCompleted(_)
-                    | ServerNotification::TurnCompleted(_)
-                    | ServerNotification::ThreadTokenUsageUpdated(_)
-                    | ServerNotification::ThreadProviderRateLimitsUpdated(_)
-            ) && sender.send(notification.clone()).is_err()
-            {
-                self.threads.fork.prompt_requests.remove(&key);
-            }
-            return true;
-        }
-        self.threads.fork.hidden_prompt_threads.contains(&key)
+        route != Route::Visible
     }
 
     // [ag] A rename is independent of automatic prompt suggestions and their cache.
@@ -443,28 +448,32 @@ impl App {
             cwd,
             active_permission_profile: None,
         };
-        let (provider, service_tier) = if options.model_provider == config.model_provider_id {
-            (
-                Some(&config.model_provider),
-                widget.current_service_tier().map(str::to_owned),
-            )
-        } else {
-            (config.model_providers.get(&options.model_provider), None)
-        };
-        let low_supported = provider.is_some_and(|info| !info.is_openai())
-            && widget
-                .model_catalog()
-                .catalogs
-                .models(&Some(options.model_provider.clone()))
-                .iter()
-                .any(|preset| {
-                    preset.model == options.model
-                        && preset
-                            .supported_reasoning_efforts
-                            .iter()
-                            .any(|level| level.effort == ReasoningEffortConfig::Low)
-                });
-        let effort = if rename || low_supported {
+        let (provider, service_tier) = background::provider(
+            &options.model_provider,
+            &config.model_provider_id,
+            &config.model_provider,
+            widget.current_service_tier(),
+            || config.model_providers.get(&options.model_provider),
+        );
+        let low = background::use_low_effort(
+            rename,
+            provider.is_some_and(|info| !info.is_openai()),
+            || {
+                widget
+                    .model_catalog()
+                    .catalogs
+                    .models(&Some(options.model_provider.clone()))
+                    .iter()
+                    .any(|preset| {
+                        preset.model == options.model
+                            && preset
+                                .supported_reasoning_efforts
+                                .iter()
+                                .any(|level| level.effort == ReasoningEffortConfig::Low)
+                    })
+            },
+        );
+        let effort = if low {
             Some(ReasoningEffortConfig::Low)
         } else {
             widget.current_reasoning_effort()

@@ -3,24 +3,23 @@
 use super::Session;
 use super::TurnContext;
 use crate::compact_keep::KeepPercent;
+use codex_compaction_policy::BackgroundSettings;
 
 #[derive(PartialEq, Eq)]
-pub(super) struct TurnSettings {
-    keep: KeepPercent,
-    provider_id: String,
-}
+pub(super) struct TurnSettings(BackgroundSettings);
 
 impl TurnSettings {
     pub(super) fn capture(turn: &TurnContext) -> Self {
-        Self {
-            keep: KeepPercent::for_turn(turn),
+        Self(BackgroundSettings {
+            keep_percent: KeepPercent::for_turn(turn).0,
             provider_id: turn.config.model_provider_id.clone(),
-        }
+        })
     }
 
     pub(super) fn matches(&self, turn: &TurnContext) -> bool {
-        self.provider_id == turn.config.model_provider_id
-            && self.keep == KeepPercent::for_turn(turn)
+        self.0.matches(&turn.config.model_provider_id, || {
+            KeepPercent::for_turn(turn).0
+        })
     }
 }
 

@@ -181,12 +181,11 @@ impl Session {
                         Some(BaseInstructionsProvenance::Model { .. })
                     ))
             {
-                if !turn_context.config.update_plan_enabled {
-                    instructions = codex_prompts::without_update_plan_instructions(&instructions);
-                }
-                if turn_context.config.request_user_input_blocking_only {
-                    instructions = crate::context::blocking_questions::instructions(&instructions);
-                }
+                codex_prompts::question_guidance::apply(
+                    &mut instructions,
+                    turn_context.config.update_plan_enabled,
+                    turn_context.config.request_user_input_blocking_only,
+                );
             }
             instructions
         };
@@ -469,7 +468,7 @@ impl Session {
             let blocking_only = turn_context.config.request_user_input_blocking_only;
             let template = model_messages.persistent_instructions();
             let instructions = (blocking_only && turn_context.config.model_catalog.is_none())
-                .then(|| crate::context::blocking_questions::persistent_instructions(template));
+                .then(|| codex_prompts::question_guidance::persistent_instructions(template));
             world_state.add_section(PersistentModeState::new(
                 turn_context.config.features.persistent_execution_enabled(
                     step_context.settings.effective_reasoning_effort().as_ref(),

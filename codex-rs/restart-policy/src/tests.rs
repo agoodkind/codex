@@ -1,6 +1,84 @@
 use super::*;
 
 #[test]
+fn ag_restart_saves_the_active_chat_before_parked_drafts() {
+    let target = |temporary, active_saved| {
+        persistence_target(
+            1,
+            temporary,
+            active_saved,
+            [(1, false), (2, true), (3, false), (4, false)].into_iter(),
+            |saved| saved,
+            |id| {
+                if id == 3 {
+                    ParkedInput::Empty
+                } else {
+                    ParkedInput::Pending
+                }
+            },
+        )
+    };
+    assert_eq!(target(false, false), Some(1));
+    assert_eq!(target(false, true), Some(4));
+    assert_eq!(target(true, false), Some(4));
+}
+
+#[test]
+fn ag_restart_preserves_a_parked_draft_while_the_store_is_busy() {
+    let target = |busy| {
+        persistence_target(
+            1,
+            false,
+            true,
+            [(2, false)].into_iter(),
+            |saved| saved,
+            |_| {
+                if busy {
+                    ParkedInput::Busy
+                } else {
+                    ParkedInput::Empty
+                }
+            },
+        )
+    };
+    assert_eq!(target(true), Some(2));
+    assert_eq!(target(false), None);
+}
+
+#[test]
+fn ag_restart_only_restores_answers_for_the_original_request_and_questions() {
+    let questions = |thread, request, question, answers| Form {
+        key: (thread, request),
+        fields: [question],
+        answers,
+    };
+    let saved = || questions(1, 2, "Choose a path", 1);
+    assert!(saved().can_restore(saved(), 0));
+    assert!(!saved().can_restore(saved(), 1));
+    assert!(!questions(0, 2, "Choose a path", 1).can_restore(saved(), 0));
+    assert!(!questions(1, 0, "Choose a path", 1).can_restore(saved(), 0));
+    assert!(!questions(1, 2, "Choose a branch", 1).can_restore(saved(), 0));
+    assert!(!questions(1, 2, "Choose a path", 2).can_restore(saved(), 0));
+    assert!(can_replay_form(false, false, false));
+    assert!(!can_replay_form(true, false, false));
+    assert!(!can_replay_form(false, true, false));
+    assert!(!can_replay_form(false, false, true));
+}
+
+#[test]
+fn ag_restart_checks_mcp_server_and_field_order() {
+    let form = |server, fields: [&str; 2]| Form {
+        key: (1, 2, server),
+        fields: fields.map(str::to_owned),
+        answers: 2,
+    };
+    let saved = || form("original", ["title", "body"]);
+    assert!(saved().can_restore(saved(), 1));
+    assert!(!form("other", ["title", "body"]).can_restore(saved(), 1));
+    assert!(!form("original", ["body", "title"]).can_restore(saved(), 1));
+}
+
+#[test]
 fn ag_restoring_input_and_saving_a_restart_snapshot_have_independent_requirements() {
     let mut state = Readiness {
         can_read_terminal: false,

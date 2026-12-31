@@ -4,6 +4,10 @@
 use super::event_stream::TerminalInput;
 use super::palette_source::PaletteSource;
 use crate::image_drop;
+use codex_terminal_drop::framing::Frame;
+use codex_terminal_drop::framing::Framer;
+use codex_terminal_drop::framing::Key;
+use codex_terminal_drop::framing::MAX_PREFIX;
 use crossterm::event::Event;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -21,7 +25,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
-use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::signal::unix::Signal;
 use tokio::signal::unix::SignalKind;
@@ -67,7 +70,7 @@ impl DropReader {
             enabled: false,
         };
         // Collect events the previous stream decoded just before it stopped.
-        reader.decoder.replay(&[])?;
+        Decoder::replay(&mut reader.decoder.queue, &[])?;
         send(image_drop::ENABLE)?;
         reader.enabled = true;
         Ok(reader)
@@ -77,7 +80,7 @@ impl DropReader {
         if self.enabled {
             send(image_drop::DISABLE)?;
             self.enabled = false;
-            crossterm::event::buffer_input(&self.decoder.prefix)?;
+            crossterm::event::buffer_input(self.decoder.framer.pending())?;
         }
         Ok(())
     }
@@ -103,8 +106,7 @@ impl DropReader {
                 return Poll::Ready(Some(Ok(Input::Event(Event::Resize(cols, rows)))));
             }
             if let Some(source) = palette.as_deref_mut()
-                && !self.decoder.pasting
-                && self.decoder.prefix.is_empty()
+                && self.decoder.framer.can_query_palette()
             {
                 source.query(/*raw_reader*/ true);
             }
@@ -121,7 +123,7 @@ impl DropReader {
                     return Poll::Pending;
                 }
             };
-            let mut bytes = [0; 8192];
+            let mut bytes = [0; MAX_PREFIX];
             let Ok(read) = ready.try_io(|fd| fd.get_ref().read(&mut bytes)) else {
                 continue;
             };
@@ -132,6 +134,7 @@ impl DropReader {
             self.decoder.feed(&bytes[..count], palette.as_deref_mut())?;
             self.deadline = self
                 .decoder
+                .framer
                 .timeout()
                 .map(|d| Box::pin(tokio::time::sleep(d)));
         }
@@ -148,40 +151,24 @@ impl Drop for DropReader {
 
 #[derive(Default)]
 struct Decoder {
-    prefix: Vec<u8>,
-    pasting: bool,
+    framer: Framer,
     queue: VecDeque<Input>,
 }
 
-const PASTE: &[u8] = b"\x1b[200~";
-const END: &[u8] = b"\x1b[201~";
-const OSC: &[u8] = b"\x1b]";
-const REPORTS: &[&[u8]] = &[b"\x1b[?997;1n", b"\x1b[?997;2n", b"\x1b[?2031;"];
-
 impl Decoder {
-    fn replay(&mut self, bytes: &[u8]) -> io::Result<()> {
+    fn replay(queue: &mut VecDeque<Input>, bytes: &[u8]) -> io::Result<()> {
         crossterm::event::buffer_input(bytes)?;
         while let Some(event) = crossterm::event::try_read() {
-            self.queue.push_back(Input::Event(event));
+            queue.push_back(Input::Event(event));
         }
         Ok(())
     }
 
-    // Match crossterm's ambiguity window for Escape and Alt+].
-    fn timeout(&self) -> Option<Duration> {
-        match self.prefix.as_slice() {
-            b"\x1b" | OSC if !self.pasting => Some(Duration::from_millis(20)),
-            prefix if prefix.starts_with(OSC) && !self.pasting => Some(Duration::from_secs(2)),
-            _ => None,
-        }
-    }
-
     fn expire(&mut self) {
-        let bytes = std::mem::take(&mut self.prefix);
-        let key = match bytes.as_slice() {
-            b"\x1b" => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
-            OSC => KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT),
-            _ => return,
+        let key = match self.framer.expire() {
+            Some(Key::Escape) => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            Some(Key::AltBracket) => KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT),
+            None => return,
         };
         self.queue.push_back(Input::Event(Event::Key(key)));
     }
@@ -194,113 +181,35 @@ impl Decoder {
         &mut self,
         bytes: &[u8],
         mut palette: Option<&mut PaletteSource>,
-        mut replay: impl FnMut(&mut Self, &[u8]) -> io::Result<()>,
+        mut replay: impl FnMut(&mut VecDeque<Input>, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut input = std::mem::take(&mut self.prefix);
-        input.extend_from_slice(bytes);
-        let mut rest = input.as_slice();
-        while !rest.is_empty() {
-            if rest[0] != 0x1b {
-                let len = rest.iter().position(|&b| b == 0x1b).unwrap_or(rest.len());
-                replay(self, &rest[..len])?;
-                rest = &rest[len..];
-                continue;
-            }
-            // Keep bracketed paste opaque even when it contains a complete drop report.
-            let marker = if self.pasting { END } else { PASTE };
-            if rest.starts_with(marker) {
-                self.pasting = !self.pasting;
-                replay(self, marker)?;
-                rest = &rest[marker.len()..];
-                continue;
-            }
-            if marker.starts_with(rest) {
-                break;
-            }
-            if !self.pasting {
-                if let Some(body) = rest.strip_prefix(OSC)
-                    && body.first().is_none_or(u8::is_ascii_digit)
-                {
-                    let Some(end) = body.iter().position(|b| matches!(b, 7 | 27)) else {
-                        break;
-                    };
-                    if body[end..] == [27] {
-                        break;
-                    }
-                    let len = if body[end] == 7 {
-                        1
-                    } else if body[end + 1] == b'\\' {
-                        2
-                    } else {
-                        0
-                    };
-                    if len != 0 {
-                        self.osc(&body[..end], palette.as_deref_mut());
-                    }
-                    rest = &body[end + len..];
-                    continue;
+        self.framer.decode(bytes, |frame| {
+            let report = match frame {
+                Frame::Input(bytes) => return replay(&mut self.queue, bytes),
+                Frame::Drop(frame) => {
+                    self.queue.push_back(Input::ImageDrop(frame.to_vec()));
+                    return Ok(());
                 }
-                if REPORTS
-                    .iter()
-                    .any(|report| report.starts_with(rest) && rest.len() < report.len())
-                {
-                    break;
-                }
-                if rest.starts_with(REPORTS[2]) && rest.len() < 11 {
-                    break;
-                }
-                if let Some((report, len)) = color_report(rest) {
-                    if let Some(source) = palette.as_deref_mut() {
-                        source.report(report);
-                    }
-                    rest = &rest[len..];
-                    continue;
-                }
+                Frame::Color { slot, rgb } => TerminalEvent::Color {
+                    slot,
+                    color: std::str::from_utf8(rgb).ok().and_then(Color::from_osc_rgb),
+                },
+                Frame::SchemeChanged => TerminalEvent::ColorSchemeChanged,
+                Frame::SchemeReporting(status) => TerminalEvent::ColorSchemeReporting(status),
+            };
+            if let Some(source) = palette.as_deref_mut() {
+                source.report(report);
             }
-            // Pass other escape sequences to crossterm with their following bytes.
-            let len = rest[1..]
-                .iter()
-                .position(|&b| b == 0x1b)
-                .map_or(rest.len(), |i| i + 1);
-            replay(self, &rest[..len])?;
-            rest = &rest[len..];
-        }
-        if rest.len() > 8192 {
-            // Let crossterm discard oversized replies up to their terminator.
-            replay(self, rest)?;
-        } else {
-            self.prefix.extend_from_slice(rest);
-        }
-        Ok(())
+            Ok(())
+        })
     }
-
-    fn osc(&mut self, body: &[u8], palette: Option<&mut PaletteSource>) {
-        if let Some(frame) = body.strip_prefix(b"72;") {
-            self.queue.push_back(Input::ImageDrop(frame.to_vec()));
-        } else if let [b'1', slot @ (b'0' | b'1'), b';', rgb @ ..] = body
-            && let Some(source) = palette
-        {
-            source.report(TerminalEvent::Color {
-                slot: 10 + *slot - b'0',
-                color: std::str::from_utf8(rgb).ok().and_then(Color::from_osc_rgb),
-            });
-        }
-    }
-}
-
-fn color_report(bytes: &[u8]) -> Option<(TerminalEvent, usize)> {
-    if bytes.starts_with(REPORTS[0]) || bytes.starts_with(REPORTS[1]) {
-        return Some((TerminalEvent::ColorSchemeChanged, REPORTS[0].len()));
-    }
-    if let Some([status @ b'0'..=b'4', b'$', b'y', ..]) = bytes.strip_prefix(REPORTS[2]) {
-        return Some((TerminalEvent::ColorSchemeReporting(status - b'0'), 11));
-    }
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codex_terminal_drop::framing::END;
+    use codex_terminal_drop::framing::PASTE;
     use pretty_assertions::assert_eq;
 
     #[test]

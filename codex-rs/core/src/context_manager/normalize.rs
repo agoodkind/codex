@@ -60,18 +60,17 @@ fn output_key(item: &ResponseItem) -> Option<PairKey<'_>> {
 
 // [ag] Keep the suffix contiguous even when parallel tools return out of order.
 pub(crate) fn complete_exchange_boundary(items: &[ResponseItemEnvelope], cut: usize) -> usize {
-    let mut calls = HashSet::new();
-    for (index, entry) in items.iter().enumerate() {
+    use codex_compaction_policy::Exchange;
+    let exchanges = items.iter().map(|entry| {
         if let Some(key) = call_key(&entry.item) {
-            calls.insert(key);
+            Exchange::Call(key)
         } else if let Some(key) = output_key(&entry.item) {
-            calls.remove(&key);
+            Exchange::Output(key)
+        } else {
+            Exchange::Other
         }
-        if index + 1 >= cut && calls.is_empty() {
-            return index + 1;
-        }
-    }
-    items.len()
+    });
+    codex_compaction_policy::complete_exchange_boundary(exchanges, cut)
 }
 
 // Index borrowed IDs by kind so each hash table stores only strings.

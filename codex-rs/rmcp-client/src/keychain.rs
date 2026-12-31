@@ -10,6 +10,10 @@ use std::path::Path;
 
 use anyhow::Context;
 use anyhow::Result;
+use codex_credential_policy::consent;
+pub use codex_credential_policy::consent::AccessChoice;
+use codex_credential_policy::consent::Decision;
+use codex_credential_policy::consent::Request;
 use codex_keyring_store::CredentialStoreError;
 use codex_keyring_store::DefaultKeyringStore;
 use codex_keyring_store::KeyringStore;
@@ -79,13 +83,6 @@ impl KeyringStore for McpKeyringStore {
             SilentKeyringStore.delete(service, account),
         )
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessChoice {
-    Proceed,
-    Later,
-    Never,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -196,17 +193,23 @@ pub(crate) fn sharing_allowed(home: &Path, key: &str) -> Result<bool> {
     Ok(!read(home)?.signed_out.contains(key))
 }
 
+fn clear_item(state: &mut State, item: &Item) {
+    if *item == Item::Encrypted {
+        state.encrypted_requests.clear();
+    }
+    state.pending.remove(item);
+    state.attempted.remove(item);
+}
+
 fn clear_requests(state: &mut State, key: &str) {
     if state.encrypted_requests.remove(key) && state.encrypted_requests.is_empty() {
-        state.pending.remove(&Item::Encrypted);
-        state.attempted.remove(&Item::Encrypted);
+        clear_item(state, &Item::Encrypted);
     }
     for item in [
         Item::Direct(key.to_owned()),
         Item::ForkDirect(key.to_owned()),
     ] {
-        state.pending.remove(&item);
-        state.attempted.remove(&item);
+        clear_item(state, &item);
     }
 }
 
@@ -248,40 +251,29 @@ fn request_with(
         Err(TryLockError::Error(error)) => return Err(error.into()),
     }
     let state = read(home)?;
-    if !manual && state.suppress {
-        return Ok(None);
-    }
-
     let mut requests = Vec::new();
     for item in state.pending {
-        if !manual && state.attempted.contains(&item) {
-            continue;
-        }
-        if manual || needs_permission(&item, false)? {
-            requests.push(item);
-        } else {
-            update(home, |state| {
-                if item == Item::Encrypted {
-                    state.encrypted_requests.clear();
-                }
-                state.pending.remove(&item);
-                state.attempted.remove(&item);
-            })?;
+        match consent::request(manual, state.suppress, state.attempted.contains(&item)) {
+            Request::Skip => continue,
+            Request::ProbeSilently if !needs_permission(&item, false)? => {
+                update(home, |state| clear_item(state, &item))?;
+            }
+            Request::ProbeSilently | Request::Include => requests.push(item),
         }
     }
     if requests.is_empty() && !manual {
         return Ok(None);
     }
 
-    match choose()? {
-        AccessChoice::Never => {
+    match choose()?.decide(manual) {
+        Decision::Suppress => {
             update(home, |state| state.suppress = true)?;
             return Ok(Some("Startup will skip MCP Keychain questions.".into()));
         }
-        AccessChoice::Later => {
+        Decision::Remind { reset_attempts } => {
             update(home, |state| {
                 state.suppress = false;
-                if manual {
+                if reset_attempts {
                     state.attempted.clear();
                 }
             })?;
@@ -289,7 +281,7 @@ fn request_with(
                 "Startup will ask when MCP logins need permission.".into(),
             ));
         }
-        AccessChoice::Proceed => {}
+        Decision::CheckAccess => {}
     }
 
     let mut temporary = false;
@@ -308,14 +300,10 @@ fn request_with(
         let still_blocked = prompt_needed && needs_permission(&item, false)?;
         temporary |= still_blocked;
         update(home, |state| {
-            if still_blocked && state.pending.contains(&item) {
+            if consent::remember_attempt(still_blocked, state.pending.contains(&item)) {
                 state.attempted.insert(item);
             } else {
-                if item == Item::Encrypted {
-                    state.encrypted_requests.clear();
-                }
-                state.pending.remove(&item);
-                state.attempted.remove(&item);
+                clear_item(state, &item);
             }
         })?;
     }

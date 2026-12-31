@@ -1,6 +1,10 @@
 use super::super::tests::create_ready_async_managed_client;
 use super::super::tests::create_test_tool;
 use super::*;
+use codex_mcp_routing::desktop::BUNDLED_COMMAND;
+use codex_mcp_routing::desktop::HISTORY_LAUNCHER;
+use codex_mcp_routing::desktop::NODE_SERVER;
+use codex_mcp_routing::desktop::SKY_CLIENT;
 use codex_rmcp_client::ElicitationResponse;
 use pretty_assertions::assert_eq;
 use rmcp::model::ElicitationAction;
@@ -10,7 +14,7 @@ use tokio::io::AsyncReadExt;
 #[test]
 fn ag_only_chatgpt_local_chrome_registration_uses_host() -> Result<()> {
     let applies = |key: &McpServerKey, config: &McpServerConfig| {
-        DesktopTool::identify(key, &McpServerSource::Config, config, Path::new("/codex"))
+        super::identify(key, &McpServerSource::Config, config, Path::new("/codex"))
             == Some(DesktopTool::Node)
     };
     let key = McpServerKey::unscoped(NODE_SERVER);
@@ -41,7 +45,7 @@ fn ag_desktop_host_selects_only_official_sky_commands() -> Result<()> {
     let config = McpServerSource::Config;
     let identify = |name: &str, source: &McpServerSource, value| -> Result<_> {
         let config = serde_json::from_value(value)?;
-        Ok(DesktopTool::identify(
+        Ok(super::identify(
             &McpServerKey::unscoped(name),
             source,
             &config,

@@ -52,29 +52,17 @@ const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(300);
 static BUNDLED_MODELS: LazyLock<Vec<ModelInfo>> =
     LazyLock::new(|| load_remote_models_from_file().unwrap_or_default());
 
-// [ag] Public model lists and explicit IDs supply names without capability metadata.
+// [ag] Resolve catalog metadata before applying the restrictions for an ID-only list.
+pub fn model_for_id(id: &str) -> ModelInfo {
+    BUNDLED_MODELS
+        .iter()
+        .find(|model| model.slug == id)
+        .cloned()
+        .unwrap_or_else(|| model_info::text_model_from_slug(id))
+}
+
 pub fn models_from_ids(ids: impl IntoIterator<Item = String>) -> ModelsResponse {
-    let models = ids
-        .into_iter()
-        .enumerate()
-        .map(|(index, id)| {
-            let mut model = BUNDLED_MODELS
-                .iter()
-                .find(|model| model.slug == id)
-                .cloned()
-                .unwrap_or_else(|| model_info::text_model_from_slug(&id));
-            model.priority = i32::try_from(index).unwrap_or(i32::MAX);
-            model.visibility = ModelVisibility::List;
-            model.display_name.clone_from(&model.slug);
-            // Public model IDs do not advertise the Codex configuration-update protocol.
-            model.supports_reasoning_effort_updates = false;
-            model.use_responses_lite = false;
-            model.upgrade = None;
-            model.availability_nux = None;
-            model
-        })
-        .collect();
-    ModelsResponse { models }
+    codex_provider_catalog::models_from_ids(ids, model_for_id)
 }
 
 /// Remote endpoint used by the OpenAI-compatible model manager.

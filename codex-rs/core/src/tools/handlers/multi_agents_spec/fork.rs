@@ -9,15 +9,15 @@ use crate::tools::registry::NativeReview;
 use crate::tools::registry::ToolRegistry;
 use codex_config::config_toml::SubagentModel;
 use codex_config::config_toml::SubagentModelMode;
+use codex_tool_policy::spawn::Preference;
+use codex_tool_policy::spawn::Providers;
 use codex_tools::ToolExposure;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Selection {
     pub(super) choice: Option<SubagentModel>,
-    pub(crate) cross_provider: bool,
+    pub(crate) providers: Providers,
     pub(crate) shared_task: bool,
-    pub(crate) use_shared_by_default: bool,
-    prefer_other: bool,
 }
 
 impl SpawnAgentToolOptions {
@@ -31,13 +31,10 @@ impl SpawnAgentToolOptions {
         exposure: ToolExposure,
         review: NativeReview,
     ) -> Self {
-        let forced = selection
-            .choice
-            .as_ref()
-            .is_some_and(|choice| choice.mode == SubagentModelMode::Force);
-        let selectable =
-            selection.cross_provider && self.expose_spawn_agent_model_overrides && !forced;
-        if spawn_allowed && (selection.use_shared_by_default || selectable) {
+        if selection
+            .providers
+            .shared_spawn(spawn_allowed, self.expose_spawn_agent_model_overrides)
+        {
             let options = Self {
                 selection: selection.shared(),
                 available_models: Vec::new(),
@@ -58,26 +55,29 @@ impl SpawnAgentToolOptions {
 
 impl Selection {
     pub(crate) fn new(config: &Config) -> Self {
+        let choice = config.subagent_model.as_ref().map(|choice| {
+            let preference = match choice.mode {
+                SubagentModelMode::Prefer => Preference::Prefer,
+                SubagentModelMode::Default => Preference::Default,
+                SubagentModelMode::Force => Preference::Force,
+            };
+            (choice.provider.as_str(), preference)
+        });
         Self {
             choice: config.subagent_model.clone(),
-            cross_provider: !alternatives(config).is_empty(),
+            providers: Providers::select(
+                &config.model_provider_id,
+                config.model_provider.env_key.is_some(),
+                !alternatives(config).is_empty(),
+                choice,
+            ),
             shared_task: false,
-            use_shared_by_default: config.subagent_model.as_ref().is_some_and(|choice| {
-                choice.provider != config.model_provider_id
-                    && choice.mode != SubagentModelMode::Prefer
-            }) || (config.model_provider.env_key.is_some()
-                && config.subagent_model.is_some()),
-            prefer_other: config.subagent_model.as_ref().is_some_and(|choice| {
-                choice.provider != config.model_provider_id
-                    && choice.mode == SubagentModelMode::Prefer
-            }),
         }
     }
 
     pub(crate) fn native(&self) -> Self {
         Self {
-            cross_provider: false,
-            choice: self.choice.clone().filter(|_| !self.prefer_other),
+            choice: self.choice.clone().filter(|_| !self.providers.prefer_other),
             ..Default::default()
         }
     }
@@ -112,7 +112,7 @@ impl Selection {
                 ));
             }
         }
-        if self.cross_provider {
+        if self.providers.cross_provider {
             fields.insert("model_provider".to_owned(), JsonSchema::string(Some(
                 "Provider ID from list_agent_models. Specify it together with model to use another account. That account receives the task and any inherited history.".to_owned()
             )));
@@ -124,7 +124,7 @@ impl Selection {
                 inherited.map(str::to_owned)
             };
         };
-        let target = if self.cross_provider {
+        let target = if self.providers.cross_provider {
             format!(
                 "model_provider=`{}`, model=`{}`",
                 choice.provider, choice.model

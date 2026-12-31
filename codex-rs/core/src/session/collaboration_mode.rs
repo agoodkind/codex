@@ -10,6 +10,8 @@ use codex_protocol::config_types::ModeKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::openai_models::ReasoningEffort;
+use codex_provider_request::ReasoningLevels;
+use codex_provider_request::switching::restore_efforts;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -126,20 +128,20 @@ impl Session {
                 self.remember_mode_change(chat, mode);
             }
             _ if live.mode == ModeKind::Plan => {
-                mask.reasoning_effort = Some(thread_data.get::<DefaultEffort>().map_or_else(
-                    || {
-                        config
-                            .original_config_do_not_use
-                            .model_reasoning_effort
-                            .clone()
-                    },
-                    |effort| effort.0.clone(),
-                ));
-                live_mask.reasoning_effort = turn
-                    .extension_data
-                    .get::<DefaultEffort>()
-                    .map(|effort| effort.0.clone())
-                    .or_else(|| mask.reasoning_effort.clone());
+                let (chat_effort, live_effort) = restore_efforts(
+                    config
+                        .original_config_do_not_use
+                        .model_reasoning_effort
+                        .clone(),
+                    thread_data
+                        .get::<DefaultEffort>()
+                        .map(|effort| effort.0.clone()),
+                    turn.extension_data
+                        .get::<DefaultEffort>()
+                        .map(|effort| effort.0.clone()),
+                );
+                mask.reasoning_effort = Some(chat_effort);
+                live_mask.reasoning_effort = Some(live_effort);
                 turn.extension_data.insert(ConfirmPlanReentry);
             }
             _ => self.remember_mode_change(chat, mode),
@@ -150,11 +152,7 @@ impl Session {
                 .provider_reasoning
                 .effort(&source.model_provider_id, model, mode)
                 .filter(|effort| {
-                    current
-                        .model_info
-                        .supported_reasoning_levels
-                        .iter()
-                        .any(|level| &level.effort == *effort)
+                    ReasoningLevels::from(current.model_info.model.as_ref()).supports(effort)
                 })
                 .cloned()
         };

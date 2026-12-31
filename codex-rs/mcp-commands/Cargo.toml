@@ -1,0 +1,19 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "codex-mcp-commands"
+version.workspace = true
+
+[lib]
+doctest = false
+name = "codex_mcp_commands"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+rmcp = { workspace = true, default-features = false, features = ["base64", "macros", "schemars", "server"] }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }

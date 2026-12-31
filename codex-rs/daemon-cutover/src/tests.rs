@@ -42,3 +42,40 @@ fn ag_only_the_successor_can_read_recovery_data() {
     assert!(!phase.is_recovery_reader(true, 10, 0, 0));
     assert!(!Phase::Promoted.is_recovery_reader(true, 10, 20, 20));
 }
+
+#[test]
+fn ag_retirement_distinguishes_a_returning_predecessor_from_another_process() {
+    assert_eq!(PublicOwner::identify(10, None), PublicOwner::Unclaimed);
+    assert_eq!(
+        PublicOwner::identify(10, Some(10)),
+        PublicOwner::Predecessor
+    );
+    assert_eq!(PublicOwner::identify(10, Some(11)), PublicOwner::Unexpected);
+    assert!(Phase::Routing.can_recover_after_exit(true));
+    assert!(!Phase::Routing.can_recover_after_exit(false));
+    assert!(!Phase::Restarting.can_recover_after_exit(true));
+}
+
+#[test]
+fn ag_only_a_promoted_public_successor_can_finish_package_selection() {
+    assert_eq!(
+        Phase::Promoted.interrupted_promotion(true, true),
+        Promotion::SelectRelease
+    );
+    assert_eq!(
+        Phase::Promoted.interrupted_promotion(true, false),
+        Promotion::CheckMarker
+    );
+    assert_eq!(
+        Phase::Promoted.interrupted_promotion(false, false),
+        Promotion::RejectSelection
+    );
+    assert_eq!(
+        Phase::Restarting.interrupted_promotion(true, false),
+        Promotion::RejectSelection
+    );
+    assert_eq!(
+        Phase::Restarting.interrupted_promotion(false, true),
+        Promotion::Resume
+    );
+}

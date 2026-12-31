@@ -13,10 +13,12 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use codex_features::Feature;
 use codex_protocol::config_types::ModeKind;
+#[cfg(test)]
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_protocol::request_user_input::RequestUserInputQuestion;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
+use codex_tool_policy::PlanAccess;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
@@ -63,17 +65,13 @@ impl CoreToolRuntime for EnterPlanModeHandler {
 }
 
 impl EnterPlanModeHandler {
-    pub(crate) fn available(turn: &TurnContext) -> bool {
-        // The app server samples the parent's prompt and intercepts every response before tool execution.
-        let sample = matches!(&turn.session_source, SessionSource::Custom(source) if source == "thread_sample");
-        !turn.root_capabilities_restricted
-            && (sample
-                || matches!(
-                    turn.session_source,
-                    SessionSource::Cli | SessionSource::VSCode
-                ))
-            && turn.supports_elicitation()
-            && turn.config.include_collaboration_mode_instructions
+    pub(crate) fn access(turn: &TurnContext) -> PlanAccess {
+        PlanAccess::select(
+            &turn.session_source,
+            turn.root_capabilities_restricted,
+            turn.supports_elicitation(),
+            turn.config.include_collaboration_mode_instructions,
+        )
     }
 
     async fn enter(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
@@ -85,7 +83,7 @@ impl EnterPlanModeHandler {
             ..
         } = invocation;
         let turn = &step_context.turn;
-        if !Self::available(turn) || matches!(turn.session_source, SessionSource::Custom(_)) {
+        if Self::access(turn) != PlanAccess::Interactive {
             return Err(RespondToModel(
                 "Plan mode requires an interactive root chat with mode instructions enabled."
                     .to_string(),

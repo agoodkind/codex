@@ -6,8 +6,11 @@ use codex_config::types::PluginsConfigToml;
 use std::collections::HashMap;
 use std::path::Path;
 
-pub const PROJECTS: &str = "mcp_project_overrides";
-pub const DIRECT: &str = "servers";
+pub use codex_mcp_routing::preferences::DIRECT;
+pub use codex_mcp_routing::preferences::PROJECTS;
+pub use codex_mcp_routing::preferences::path;
+pub use codex_mcp_routing::preferences::source;
+pub use codex_mcp_routing::preferences::value;
 
 pub fn root(cwd: &Path) -> Option<String> {
     codex_git_utils::get_git_repo_root(cwd)
@@ -15,25 +18,6 @@ pub fn root(cwd: &Path) -> Option<String> {
         .unwrap_or(cwd)
         .to_str()
         .map(str::to_owned)
-}
-
-pub fn source(plugin: Option<&str>) -> String {
-    plugin.map_or_else(|| DIRECT.to_owned(), |id| format!("plugin:{id}"))
-}
-
-pub fn path(name: &str, plugin: Option<&str>) -> Vec<String> {
-    let mut parts = Vec::new();
-    if let Some(id) = plugin {
-        parts.extend(["plugins".to_string(), id.to_string()]);
-    }
-    parts.extend(["mcp_servers".to_string(), name.to_string()]);
-    parts
-}
-
-pub fn value<'a>(document: &'a toml::Value, parts: &[String]) -> Option<&'a toml::Value> {
-    parts
-        .iter()
-        .try_fold(document, |table, part| table.get(part.as_str()))
 }
 
 pub fn locked(layers: &ConfigLayerStack, parts: &[String]) -> bool {
@@ -64,30 +48,21 @@ pub(super) fn apply(
     else {
         return;
     };
-    for (owner, entries) in project {
-        let Some(entries) = entries.as_table() else {
-            continue;
-        };
-        for (name, setting) in entries {
-            let Some(enabled) = setting.as_bool() else {
-                continue;
-            };
-            let plugin = owner.strip_prefix("plugin:");
-            if locked(layers, &path(name, plugin)) {
-                continue;
-            }
-            if let Some(id) = plugin {
-                let item = plugins
-                    .plugins
-                    .entry(id.to_owned())
-                    .or_insert_with(empty_plugin);
-                item.mcp_servers.entry(name.clone()).or_default().enabled = Some(enabled);
-            } else if owner == DIRECT
-                && let Some(server) = servers.get_mut(name)
-                && !matches!(server.auth, McpServerAuth::EmaAuth)
-            {
-                server.enabled = enabled;
-            }
+    for setting in codex_mcp_routing::preferences::overrides(project, |parts| locked(layers, parts))
+    {
+        if let Some(id) = setting.plugin {
+            let item = plugins
+                .plugins
+                .entry(id.to_owned())
+                .or_insert_with(empty_plugin);
+            item.mcp_servers
+                .entry(setting.name.to_owned())
+                .or_default()
+                .enabled = Some(setting.enabled);
+        } else if let Some(server) = servers.get_mut(setting.name)
+            && !matches!(server.auth, McpServerAuth::EmaAuth)
+        {
+            server.enabled = setting.enabled;
         }
     }
 }
