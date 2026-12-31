@@ -61,6 +61,7 @@ readonly BUILD_ARGS=(
     -p codex-title-history
     -p codex-title-policy
     -p codex-tool-output-json
+    -p codex-tool-policy
     -p codex-transcript-format
     -p codex-turn-evidence
     -p codex-turn-recovery

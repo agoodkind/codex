@@ -3223,6 +3223,7 @@ dependencies = [
  "codex-thread-context-ids-test-support",
  "codex-thread-store",
  "codex-tool-call-id",
+ "codex-tool-policy",
  "codex-tools",
  "codex-turn-milestones",
  "codex-turn-stream",
@@ -5897,6 +5898,13 @@ version = "0.180.0"
 dependencies = [
  "serde_json",
  "unicode-width 0.2.1",
+]
+
+[[package]]
+name = "codex-tool-policy"
+version = "0.180.0"
+dependencies = [
+ "codex-protocol",
 ]
 
 [[package]]

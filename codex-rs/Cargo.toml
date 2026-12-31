@@ -77,6 +77,7 @@ members = [
     "title-history",
     "title-policy",
     "tool-output-json",
+    "tool-policy",
     "transcript-format",
     "turn-evidence",
     "turn-recovery",
@@ -314,6 +315,7 @@ codex-terminal-resume = { path = "terminal-resume" }
 codex-title-history = { path = "title-history" }
 codex-title-policy = { path = "title-policy" }
 codex-tool-output-json = { path = "tool-output-json" }
+codex-tool-policy = { path = "tool-policy" }
 codex-transcript-format = { path = "transcript-format" }
 codex-turn-evidence = { path = "turn-evidence" }
 codex-turn-recovery = { path = "turn-recovery" }
