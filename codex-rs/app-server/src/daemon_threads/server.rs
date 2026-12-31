@@ -153,12 +153,11 @@ fn tool_definitions() -> Vec<Tool> {
         ),
         (
             "send_message_to_thread",
-            "Send a follow-up prompt to an existing Codex task in the background. Set queueWhenBusy to true to queue the message for the next turn when the target task is busy. Omit model unless the user explicitly requests an override.",
+            "Send a message to an existing Codex chat. An active chat receives it during work. An idle chat starts a turn. Acceptance does not confirm that the model read it. Omit model unless the user explicitly requests an override.",
             json!({
                 "threadId": thread_id,
                 "prompt": prompt,
-                "model": {"type": "string", "minLength": 1},
-                "queueWhenBusy": {"type": "boolean"}
+                "model": {"type": "string", "minLength": 1}
             }),
             vec!["threadId", "prompt"],
             false,

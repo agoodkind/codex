@@ -765,6 +765,20 @@ impl ChatWidget {
     ) {
         self.restore_realtime_transcripts_before_turn(&notification.turn_id);
         match notification.item.payload {
+            ref item @ ThreadItemPayload::FunctionCallOutput { is_steer: true, .. }
+                if replay_kind.is_none() =>
+            {
+                if let Some(message) =
+                    crate::history_cell::DeliveredPromptCell::from_tool_output(item)
+                    && message.is_thread_message()
+                    && self
+                        .transcript
+                        .announced_messages
+                        .insert(item.id().to_owned())
+                {
+                    self.add_to_history(message);
+                }
+            }
             ThreadItemPayload::UserMessage {
                 content, client_id, ..
             } if replay_kind.is_none() => {

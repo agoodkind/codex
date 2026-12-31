@@ -339,7 +339,9 @@ pub(super) async fn record_pending_input(
                     kind,
                     is_steer,
                 });
-                sess.emit_turn_item_started(turn_context, &item).await;
+                if !super::chat_message::announced(&item) {
+                    sess.emit_turn_item_started(turn_context, &item).await;
+                }
                 sess.emit_turn_item_completed(turn_context, item).await;
             }
             sess.ensure_rollout_materialized(persist_context).await;

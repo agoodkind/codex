@@ -90,6 +90,7 @@ pub(super) mod tools; // [ag] Keep per-call controls outside the source text.
 
 #[derive(Clone, Copy, PartialEq)]
 enum DisclosureAnchor {
+    Chat,
     Outcome,
     Activity(usize),
     Block,
@@ -351,6 +352,10 @@ impl TextLayout {
         layout
     }
 
+    pub(super) fn with_chat_header(self, label: HyperlinkLine) -> Self {
+        self.with_control(Box::new(label), DisclosureAnchor::Chat)
+    }
+
     pub(super) fn with_group_header(self, label: HyperlinkLine, outcomes: bool) -> Self {
         if outcomes {
             self.with_control(Box::new(label), DisclosureAnchor::Outcome)
@@ -407,7 +412,7 @@ impl TextLayout {
             DisclosureAnchor::Activity(offset) => {
                 self.text.floor_char_boundary(offset.min(self.text.len()))
             }
-            DisclosureAnchor::Block | DisclosureAnchor::Outcome => 0,
+            DisclosureAnchor::Chat | DisclosureAnchor::Block | DisclosureAnchor::Outcome => 0,
             DisclosureAnchor::Turn => self.text.len(),
         };
         let mut control_row = self
@@ -416,9 +421,10 @@ impl TextLayout {
             .rposition(|row| row.source.end <= source_offset)
             .map_or(/*default*/ 0, |row| row + 1);
         let indent = match anchor {
-            DisclosureAnchor::Activity(_) | DisclosureAnchor::Outcome | DisclosureAnchor::Block => {
-                usize::from(disclosure_indent(self.width))
-            }
+            DisclosureAnchor::Activity(_)
+            | DisclosureAnchor::Chat
+            | DisclosureAnchor::Outcome
+            | DisclosureAnchor::Block => usize::from(disclosure_indent(self.width)),
             DisclosureAnchor::Turn => {
                 self.insert_presentation_row(
                     control_row,

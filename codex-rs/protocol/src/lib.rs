@@ -68,3 +68,6 @@ pub mod security_risk;
 pub mod shell_environment;
 pub mod turn_input;
 pub mod user_input;
+
+// [ag] Identify the other chat in a message.
+pub mod chat_relation;

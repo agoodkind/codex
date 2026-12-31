@@ -991,6 +991,9 @@ impl ChatWidget {
                 self.on_context_compaction_completed(&id, from_replay);
             }
             ThreadItemPayload::FunctionCallOutput { .. } => {
+                if self.transcript.announced_messages.remove(item.id()) && !from_replay {
+                    return;
+                }
                 if let Some(reaction) = history_cell::reactions::Reaction::from_item(&item) {
                     self.app_event_tx.send(AppEvent::ReactToPrompt(reaction));
                 } else if let Some(cell) =

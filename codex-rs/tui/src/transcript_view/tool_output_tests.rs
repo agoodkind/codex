@@ -62,7 +62,7 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
         Duration::ZERO,
         Ok(CallToolResult {
             content: vec![],
-            structured_content: Some(json!({"threadId":id})),
+            structured_content: Some(json!({"threadId":id,"targetChat":"Main chat"})),
             is_error: None,
             meta: None,
         }),
@@ -71,32 +71,37 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
         Arc::new(call("other")),
         Arc::new(sent),
         inbound("one", "**First reply**"),
-        inbound("two", "Second reply"),
+        inbound("two", "**Second reply**"),
     ];
     let mut view = TranscriptView::default();
-    let closed = parked_screen(&mut view, &cells, None);
-    assert!(closed.contains("▸ Sent a message to"), "{closed}");
+    let narrow = parked_screen(&mut view, &cells, None);
+    assert!(narrow.contains("Second reply"), "{narrow}");
+    let closed = turn_screen(&mut view, &cells);
+    assert!(closed.contains("(Main chat)"), "{closed}");
+    assert!(closed.contains("▸ Sent message to"), "{closed}");
     assert_eq!(
-        closed.matches("▸ Received a message from").count(),
+        closed.matches("▸ Received message from").count(),
         2,
         "{closed}"
     );
     assert!(
-        !closed.contains("reply") && !closed.contains("private outgoing"),
+        closed.contains("Second reply") && closed.contains("private outgoing"),
         "{closed}"
     );
     let row = closed
         .lines()
-        .position(|l| l.contains("Received a message"))
+        .position(|l| l.contains("Received message"))
         .unwrap() as u16;
     assert!(view.toggle_disclosure_at(&cells, 4, row));
     let opened = turn_screen(&mut view, &cells);
     assert!(
-        opened.contains("First reply") && !opened.contains("Second reply"),
+        opened.contains("First reply")
+            && !opened.contains("**First reply**")
+            && opened.contains("**Second reply**"),
         "{opened}"
     );
     assert!(view.toggle_disclosure_at(&cells, 4, row));
-    assert!(!turn_screen(&mut view, &cells).contains("First reply"));
+    assert!(turn_screen(&mut view, &cells).contains("**First reply**"));
 }
 
 #[test]

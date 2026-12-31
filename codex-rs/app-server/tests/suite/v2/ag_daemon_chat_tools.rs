@@ -195,7 +195,7 @@ async fn ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tool
             .get("properties")
             .and_then(serde_json::Value::as_object)
             .expect("send_message_to_thread properties");
-        assert!(send_props.contains_key("queueWhenBusy"));
+        assert!(!send_props.contains_key("queueWhenBusy"));
     }
 
     // Isolated dynamic-tools threads must not receive `codex_threads`.
@@ -270,7 +270,7 @@ async fn ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tool
 }
 
 #[tokio::test]
-async fn ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy() -> Result<()> {
+async fn ag_send_message_to_thread_prompts_for_approval_and_steers_when_busy() -> Result<()> {
     let target_started = Arc::new(Notify::new());
     let release_target = Arc::new(Notify::new());
     let delegated_received = Arc::new(Notify::new());
@@ -291,16 +291,18 @@ async fn ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy() -
         let source_calls = Arc::clone(&source_calls_srv);
         let done_sse = done_sse.clone();
         async move {
-            if body.contains("hold target busy") && !body.contains("follow up once idle") {
+            if body.contains("hold target busy") && !body.contains("follow up during work") {
                 target_started.notify_one();
                 release_target.notified().await;
                 return done_sse;
             }
-            if body.contains("follow up once idle") && body.contains("<codex_delegation>") {
+            if body.contains("follow up during work")
+                && body.contains("<source_chat>External chat</source_chat>")
+            {
                 delegated_received.notify_one();
                 return done_sse;
             }
-            if body.contains("send queued message")
+            if body.contains("send legacy message")
                 && source_calls.fetch_add(1, Ordering::SeqCst) == 0
             {
                 let target_id = target_id_slot.lock().unwrap().clone().expect("target id");
@@ -309,7 +311,7 @@ async fn ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy() -
                     "send_message_to_thread",
                     &json!({
                         "threadId": target_id,
-                        "prompt": "follow up once idle",
+                        "prompt": "follow up during work",
                         "queueWhenBusy": true
                     }),
                 );
@@ -335,40 +337,37 @@ async fn ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy() -
     let target = app.start_thread(ThreadStartParams::default()).await?.thread;
     *target_id_slot.lock().unwrap() = Some(target.id.clone());
 
-    // Start a busy turn on target and wait until its model request is in flight.
-    start_turn(&mut app, TurnStartParams {
-        thread_id: target.id.clone(),
-        input: vec![V2UserInput::Text {
-            text: "hold target busy".to_string(),
-            text_elements: Vec::new(),
-        }],
-        ..Default::default()
-    })
+    let active = start_turn(
+        &mut app,
+        TurnStartParams {
+            thread_id: target.id.clone(),
+            input: vec![V2UserInput::Text {
+                text: "hold target busy".to_string(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        },
+    )
     .await?;
     timeout(TEST_TIMEOUT, target_started.notified()).await?;
 
     // Ask source to send a message with queueWhenBusy: true.
-    start_turn(&mut app, TurnStartParams {
-        thread_id: source.id.clone(),
-        input: vec![V2UserInput::Text {
-            text: "send queued message".to_string(),
-            text_elements: Vec::new(),
-        }],
-        ..Default::default()
-    })
+    start_turn(
+        &mut app,
+        TurnStartParams {
+            thread_id: source.id.clone(),
+            input: vec![V2UserInput::Text {
+                text: "send legacy message".to_string(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        },
+    )
     .await?;
 
     // Source must pause for user approval via McpServerElicitationRequest on codex_threads.
-    let server_request = timeout(
-        TEST_TIMEOUT,
-        app.read_stream_until_request_message(),
-    )
-    .await??;
-    let ServerRequest::McpServerElicitationRequest {
-        request_id,
-        params,
-    } = server_request
-    else {
+    let server_request = timeout(TEST_TIMEOUT, app.read_stream_until_request_message()).await??;
+    let ServerRequest::McpServerElicitationRequest { request_id, params } = server_request else {
         anyhow::bail!("expected McpServerElicitationRequest, got {server_request:?}");
     };
     assert_eq!(params.server_name, "codex_threads");
@@ -385,22 +384,20 @@ async fn ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy() -
     )
     .await?;
 
-    // Source turn finishes while target is still busy, with the message queued on target.
+    // The recipient must see the message before the model finishes its first request.
     timeout(
         TEST_TIMEOUT,
-        app.read_stream_until_matching_notification("source turn completed", |notification| {
-            notification.method == "turn/completed"
-                && notification
-                    .params
-                    .as_ref()
-                    .and_then(|params| params.get("threadId"))
-                    .and_then(serde_json::Value::as_str)
-                    == Some(source.id.as_str())
+        app.read_stream_until_matching_notification("active chat message", |notification| {
+            notification.method == "item/started"
+                && notification.params.as_ref().is_some_and(|params| {
+                    params["threadId"] == target.id
+                        && params["turnId"] == active.turn.id
+                        && params["item"]["name"] == "send_message_to_thread"
+                })
         }),
     )
     .await??;
 
-    // Target's turn queue contains the delegated prompt and can be listed via thread/queue/list.
     let queue: ThreadQueueListResponse = app
         .request(|request_id| ClientRequest::ThreadQueueList {
             request_id,
@@ -411,9 +408,7 @@ async fn ag_send_message_to_thread_prompts_for_approval_and_queues_when_busy() -
             },
         })
         .await?;
-    assert_eq!(queue.data.len(), 1);
-
-    // Release target's first turn and confirm the queued delegation starts automatically as the next turn.
+    assert!(queue.data.is_empty());
     release_target.notify_one();
     timeout(TEST_TIMEOUT, delegated_received.notified()).await?;
     Ok(())

@@ -135,6 +135,8 @@ struct ForkArguments {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SendArguments {
+    #[serde(rename = "queueWhenBusy")]
+    _queue_when_busy: Option<bool>,
     thread_id: String,
     prompt: String,
     model: Option<String>,
@@ -850,8 +852,6 @@ async fn execute_inner(
                 return Err("model must not be empty".to_string());
             }
             validate_prompt(&arguments.prompt, MAX_INPUT_BYTES)?;
-            let prompt = delegated_prompt(&params.thread_id, &arguments.prompt);
-            validate_prompt(&prompt, MAX_DELEGATED_INPUT_BYTES)?;
             // The connection has one subscription per thread. Serialize this
             // resume through registration with other sends and saved-chat releases.
             let thread_id =
@@ -918,6 +918,33 @@ async fn execute_inner(
                 .await
             };
             let cyber_access_program = subscription.validate(validation).await?;
+            let source = read_thread(&handle, &params.thread_id).await?;
+            let sender_id =
+                ThreadId::from_string(&params.thread_id).map_err(|err| err.to_string())?;
+            AppServerSession::validate_thread_response(&source, sender_id)
+                .map_err(|err| err.to_string())?;
+            let side_parent = |thread: &Thread| {
+                if !matches!(&thread.thread_source, Some(codex_app_server_protocol::ThreadSource::Feature(name)) if name == crate::app_server_session::SIDE_CHAT_SOURCE)
+                {
+                    return None;
+                }
+                thread
+                    .attached_to_thread_id
+                    .as_deref()
+                    .or(thread.forked_from_id.as_deref())
+                    .and_then(|id| ThreadId::from_string(id).ok())
+            };
+            let (source_chat, target_chat) = codex_protocol::chat_relation::relationship(
+                sender_id,
+                side_parent(&source),
+                thread_id,
+                side_parent(&resumed.thread),
+            );
+            let prompt = delegated_prompt(&params.thread_id, &arguments.prompt).replace(
+                "  <input>",
+                &format!("  <source_chat>{source_chat}</source_chat>\n  <input>"),
+            );
+            validate_prompt(&prompt, MAX_DELEGATED_INPUT_BYTES)?;
             let registration = register_background_thread(
                 app_event_tx,
                 resumed.thread,
@@ -934,7 +961,9 @@ async fn execute_inner(
                 cyber_access_program,
             )
             .await?;
-            Ok(json!({"threadId": arguments.thread_id}))
+            Ok(
+                json!({"threadId": arguments.thread_id, "targetChat": target_chat, "accepted": true}),
+            )
         }
         "set_thread_title" => {
             let arguments: TitleArguments = parse_arguments(params.arguments)?;
@@ -1333,7 +1362,9 @@ fn delegated_prompt(source_thread_id: &str, prompt: &str) -> String {
 
 fn parse_delegated_prompt(prompt: &str) -> Option<(String, String)> {
     let delegation = prompt.strip_prefix("<codex_delegation>\n  <source_thread_id>")?;
-    let (source, delegated) = delegation.split_once("</source_thread_id>\n  <input>")?;
+    let (source, fields) = delegation.split_once("</source_thread_id>\n  ")?;
+    let (_, input) = codex_protocol::chat_relation::split_source_chat(fields);
+    let delegated = input.strip_prefix("<input>")?;
     let delegated = delegated.strip_suffix("</input>\n</codex_delegation>")?;
     let unescape = |value: &str| {
         value

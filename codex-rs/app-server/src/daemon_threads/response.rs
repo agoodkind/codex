@@ -147,7 +147,9 @@ pub(super) fn delegated_prompt(source_thread_id: &str, prompt: &str) -> String {
 
 fn parse_delegated_prompt(prompt: &str) -> Option<(String, String)> {
     let delegation = prompt.strip_prefix("<codex_delegation>\n  <source_thread_id>")?;
-    let (source, delegated) = delegation.split_once("</source_thread_id>\n  <input>")?;
+    let (source, fields) = delegation.split_once("</source_thread_id>\n  ")?;
+    let (_, input) = codex_protocol::chat_relation::split_source_chat(fields);
+    let delegated = input.strip_prefix("<input>")?;
     let delegated = delegated.strip_suffix("</input>\n</codex_delegation>")?;
     let unescape = |value: &str| {
         value

@@ -18,7 +18,10 @@ pub(super) fn display_rows(
         None
     };
     let label = fitted.as_ref().unwrap_or(label);
-    if anchor == DisclosureAnchor::Outcome && available > 2 && label.width() > available {
+    if matches!(anchor, DisclosureAnchor::Outcome | DisclosureAnchor::Chat)
+        && available > 2
+        && label.width() > available
+    {
         if collapsed {
             let short = compact_outcome(label, available);
             return vec![display_line(&short, anchor, indent, width)];
@@ -56,6 +59,8 @@ fn display_line(
     line.spans.insert(0, " ".repeat(indent).into());
     let line = if anchor == DisclosureAnchor::Block {
         line.red()
+    } else if anchor == DisclosureAnchor::Chat {
+        line
     } else {
         line.dim()
     };

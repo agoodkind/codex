@@ -321,6 +321,7 @@ pub(crate) mod session;
 // [ag] A terminal reaction can complete a model turn.
 pub(crate) mod reaction;
 // [ag] Preserve side chat history for standalone forks.
+mod chat_message; // [ag] Announce messages during active turns.
 pub(crate) mod side_chat;
 pub(crate) mod startup_prewarm;
 mod step_activation;

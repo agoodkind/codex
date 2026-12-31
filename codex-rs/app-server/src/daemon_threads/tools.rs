@@ -18,8 +18,6 @@ use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadTurnsListParams;
 use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnStatus;
-use codex_core::NotSubmittedReason;
-use codex_core::StartIfIdleSubmission;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -88,7 +86,9 @@ struct SendArguments {
     thread_id: String,
     prompt: String,
     model: Option<String>,
-    queue_when_busy: Option<bool>,
+    // Older clients still include this field. All chat messages use active delivery.
+    #[serde(rename = "queueWhenBusy")]
+    _queue_when_busy: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -469,8 +469,6 @@ async fn execute_inner(
                 return Err("model must not be empty".to_string());
             }
             validate_prompt(&arguments.prompt, MAX_INPUT_BYTES)?;
-            let prompt = response::delegated_prompt(&caller_id_str, &arguments.prompt);
-            validate_prompt(&prompt, MAX_DELEGATED_INPUT_BYTES)?;
             let target_id = ThreadId::from_string(&arguments.thread_id)
                 .map_err(|err| format!("invalid threadId: {err}"))?;
             let _permit = handles
@@ -485,60 +483,51 @@ async fn execute_inner(
             crate::request_processors::ensure_direct_input_allowed_for_daemon(target.as_ref())
                 .await
                 .map_err(|err| err.message)?;
+            let caller = handles
+                .thread_manager
+                .get_thread(caller_thread_id)
+                .await
+                .map_err(|err| err.to_string())?;
+            let side_parent = |config: &codex_core::ThreadConfigSnapshot| {
+                (config.thread_source.as_ref().map(|s| s.as_str())
+                    == Some(codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT))
+                .then_some(config.forked_from_thread_id)
+                .flatten()
+            };
+            let (source_chat, target_chat) = codex_protocol::chat_relation::relationship(
+                caller_thread_id,
+                side_parent(&caller.config_snapshot().await),
+                target_id,
+                side_parent(&target.config_snapshot().await),
+            );
+            let prompt = response::delegated_prompt(&caller_id_str, &arguments.prompt).replace(
+                "  <input>",
+                &format!("  <source_chat>{source_chat}</source_chat>\n  <input>"),
+            );
+            validate_prompt(&prompt, MAX_DELEGATED_INPUT_BYTES)?;
             let input = delegation_turn_input("send_message_to_thread", prompt);
-            let mut request = TurnInputRequest::new(input.clone());
+            let mut request = TurnInputRequest::new(input);
             if let Some(model) = arguments.model.clone() {
                 request = request.with_thread_settings(ThreadSettingsOverrides {
                     model: Some(model),
                     ..Default::default()
                 });
             }
-            if arguments.queue_when_busy == Some(true) {
-                match target.start_turn_if_idle(request).await {
-                    Ok(StartIfIdleSubmission::Started { turn_id, .. }) => Ok(json!({
-                        "threadId": target_id.to_string(),
-                        "queued": false,
-                        "turnId": turn_id
-                    })),
-                    Ok(StartIfIdleSubmission::NotSubmitted {
-                        reason: NotSubmittedReason::NotIdle | NotSubmittedReason::PendingTriggerTurn,
-                    }) => {
-                        if target.config_snapshot().await.ephemeral {
-                            return Err(
-                                "ephemeral tasks do not support queueing messages while busy"
-                                    .to_string(),
-                            );
-                        }
-                        let queue = handles.queue_service.as_deref().ok_or_else(|| {
-                            "message queue is unavailable on this daemon".to_string()
-                        })?;
-                        let queued = queue
-                            .enqueue_delegated_item(target_id, input, arguments.model)
-                            .await
-                            .map_err(|err| err.to_string())?;
-                        Ok(json!({
-                            "threadId": target_id.to_string(),
-                            "queued": true,
-                            "queuedSubmissionId": queued.id
-                        }))
-                    }
-                    Ok(StartIfIdleSubmission::NotSubmitted { reason }) => Err(format!(
-                        "Could not deliver message to thread {target_id}: {reason:?}"
-                    )),
-                    Err(err) => Err(err.to_string()),
-                }
-            } else {
-                match target.start_or_steer_turn(request).await {
-                    Ok(
-                        TurnInputSubmission::Started { .. }
-                        | TurnInputSubmission::Steered { .. }
-                        | TurnInputSubmission::Accepted,
-                    ) => Ok(json!({"threadId": target_id.to_string()})),
-                    Ok(TurnInputSubmission::NotSubmitted { reason }) => Err(format!(
-                        "Could not deliver message to thread {target_id}: {reason:?}"
-                    )),
-                    Err(err) => Err(err.to_string()),
-                }
+            match target.start_or_steer_turn(request).await {
+                Ok(
+                    TurnInputSubmission::Started { turn_id, .. }
+                    | TurnInputSubmission::Steered { turn_id, .. },
+                ) => Ok(json!({
+                    "threadId": target_id.to_string(), "turnId": turn_id,
+                    "queued": false, "accepted": true, "targetChat": target_chat
+                })),
+                Ok(TurnInputSubmission::Accepted) => Ok(json!({
+                    "threadId": target_id.to_string(), "accepted": true, "targetChat": target_chat
+                })),
+                Ok(TurnInputSubmission::NotSubmitted { reason }) => Err(format!(
+                    "Could not deliver message to thread {target_id}: {reason:?}"
+                )),
+                Err(err) => Err(err.to_string()),
             }
         }
         "set_thread_title" => {

@@ -23,7 +23,6 @@ use codex_extension_api::McpServerContributor;
 use codex_extension_api::SessionIsolation;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::SessionSource;
-use codex_queue_extension::QueuedItemService;
 
 use crate::outgoing_message::OutgoingMessageSender;
 use crate::request_processors::ThreadRequestProcessor;
@@ -77,7 +76,6 @@ pub(crate) struct DaemonThreadsHandles {
     pub(crate) thread_processor: ThreadRequestProcessor,
     pub(crate) thread_watch_manager: ThreadWatchManager,
     pub(crate) outgoing: Arc<OutgoingMessageSender>,
-    pub(crate) queue_service: Option<Arc<QueuedItemService>>,
     pub(crate) turn_admission: TurnAdmission,
 }
 

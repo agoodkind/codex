@@ -60,7 +60,7 @@ fn mcp_auth_status_label(status: McpAuthStatus) -> &'static str {
 }
 #[derive(Debug)]
 pub(crate) struct McpToolCallCell {
-    message_heading: Option<String>, // [ag] Resolve names outside the render loop.
+    message_heading: Option<super::thread_message::Message>, // [ag] Resolve names outside the render loop.
     call_id: String,
     invocation: McpInvocation,
     progress: Option<String>,
@@ -409,7 +409,7 @@ impl HistoryCell for McpToolCallCell {
 
     fn tool_call_labels(&self) -> Vec<String> {
         if let Some(heading) = &self.message_heading {
-            return vec![heading.clone()];
+            return vec![heading.heading()];
         }
         let verb = match self.success() {
             Some(true) => "Called",
@@ -449,6 +449,12 @@ impl HistoryCell for McpToolCallCell {
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        if let Some(message) = self.chat_message() {
+            return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
+                &message.lines(),
+                crate::wrapping::RtOptions::new(usize::from(width.max(1))),
+            );
+        }
         self.render_hyperlink_lines(width, McpToolCallRenderMode::Display)
     }
 

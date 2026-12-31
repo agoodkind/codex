@@ -1,4 +1,5 @@
 use super::McpToolCallCell;
+use crate::history_cell::thread_message::Message;
 use serde_json::Value;
 
 impl McpToolCallCell {
@@ -6,7 +7,11 @@ impl McpToolCallCell {
         self.message_heading.is_some()
     }
 
-    pub(super) fn message_label(&self) -> Option<String> {
+    pub(crate) fn chat_message(&self) -> Option<&Message> {
+        self.message_heading.as_ref()
+    }
+
+    pub(super) fn message_label(&self) -> Option<Message> {
         let inv = &self.invocation;
         if !matches!(
             inv.server.as_str(),
@@ -17,9 +22,22 @@ impl McpToolCallCell {
         }
         let id = inv.arguments.as_ref()?.get("threadId")?.as_str()?;
         let peer = super::super::thread_message::peer(id)?;
+        let mut message = Message {
+            id: codex_protocol::ThreadId::from_string(id).ok()?,
+            action: "Sending message to",
+            label: peer,
+            body: inv.arguments.as_ref()?.get("prompt")?.as_str()?.to_owned(),
+        };
         match self.success() {
-            None => Some(format!("Sending a message to {peer}")),
-            Some(false) => Some(format!("Failed to send a message to {peer}")),
+            None => (),
+            Some(false) => {
+                message.action = "Failed to send message to";
+                let error = match self.result.as_ref()? {
+                    Err(error) => error.as_str(),
+                    Ok(result) => result.content.first()?.text()?,
+                };
+                message.body = format!("{error}\n\n{}", message.body);
+            }
             Some(true) => {
                 let result = self.result.as_ref()?.as_ref().ok()?;
                 let text;
@@ -32,13 +50,19 @@ impl McpToolCallCell {
                 if receipt.get("threadId")?.as_str()? != id {
                     return None;
                 }
-                match receipt.get("queued") {
-                    Some(Value::Bool(true)) => Some(format!("Sent a message to {peer} (queued)")),
-                    Some(Value::Bool(false)) | None => Some(format!("Sent a message to {peer}")),
-                    _ => None,
+                if let Some(role @ ("Main chat" | "Side chat" | "External chat")) =
+                    receipt.get("targetChat").and_then(Value::as_str)
+                {
+                    message.label.push_str(&format!(" ({role})"));
                 }
+                message.action = match receipt.get("queued") {
+                    Some(Value::Bool(true)) => "Queued message for",
+                    Some(Value::Bool(false)) | None => "Sent message to",
+                    _ => return None,
+                };
             }
         }
+        Some(message)
     }
 }
 
@@ -71,15 +95,11 @@ mod tests {
         let peer = super::super::super::thread_message::peer(&id).unwrap();
         assert_eq!(
             cell.tool_call_labels(),
-            [format!("Sending a message to {peer}")]
+            [format!("Sending message to {peer}")]
         );
         for (target, queued, expected) in [
-            (
-                id.clone(),
-                true,
-                format!("Sent a message to {peer} (queued)"),
-            ),
-            (id.clone(), false, format!("Sent a message to {peer}")),
+            (id.clone(), true, format!("Queued message for {peer}")),
+            (id.clone(), false, format!("Sent message to {peer}")),
             (
                 ThreadId::new().to_string(),
                 false,
@@ -101,7 +121,7 @@ mod tests {
         cell.complete(Duration::ZERO, Err("failed".into()));
         assert_eq!(
             cell.tool_call_labels(),
-            [format!("Failed to send a message to {peer}")]
+            [format!("Failed to send message to {peer}")]
         );
         assert!(!make("unrelated").is_thread_message());
     }
