@@ -6,6 +6,8 @@
 
 use super::*;
 
+mod policy_notice; // [ag] Check model support before suggesting enrollment.
+
 const LEGACY_SAFETY_ACCESS_BLOCK_PREFIX: &str =
     "Invalid prompt: we've limited access to this content for safety reasons.";
 const BIO_POLICY_SAFETY_ACCESS_BLOCK_PREFIX: &str =
@@ -489,17 +491,18 @@ impl ChatWidget {
 
     pub(crate) fn cyber_policy_notice(&self) -> crate::daybreak::Notice {
         if !self.daybreak_account_eligible() || self.side_conversation_active() {
-            return crate::daybreak::Notice::Apply;
+            return self.catalog_policy_notice(crate::daybreak::Notice::Apply);
         }
         let can_switch_model = !self.model_catalog.provider_may_have_changed()
             && !self.restrict_model_picker_to_luna_reserve();
         let model = self.selected_model();
-        crate::daybreak::notice_for_setting(
+        let notice = crate::daybreak::notice_for_setting(
             self.model_catalog.models(),
             &model,
             self.daybreak_enabled_for_model(&model),
             can_switch_model,
-        )
+        );
+        self.catalog_policy_notice(notice)
     }
 
     pub(super) fn daybreak_refusal_action(
@@ -531,7 +534,7 @@ impl ChatWidget {
                     }),
                 )
             }
-            Notice::Apply | Notice::Astra | Notice::Enabled => return None,
+            Notice::Apply | Notice::Astra | Notice::Unavailable | Notice::Enabled => return None,
         };
         Some(SelectionItem {
             name,
@@ -551,7 +554,7 @@ impl ChatWidget {
         };
         self.input_queue.submit_pending_steers_after_interrupt = false;
         self.finalize_turn();
-        self.add_to_history(history_cell::new_cyber_policy_error_event(notice));
+        self.show_policy_notice(notice);
         if !self.thread_usage.replaying_turn_completion
             && !self.blocks_direct_input
             && let Some(action) = action

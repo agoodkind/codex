@@ -335,6 +335,20 @@ model = "work-coder"
 
 Suggestions use **work-fast** here. Titles use **work-coder**. Select **Use shared model** to remove an individual override. Each model picker also accepts an unlisted model ID. When only a provider is set, Codex uses the chat’s model ID on that provider.
 
+## Continue independent tasks after a cybersecurity refusal
+
+If OpenAI stops a user turn for cybersecurity reasons, the terminal keeps the refusal visible. In a saved local chat, the server starts one follow-up when the thread is idle. The model must skip the refused task, dependent work, and anything it cannot separate from the refusal. If it cannot identify a separate task, it must stop without calling tools.
+
+The follow-up keeps the original model and cyber access settings. An update does not reset the limit. A newer turn, an interrupt, or a pending approval takes priority.
+
+## Report a possible cybersecurity false positive
+
+When the model catalog rules out Daybreak for the selected model, Codex explains the limitation or offers an eligible model switch. Applying for access cannot enable Daybreak on an unsupported model.
+
+1. Enter `/feedback` in the affected chat if feedback is available.
+2. Select **safety check** and explain the task.
+3. Review the sharing options before submitting feedback.
+
 ## Edit a running goal
 
 With Goals enabled, enter `/goal Investigate the failing tests` to save the objective and start work with the current model. Enter `/goal` to see the objective, status, and usage.
@@ -842,6 +856,10 @@ Peak process RSS shows how much physical memory a single process under Cargo use
 Each target uploads Cargo timing reports and logs compiler cache statistics.
 
 ## Rust test index
+
+The [cybersecurity notice test](../codex-rs/tui/src/chatwidget/tests/policy_notice.rs) checks model support, feedback settings, and history replay.
+
+The [Codex app server test](../codex-rs/app-server/tests/suite/v2/safety_check_downgrade/independent_work.rs) asks for a VM transfer test and a separate README summary. A mock OpenAI Responses API returns a cybersecurity refusal twice. The test compares the requests to verify that Codex keeps the original instructions and model. The [turn history test](../codex-rs/app-server/src/request_processors/thread_lifecycle/independent_work/tests.rs) checks that an update cannot trigger a second follow-up.
 
 Each row maps a fork behavior to the `ag_` Rust unit tests that verify it.
 

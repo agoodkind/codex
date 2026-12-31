@@ -200,6 +200,10 @@ pub(crate) fn new_cyber_policy_error_event(
             "This model doesn’t support Daybreak Blue. You can switch models for authorized security work. Some limits still apply.",
             &[("Learn more", SAFETY_ACCESS_BLOCK_LEARN_MORE_URL)],
         ),
+        Notice::Unavailable => (
+            "This model does not support Daybreak.",
+            &[("Learn more", SAFETY_ACCESS_BLOCK_LEARN_MORE_URL)],
+        ),
         Notice::Astra => (
             "Daybreak isn’t available for Astra. Some cybersecurity requests may still be limited.",
             &[(

@@ -314,6 +314,7 @@ mod sparkle_submission_tests;
 #[path = "tests/startup_submission_tests.rs"]
 mod startup_submission_tests;
 mod status_and_layout;
+mod policy_notice; // [ag] Verify guidance when enrollment cannot enable the selected model.
 mod status_command_tests;
 #[path = "tests/status_surface_command_tests.rs"]
 mod status_surface_command_tests;

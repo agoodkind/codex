@@ -64,6 +64,7 @@ pub(crate) fn program_for_turn(
 pub(crate) enum Notice {
     Apply,
     Astra,
+    Unavailable, // [ag] The catalog explicitly excludes this model.
     Disabled,
     Enabled,
     SwitchModel(String),

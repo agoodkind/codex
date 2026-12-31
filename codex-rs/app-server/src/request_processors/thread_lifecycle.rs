@@ -23,6 +23,8 @@ use std::borrow::Cow;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+mod independent_work; // [ag] Keep the original terminal error visible before starting separate work.
+
 #[cfg(test)]
 #[path = "thread_listener_shutdown_tests.rs"]
 mod listener_shutdown_tests;
@@ -653,16 +655,22 @@ async fn start_listener(
                     } else {
                         None
                     };
+                    let follow_up = independent_work::candidate(
+                        &event.msg, &thread_state, &outgoing_for_task, conversation_id,
+                    ).await;
                     apply_bespoke_event_handling(
                         event,
                         conversation_id,
                         conversation.clone(),
                         thread_manager.clone(),
-                        thread_outgoing,
+                        thread_outgoing.clone(),
                         thread_state.clone(),
                         thread_watch_manager.clone(),
                     )
                     .await;
+                    if let Some(done) = follow_up {
+                        independent_work::start(&conversation, done, &thread_outgoing).await;
+                    }
                     if is_shutdown_complete {
                         break true;
                     }
