@@ -34,6 +34,8 @@ readonly BUILD_ARGS=(
     -p codex-handoff-policy
     -p codex-image-preview
     -p codex-input-dispatch
+    -p codex-mcp-commands
+    -p codex-mcp-routing
     -p codex-offline-input
     -p codex-pane-policy
     -p codex-prompt-suggestions

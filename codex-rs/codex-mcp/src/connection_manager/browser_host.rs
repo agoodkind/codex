@@ -14,7 +14,13 @@ use anyhow::ensure;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use codex_config::McpServerConfig;
+use codex_config::McpServerEnvVar;
 use codex_config::McpServerTransportConfig;
+use codex_mcp_routing::desktop;
+use codex_mcp_routing::desktop::DesktopTool;
+use codex_mcp_routing::desktop::Registration;
+use codex_mcp_routing::desktop::Reuse;
+use codex_mcp_routing::desktop::Source;
 use codex_protocol::launch_environment::EnvironmentSnapshot;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_rmcp_client::InProcessTransportFactory;
@@ -43,96 +49,45 @@ use tokio::io::DuplexStream;
 use tokio::process::Command;
 use tokio::sync::OnceCell;
 
-const NODE_SERVER: &str = "node_repl";
-const BUNDLED_COMMAND: &str = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl";
-const SKY_CLIENT: &str = "computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient";
-const HISTORY_LAUNCHER: &str = "./bin/computer-use-client-launcher";
 const PROCESS_HANDLE: &str = "desktop-tool";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DesktopTool {
-    Node,
-    ComputerUse,
-    ComputerHistory,
-}
-
-impl DesktopTool {
-    pub(super) fn identify(
-        key: &McpServerKey,
-        source: &McpServerSource,
-        config: &McpServerConfig,
-        home: &Path,
-    ) -> Option<Self> {
-        let McpServerTransportConfig::Stdio {
-            command,
-            args,
-            env,
-            env_vars,
-            cwd,
-            ..
-        } = &config.transport
-        else {
-            return None;
-        };
-        if !config.is_local_environment() {
-            return None;
-        }
-        let cwd = cwd.as_ref().map(|value| Path::new(value.as_str()));
-        match (key.name(), source) {
-            (NODE_SERVER, McpServerSource::Config)
-                if command == BUNDLED_COMMAND
-                    && args.is_empty()
-                    && cwd.is_none()
-                    && env
-                        .as_ref()?
-                        .get("BROWSER_USE_AVAILABLE_BACKENDS")?
-                        .split(',')
-                        .any(|name| name.trim() == "chrome") =>
-            {
-                Some(Self::Node)
-            }
-            ("computer-use", McpServerSource::Config)
-                if Path::new(command) == home.join(SKY_CLIENT)
-                    && args == &["mcp"]
-                    && cwd.is_none_or(|path| path == Path::new("."))
-                    && env.as_ref().is_none_or(HashMap::is_empty)
-                    && env_vars.is_empty() =>
-            {
-                Some(Self::ComputerUse)
-            }
-            (
-                "computer-history",
-                McpServerSource::Plugin(plugin) | McpServerSource::SelectedPlugin(plugin),
-            ) if plugin.plugin_id() == "computer-history@openai-bundled"
-                && command == HISTORY_LAUNCHER
-                && args == &["computer-history", "mcp"]
-                && cwd?.parent()? == home.join("plugins/cache/openai-bundled/computer-history")
-                && env.as_ref().is_none_or(HashMap::is_empty)
-                && env_vars.iter().all(|var| var.name() == "CODEX_HOME") =>
-            {
-                Some(Self::ComputerHistory)
-            }
-            _ => None,
-        }
+pub(super) fn identify(
+    key: &McpServerKey,
+    source: &McpServerSource,
+    config: &McpServerConfig,
+    home: &Path,
+) -> Option<DesktopTool> {
+    let McpServerTransportConfig::Stdio {
+        command,
+        args,
+        env,
+        env_vars,
+        cwd,
+        ..
+    } = &config.transport
+    else {
+        return None;
+    };
+    if !config.is_local_environment() {
+        return None;
     }
-
-    // Build the command from fixed values. The history plugin's shell script
-    // normally starts this client with the computer-history subcommand.
-    fn executable(self, home: &Path) -> (PathBuf, &'static str, &'static [&'static str]) {
-        match self {
-            Self::Node => (PathBuf::from(BUNDLED_COMMAND), "node_repl", &[]),
-            Self::ComputerUse => (
-                home.join(SKY_CLIENT),
-                "com.openai.sky.CUAService.cli",
-                &["mcp"],
-            ),
-            Self::ComputerHistory => (
-                home.join(SKY_CLIENT),
-                "com.openai.sky.CUAService.cli",
-                &["computer-history", "mcp"],
-            ),
+    let cwd = cwd.as_ref().map(|value| Path::new(value.as_str()));
+    let source = match source {
+        McpServerSource::Config => Source::Config,
+        McpServerSource::Plugin(plugin) | McpServerSource::SelectedPlugin(plugin) => {
+            Source::Plugin(plugin.plugin_id())
         }
+        McpServerSource::Compatibility { .. } | McpServerSource::Extension { .. } => return None,
+    };
+    Registration {
+        name: key.name(),
+        source,
+        command,
+        args,
+        cwd,
+        env: env.as_ref(),
     }
+    .identify(home, env_vars.iter().map(McpServerEnvVar::name))
 }
 
 pub(super) fn reuse(
@@ -158,13 +113,15 @@ pub(super) fn reuse(
             && old_config.permission_profile_for_server(key)
                 == config.permission_profile_for_server(key)
         {
-            if retry_only {
-                // HTTP retries skip local servers.
-                hosts.insert(key.clone(), old.clone());
-            } else if let Some(host) = hosts.get_mut(key)
-                && host.tool == old.tool
-            {
-                host.session = Arc::clone(&old.session);
+            let current = hosts.get_mut(key);
+            let reuse =
+                desktop::reuse(old.tool, current.as_ref().map(|host| host.tool), retry_only);
+            match (reuse, current) {
+                (Reuse::Host, _) => {
+                    hosts.insert(key.clone(), old.clone());
+                }
+                (Reuse::Session, Some(host)) => host.session = Arc::clone(&old.session),
+                _ => {}
             }
         }
     }

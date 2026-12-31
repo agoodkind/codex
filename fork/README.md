@@ -1111,6 +1111,8 @@ Fork Rust tests:
 | [Terminal selection](../codex-rs/tui/src/app_server_session.rs) | `ag_prompt_hook_context_only_sends_user_selected_local_values` |
 | [Prompt context](../codex-rs/core/src/session/turn_input_tests.rs) | `ag_prompt_hook_context_stays_with_the_live_input` |
 | [MCP refresh](../codex-rs/codex-mcp/src/runtime.rs) | `ag_refresh_mcp_only_for_effective_launch_changes` |
+| [MCP commands](../codex-rs/mcp-commands/src/tests.rs) | The tests cover skill visibility, prompt arguments and message ordering. |
+| [MCP routing](../codex-rs/mcp-routing/src/tests.rs) | The tests check registration changes, local launch settings and project overrides. |
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |

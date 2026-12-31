@@ -3200,6 +3200,7 @@ dependencies = [
  "codex-login",
  "codex-mcp",
  "codex-mcp-extension",
+ "codex-mcp-routing",
  "codex-memories-read",
  "codex-message-board",
  "codex-message-board-mcp",
@@ -4466,6 +4467,8 @@ dependencies = [
  "codex-features",
  "codex-http-client",
  "codex-login",
+ "codex-mcp-commands",
+ "codex-mcp-routing",
  "codex-model-provider",
  "codex-network-proxy",
  "codex-otel",
@@ -4491,7 +4494,6 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
- "serde_yaml",
  "sha1 0.10.6",
  "sha2 0.10.9",
  "tempfile",
@@ -4504,6 +4506,16 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "codex-mcp-commands"
+version = "0.180.0"
+dependencies = [
+ "anyhow",
+ "rmcp",
+ "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]
@@ -4537,6 +4549,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "wiremock",
+]
+
+[[package]]
+name = "codex-mcp-routing"
+version = "0.180.0"
+dependencies = [
+ "toml 0.9.11+spec-1.1.0",
 ]
 
 [[package]]

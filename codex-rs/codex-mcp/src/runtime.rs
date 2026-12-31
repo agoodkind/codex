@@ -487,23 +487,6 @@ impl McpRuntime {
         }
     }
 
-    // [ag] Keep other sessions' shared leases and existing calls alive.
-    pub async fn reconnect_selected(&self, keys: &[McpServerKey]) -> anyhow::Result<()> {
-        let current = self.current.load_full();
-        let input = current
-            .startup_input
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("MCP startup has not finished"))?;
-        for key in keys {
-            anyhow::ensure!(
-                input.mcp_servers.contains_key(key),
-                "Server {key} is not active"
-            );
-        }
-        self.publish_selected(input.clone(), true, keys).await;
-        Ok(())
-    }
-
     async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {
         self.publish_selected(input, reuse_previous, &[]).await;
     }
