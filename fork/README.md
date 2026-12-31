@@ -434,7 +434,17 @@ Press **Ctrl+R** to search the same prompts. Neither shortcut shows prompts from
 
 ## Read command results in chat
 
-In full-screen chat, Codex shows up to two command results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, ran 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately. Expand the group to see every result, label name, check total, command, and output.
+In full-screen chat, Codex shows up to two results in a group heading. For example, **Added label to acme/widgets#42, checked acme/widgets#42, ran 6 tools** counts six additional calls. When a single command returns more than two results, Codex counts the additional results separately.
+
+Open a group to see the command count and each action. Open an action to see the original command. Open the command to read its output. Codex omits the last arrow when a successful command prints nothing or repeats the action label, including quotes around a branch name. Extra lines and errors remain available.
+
+When a command fails without a more specific result, Codex shows what it tried to do and the exit code. For example, **Tried to view missing-demo-file.txt at HEAD (exit 128)** means Git could not read that file at the current commit. Open the command to read Git's error.
+
+Some commands use nonzero exit codes for ordinary results. Codex distinguishes empty searches, pending pull request checks, missing pull requests, ancestry checks and file differences from execution errors. When a diagnostic identifies a cause, the heading can include a short reason such as **path not found** or **permission denied**.
+
+When two lookups share a verb, Codex can show it once. For example, **Viewed tags and releases for terrakube-io/terrakube** identifies the repository once. When the commands specify different repositories, the heading shows both.
+
+Codex combines related actions in the heading. For example, when Git creates a detached worktree, creates a branch there and switches to it, the heading shows the worktree and its new branch together. Opening the group reveals all three commands.
 
 | Operation | Example heading |
 | --- | --- |
@@ -445,6 +455,10 @@ In full-screen chat, Codex shows up to two command results in a group heading. F
 | Merge | Merged **origin/main** into **feature/login** |
 | Rebase | Rebased **feature/login** from **develop** onto **main** |
 | Branch or worktree change | Created worktree **widgets** for branch **feature/login** |
+| Git file lookup | Read **.github/renovate.json** at **HEAD** |
+| GitHub release lookup | Viewed releases for **terrakube-io/terrakube** |
+| Rex capture | Read terminal output |
+| File copy | Copied **before.json** to **after.json** |
 | Pull request edit | Added label to **acme/widgets#42** |
 | Two pull request edits | Updated the descriptions of **acme/widgets#42** and **#43**, ran 6 tools |
 | Pull request lookup | Viewed **acme/widgets#42** |
@@ -1041,6 +1055,7 @@ Fork Rust tests:
 | [Answers above proposed plans](../codex-rs/tui/src/transcript_view_tests.rs) | `ag_collapsed_plan_keeps_the_answer_above_it` |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
+| [Command details](../codex-rs/tui/src/transcript_view/outcome_tests/activity.rs) | Tests check worktree paths, separate command and output controls, and repeated confirmations. |
 | [GitHub push links](../codex-rs/tui/src/transcript_view/push_links/tests.rs) | Tests cover branch matching, login selection, shared requests, cache expiration, rate limits, and offline replay. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt from a tool call as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |

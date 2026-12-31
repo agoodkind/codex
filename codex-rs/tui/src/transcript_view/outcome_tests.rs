@@ -1,3 +1,5 @@
+#[path = "outcome_tests/activity.rs"]
+mod activity;
 use super::*;
 use crate::exec_cell::CommandOutput;
 use crate::exec_cell::new_active_exec_command;
@@ -156,6 +158,10 @@ fn ag_grouped_pr_edits_keep_distinct_links_and_original_tool_counts() {
             .unwrap()
             .y;
         assert!(chat.toggle_disclosure_at(&cells, 4, row));
+        for offset in [2, 1] {
+            let _ = render(&mut chat, &cells, 140, 20);
+            assert!(chat.toggle_disclosure_at(&cells, 6, row + offset));
+        }
         let details = strip_osc8(&text(&render(&mut chat, &cells, 140, 20)));
         assert!(
             details.contains("gh pr edit 42") && details.contains("gh pr edit 43"),
@@ -314,8 +320,14 @@ fn ag_wrapped_edit_keeps_the_link_and_expands_the_original_command() {
             .expect("PR link");
         if width == 38 {
             assert!(view.toggle_disclosure_at(&cells, 4, link.y));
+            let expanded = text(&render(&mut view, &cells, width, 14));
+            let row = expanded
+                .lines()
+                .position(|line| line.contains("▸ Updated"))
+                .expect("edit label");
+            assert!(view.toggle_disclosure_at(&cells, 6, row as u16));
             assert!(text(&render(&mut view, &cells, width, 14)).contains("gh pr edit 42"));
-            assert!(view.toggle_disclosure_at(&cells, 4, link.y));
+            assert!(view.toggle_disclosure_at(&cells, 4, row as u16 - 1));
         }
     }
 }
@@ -623,7 +635,7 @@ fn ag_two_inline_results_count_remaining_calls_and_expand_all_details() {
         .expect("linked review");
     assert!(chat.toggle_disclosure_at(&cells, 4, point.y));
     let expanded = heading_text(&strip_osc8(&text(&render(&mut chat, &cells, 120, 20))));
-    assert!(expanded.contains("Added label documentation to PR acme/nug#23, checked PR acme/nug#23 (2 passed), workflow Checks completed successfully on branch main"),"{expanded}");
+    assert!(expanded.contains("Ran 8 commands ▸ Added label documentation to PR acme/nug#23 ▸ Checked PR acme/nug#23 (2 passed) ▸ Workflow Checks completed successfully on branch main"),"{expanded}");
 }
 
 #[test]

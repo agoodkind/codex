@@ -156,6 +156,14 @@ impl ToolGroup {
 
     fn render_header(&self, arrow: &str, numbers_only: bool) -> HyperlinkLine {
         let mut line = HyperlinkLine::from(format!("{arrow} "));
+        if arrow == "▾"
+            && self.call_count > 1
+            && self.declined == 0
+            && self.explored + self.ran == self.call_count
+        {
+            line.push_span(format!("Ran {} commands", self.call_count).into(), None);
+            return line;
+        }
         if self.call_count == 1 && self.summary.outcomes.is_empty() {
             line.push_span(self.remaining().into(), None);
             return line;
@@ -190,6 +198,10 @@ impl ToolGroup {
         let mut calls_shown = grouped;
         let mut extra_results = 0;
         for results in self.summary.outcomes.iter().rev().skip(grouped) {
+            if results.is_empty() {
+                calls_shown += 1;
+                continue;
+            }
             let mut visible = false;
             let mut omitted = 0;
             for op in results {
@@ -223,7 +235,7 @@ impl ToolGroup {
                     if op.verb.is_empty() {
                         String::new()
                     } else {
-                        format!("{} ", op.verb)
+                        format!("{}{}", op.verb, if op.parts.is_empty() { "" } else { " " })
                     },
                 );
                 for part in &op.parts {

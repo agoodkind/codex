@@ -1929,6 +1929,12 @@ fn hiding_a_read_match_preserves_an_open_command() {
         view.handle_key(key.into(), &cells);
         turn_screen(&mut view, &cells);
     }
+    let commands = turn_screen(&mut view, &cells);
+    let row = commands
+        .lines()
+        .position(|line| line.contains("▸ just test"))
+        .expect("command control");
+    assert!(view.toggle_disclosure_at(&cells, 8, row as u16));
     let opened = turn_screen(&mut view, &cells);
     assert!(opened.contains("tests passed"), "{opened}");
     view.begin_search();

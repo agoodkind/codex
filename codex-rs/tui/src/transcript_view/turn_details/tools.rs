@@ -13,6 +13,11 @@ pub(super) fn additional_ids(ids: &[String], start: usize, count: usize) -> Vec<
 pub(super) fn uses_details(cell: &dyn HistoryCell) -> bool {
     cell.as_any().downcast_ref::<ExecCell>().is_none_or(|exec| {
         exec.is_exploring_cell()
+            || exec.iter_calls().any(|call| {
+                call.output
+                    .as_ref()
+                    .is_some_and(|o| o.activity.label.get().is_some())
+            })
             || exec
                 .iter_calls()
                 .any(crate::exec_cell::ExecCall::is_unified_exec_interaction)
@@ -78,6 +83,24 @@ impl TurnRow {
                 opened.contains(key)
             };
             let arrow = if open { "▾" } else { "▸" };
+            let shell = cell
+                .as_any()
+                .downcast_ref::<ExecCell>()
+                .and_then(|exec| {
+                    exec.iter_calls()
+                        .filter(|c| !c.is_user_shell_command())
+                        .nth(index)
+                })
+                .filter(|c| {
+                    !c.is_unified_exec_interaction()
+                        && c.output.as_ref().is_none_or(|o| o.exit_code.is_some())
+                });
+            let label = shell
+                .and_then(|c| c.output.as_ref())
+                .and_then(|o| o.activity.label.get())
+                .cloned()
+                .unwrap_or(label);
+            let title = label.clone();
             let label = format!("{arrow} {}", label.replace(char::is_control, " "));
             if index != 0 {
                 body.control(key.clone(), label);
@@ -91,6 +114,33 @@ impl TurnRow {
             }
             let input_id = format!("input:{key}");
             let show_input = opened.contains(&input_id);
+            if let Some(call) = shell {
+                let raw = crate::exec_command::strip_bash_lc_and_escape(&call.command);
+                let hidden = call.duration.is_some()
+                    && call.output.as_ref().is_some_and(|o| {
+                        o.exit_code == Some(0)
+                            && *o.activity.redundant.get_or_init(|| {
+                                command_results::redundant(&title, o.aggregated_output())
+                            })
+                    });
+                if hidden {
+                    body.append(
+                        crate::history_cell::tool_lines(&raw, body_width),
+                        bidi_layout,
+                    );
+                    continue;
+                }
+                let arrow = if show_input { "▾" } else { "▸" };
+                let mut lines =
+                    crate::history_cell::tool_lines(&raw, body_width.saturating_sub(2)).into_iter();
+                let command = lines.next().map(|l| l.line.to_string()).unwrap_or_default();
+                body.control(input_id, format!("{arrow} {command}"));
+                body.append(lines.collect(), bidi_layout);
+                if show_input && let Some(details) = cell.tool_details(index, body_width, false) {
+                    body.append(details.output, bidi_layout)
+                }
+                continue;
+            }
             let Some(details) = cell.tool_details(index, body_width, show_input) else {
                 body.append(
                     vec![HyperlinkLine::from("(output unavailable)")],

@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 use std::time::Duration;
 
 mod cli;
+mod replay;
 
 const PR: &str = "https://github.com/acme/widgets/pull/42";
 
@@ -220,15 +221,18 @@ fn ag_chained_commands_consume_each_result_once() {
 }
 
 #[test]
-fn ag_only_completed_successful_calls_report_outcomes() {
+fn ag_completed_failures_report_attempts_without_claiming_success() {
     let mut call = completed("gh pr create", PR);
     call.duration = None;
     assert!(labels(&call).is_empty());
     call.duration = Some(Duration::ZERO);
-    for status in [Some(1), None] {
-        call.output.as_mut().expect("fixture output").exit_code = status;
-        assert!(labels(&call).is_empty());
-    }
+    call.output.as_mut().expect("fixture output").exit_code = Some(1);
+    assert_eq!(
+        labels(&call),
+        vec!["tried to create a pull request (exit 1)"]
+    );
+    call.output.as_mut().expect("fixture output").exit_code = None;
+    assert!(labels(&call).is_empty());
     call.output = None;
     assert!(labels(&call).is_empty());
 }
@@ -238,7 +242,6 @@ fn ag_unrelated_commands_and_unconfirmed_actions_do_not_report_outcomes() {
     for (script, output) in [
         ("echo 'gh pr create'", PR),
         ("gh pr view --web 42", PR),
-        ("gh pr list", PR),
         ("gh pr ready 42 --undo", PR),
         ("gh pr merge 42 --auto", PR),
         ("gh pr create --dry-run", PR),
@@ -249,7 +252,6 @@ fn ag_unrelated_commands_and_unconfirmed_actions_do_not_report_outcomes() {
             "https://github.com/acme/widgets/issues/42",
         ),
         ("gh pr create || true", PR),
-        ("git log", "[main 1234567] title"),
         ("git commit", "[main invalid] title"),
         ("git push", "Everything up-to-date"),
         (
@@ -262,9 +264,17 @@ fn ag_unrelated_commands_and_unconfirmed_actions_do_not_report_outcomes() {
         ("git rebase main", "Current branch topic is up to date."),
         ("git switch -c topic", ""),
         ("git checkout -b topic", "Already on 'topic'"),
-        ("git branch --list topic", "topic"),
     ] {
         assert!(labels(&completed(script, output)).is_empty(), "{script}");
+    }
+    for (script, output, expected) in [
+        ("gh pr list", PR, "listed pull requests"),
+        ("git log", "[main 1234567] title", "viewed commit history"),
+        ("git branch --list topic", "topic", "listed branches"),
+    ] {
+        let result = Turn::default().detect(&completed(script, output));
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].verb, expected);
     }
 }
 
@@ -331,7 +341,10 @@ fn ag_edit_identifies_all_changed_fields_without_showing_content() {
     assert!(labels(&completed("gh pr edit 42", PR)).is_empty());
     let mut partial = completed("gh pr edit 42 --attach broken.png", PR);
     partial.output.as_mut().expect("completed call").exit_code = Some(1);
-    assert!(labels(&partial).is_empty());
+    assert_eq!(
+        labels(&partial),
+        vec!["tried to edit pull request #42 (exit 1)"]
+    );
 }
 
 #[test]

@@ -402,6 +402,7 @@ impl ChatWidget {
             status,
             command_actions,
             aggregated_output,
+            cwd,
             git_branch,
             exit_code,
             duration_ms,
@@ -470,6 +471,7 @@ impl ChatWidget {
 
         let mut output = CommandOutput::from_execution(status, exit_code, source, aggregated_output);
         output.git_branch = git_branch;
+        output.activity.cwd = cwd.to_inferred_abs_path().map(|path| path.to_path_buf()); // [ag] Match related Git operations.
 
         match end_target {
             ExecEndTarget::ActiveTracked => {
