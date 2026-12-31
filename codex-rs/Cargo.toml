@@ -45,6 +45,7 @@ members = [
     "handoff-policy",
     "image-preview",
     "offline-input",
+    "pane-policy",
     "prompt-suggestions",
     "provider-history",
     "push-links",
@@ -54,12 +55,14 @@ members = [
     "release-status",
     "restart-policy",
     "settings",
+    "side-chat-policy",
     "status-format",
     "suggestion-input",
     "suggestion-policy",
     "suggestion-state",
     "terminal-resume",
     "title-history",
+    "title-policy",
     "tool-output-json",
     "transcript-format",
     "turn-evidence",
@@ -265,6 +268,7 @@ codex-daemon-updates = { path = "daemon-updates" }
 codex-handoff-policy = { path = "handoff-policy" }
 codex-image-preview = { path = "image-preview" }
 codex-offline-input = { path = "offline-input" }
+codex-pane-policy = { path = "pane-policy" }
 codex-prompt-suggestions = { path = "prompt-suggestions" }
 codex-provider-history = { path = "provider-history" }
 codex-push-links = { path = "push-links" }
@@ -274,12 +278,14 @@ codex-release-policy = { path = "release-policy" }
 codex-release-status = { path = "release-status" }
 codex-restart-policy = { path = "restart-policy" }
 codex-settings = { path = "settings" }
+codex-side-chat-policy = { path = "side-chat-policy" }
 codex-status-format = { path = "status-format" }
 codex-suggestion-input = { path = "suggestion-input" }
 codex-suggestion-policy = { path = "suggestion-policy" }
 codex-suggestion-state = { path = "suggestion-state" }
 codex-terminal-resume = { path = "terminal-resume" }
 codex-title-history = { path = "title-history" }
+codex-title-policy = { path = "title-policy" }
 codex-tool-output-json = { path = "tool-output-json" }
 codex-transcript-format = { path = "transcript-format" }
 codex-turn-evidence = { path = "turn-evidence" }

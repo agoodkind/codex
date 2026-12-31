@@ -1,30 +1,42 @@
-//! [ag] Fork additions to `thread_title`.
+//! [ag] Adapt title requests to the selected provider and the terminal's title limit.
 
 use super::*;
 
-// [ag] Use the model context already available to the sampler.
-pub(in crate::app) fn rename_prompt(current_title: Option<&str>) -> String {
-    let change = current_title.map_or_else(String::new, |title| {
-        format!(
-            " Choose wording different from the current title {}.",
-            json!(title)
-        )
-    });
-    format!(
-        "{} Prioritize the current task and latest substantive user request, even if earlier topics occupy most of the conversation.{change} Return only a JSON object with a single string field called title.",
-        thread_title_instructions()
-    )
+pub(super) struct TitleTarget {
+    pub(super) model: Option<String>,
+    pub(super) provider: Option<String>,
 }
 
-// [ag] Review the topic without rewriting a recognizable title for style.
+impl App {
+    pub(super) fn title_target(&self, handle: &AppServerRequestHandle) -> Option<TitleTarget> {
+        let provider = self
+            .chat_widget
+            .local_settings
+            .tui
+            .background
+            .provider
+            .clone();
+        if provider.is_some() && matches!(handle, AppServerRequestHandle::Cloud(_)) {
+            tracing::warn!("Configured background providers require a local or remote app server.");
+            return None;
+        }
+        let model = codex_prompt_suggestions::Output::Title.model(
+            None,
+            self.chat_widget.local_settings.tui.title_model(),
+            provider.is_some(),
+            self.chat_widget.current_model(),
+        );
+        Some(TitleTarget {
+            model: model.map(str::to_owned),
+            provider,
+        })
+    }
+}
+
+pub(in crate::app) fn rename_prompt(current_title: Option<&str>) -> String {
+    codex_title_policy::rename_prompt(THREAD_TITLE_MAX_CHARS, current_title)
+}
+
 pub(in crate::app) fn review_prompt(current_title: &str) -> String {
-    format!(
-        "{}\nCurrent title: {}\n\
-         Replace the current title if it breaks the format above, is inaccurate, or the main task \
-         has changed. Replace a vague title when the task becomes clearer. Otherwise return the \
-         current title exactly, even after follow-up questions or brief detours. \
-         Return only a JSON object with a single string field called title.",
-        thread_title_instructions(),
-        json!(current_title)
-    )
+    codex_title_policy::review_prompt(THREAD_TITLE_MAX_CHARS, current_title)
 }

@@ -1371,14 +1371,7 @@ See the Codex keymap documentation for supported actions and examples."
         });
         let runtime_keymap = startup_try!(runtime_keymap);
         #[cfg(not(debug_assertions))]
-        let upgrade_version = if crate::uses_fork_updates() {
-            None
-        } else {
-            crate::updates::get_upgrade_version(
-                &local_settings,
-                environment_manager.http_client_factory().network_policy(),
-            )
-        };
+        let upgrade_version = fork::upgrade_version(&local_settings, &environment_manager);
 
         let agents_overview =
             agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);
@@ -2065,14 +2058,15 @@ See the Codex keymap documentation for supported actions and examples."
                 let has_queued_thread_events = app.ready_thread_event().is_some();
                 let can_read_terminal =
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
-                // [ag] End the pause when the restored terminal can process input.
-                if can_read_terminal
-                    && !draw_only
-                    && !block_terminal_input_for_pending_startup_events
-                    && !app.reconnect.offline
-                {
-                    restart.input_ready(&mut app);
-                }
+                let readiness = fork::Readiness {
+                    can_read_terminal,
+                    draw_only,
+                    startup_input_blocked: block_terminal_input_for_pending_startup_events,
+                    has_pending_app_events,
+                    waiting_for_initial_session_configured,
+                    pending_draft: pending_startup_draft.is_some(),
+                };
+                restart.resume_input(&mut app, &readiness);
                 let current_root = app.task_root;
                 recovery.sync(&app, backends.session_at(displayed_session));
                 let thread_view = app.thread_views.current_mut();
@@ -2085,11 +2079,10 @@ See the Codex keymap documentation for supported actions and examples."
                         AppRunControl::Continue
                     }
                     () = restart_tick(&mut restart) => {
-                        let safe = can_read_terminal && !has_pending_app_events
-                            && !waiting_for_initial_session_configured && pending_startup_draft.is_none()
-                            && !app.pending_startup_thread_start && app.pending_input_drain.is_none();
-                        if restart.ready(&mut app, tui, safe, || app_event_rx.is_empty() && !tui_events.restart_input_pending()) {
-                            break restart.show_update(&mut app, tui).map(|()| ExitReason::UserRequested);
+                        if let Some(exit) = restart.on_tick(&mut app, tui, &readiness, || {
+                            app_event_rx.is_empty() && !tui_events.restart_input_pending()
+                        }) {
+                            break exit;
                         }
                         AppRunControl::Continue
                     }
@@ -2631,11 +2624,7 @@ See the Codex keymap documentation for supported actions and examples."
         }
         let clear_pet_result = tui.clear_ambient_pet_image();
         let clear_images = tui.terminal.clear_frame_images(&mut tui.retained_images);
-        let clear_result = if restart.keep_screen() {
-            clear_images
-        } else {
-            clear_images.and(tui.terminal.clear())
-        };
+        let clear_result = clear_images.and(restart.clear_screen(tui));
         if let Some(task) = restart.daemon_task(&mut app)
             && let Err(err) = task.await.unwrap_or_else(|err| Err(err.into()))
         {

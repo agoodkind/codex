@@ -4917,6 +4917,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-pane-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-plugin"
 version = "0.180.0"
 dependencies = [
@@ -5502,6 +5506,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-side-chat-policy"
+version = "0.180.0"
+
+[[package]]
 name = "codex-skills"
 version = "0.180.0"
 dependencies = [
@@ -5772,6 +5780,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-title-policy"
+version = "0.180.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "codex-tool-call-id"
 version = "0.180.0"
 dependencies = [
@@ -5870,6 +5886,7 @@ dependencies = [
  "codex-models-manager",
  "codex-offline-input",
  "codex-otel",
+ "codex-pane-policy",
  "codex-plugin",
  "codex-prompt-suggestions",
  "codex-prompts",
@@ -5886,6 +5903,7 @@ dependencies = [
  "codex-secrets",
  "codex-settings",
  "codex-shell-command",
+ "codex-side-chat-policy",
  "codex-skills",
  "codex-state",
  "codex-statsig",
@@ -5893,6 +5911,7 @@ dependencies = [
  "codex-terminal-detection",
  "codex-terminal-resume",
  "codex-thread-store",
+ "codex-title-policy",
  "codex-tool-output-json",
  "codex-transcript-format",
  "codex-uds",

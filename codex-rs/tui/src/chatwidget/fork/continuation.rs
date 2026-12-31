@@ -1,4 +1,5 @@
 use super::*;
+use codex_side_chat_policy::Continuation;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -54,21 +55,29 @@ impl ChatWidget {
         let Some(request) = self.fork.continuation.pending.as_ref() else {
             return;
         };
-        if !self.side_conversation_active() || self.thread_id() != Some(request.source) {
-            self.fork.continuation.pending = None;
-            return;
-        }
-        if self.is_user_turn_pending_or_running()
-            || self.has_pending_submission()
-            || self.has_unsent_input()
-            || self.input_queue.has_unconfirmed_messages()
-            || self.fork_in_progress
-            || self.daemon_updating()
-            || self.thread_stream_disconnected
-            || !self.app_event_tx.view_focused()
-            || self.has_active_modal()
-        {
-            return;
+        let status = Continuation::check(
+            request.source,
+            self.thread_id(),
+            self.side_conversation_active(),
+            || {
+                self.is_user_turn_pending_or_running()
+                    || self.has_pending_submission()
+                    || self.has_unsent_input()
+                    || self.input_queue.has_unconfirmed_messages()
+                    || self.fork_in_progress
+                    || self.daemon_updating()
+                    || self.thread_stream_disconnected
+                    || !self.app_event_tx.view_focused()
+                    || self.has_active_modal()
+            },
+        );
+        match status {
+            Continuation::Stale => {
+                self.fork.continuation.pending = None;
+                return;
+            }
+            Continuation::Busy => return,
+            Continuation::Ready => {}
         }
         if let Some(request) = self.fork.continuation.pending.take() {
             self.app_event_tx.send(AppEvent::ContinueSideChat {

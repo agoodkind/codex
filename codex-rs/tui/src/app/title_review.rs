@@ -16,32 +16,11 @@ use crate::backend_id::ThreadKey;
 use crate::prompt_suggestions::SuggestionRequest;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_protocol::ThreadId;
-use serde::Deserialize;
-use serde::Serialize;
+use codex_title_policy::Progress;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-
-const REVIEW_INTERVAL: u64 = 5;
-
-#[derive(Default, Serialize, Deserialize)]
-struct Progress {
-    generated_title: Option<String>,
-    completed: u64,
-    last_turn: Option<String>,
-    #[serde(skip)]
-    review_due: bool,
-}
-
-impl Progress {
-    fn take_review(&mut self, waiting_for_title: bool) -> Option<(String, String)> {
-        if waiting_for_title || !std::mem::take(&mut self.review_due) {
-            return None;
-        }
-        Some((self.last_turn.clone()?, self.generated_title.clone()?))
-    }
-}
 
 #[derive(Clone, Default)]
 pub(super) struct TitleHistory {
@@ -97,10 +76,7 @@ impl TitleHistory {
 
     pub(super) async fn saved(&self, generated_title: Option<String>) {
         self.update(move |history, progress| {
-            if generated_title.is_none() {
-                progress.review_due = false;
-            }
-            progress.generated_title = generated_title;
+            progress.saved(generated_title);
             history.persist(progress);
         })
         .await;
@@ -129,16 +105,9 @@ impl TitleHistory {
             return state.as_mut()?.take_review(waiting_for_title);
         };
         self.update(move |history, progress| {
-            if progress.last_turn.as_ref() == Some(&turn_id) {
+            if !progress.record(turn_id, proposed_plan, waiting_for_title) {
                 return None;
             }
-            if progress.generated_title.is_none() && !waiting_for_title {
-                return None;
-            }
-            progress.last_turn = Some(turn_id);
-            progress.completed += 1;
-            progress.review_due =
-                proposed_plan || progress.completed.is_multiple_of(REVIEW_INTERVAL);
             history.persist(progress);
             progress.take_review(waiting_for_title)
         })

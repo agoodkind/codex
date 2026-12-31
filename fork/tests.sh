@@ -28,6 +28,7 @@ readonly BUILD_ARGS=(
     -p codex-handoff-policy
     -p codex-image-preview
     -p codex-offline-input
+    -p codex-pane-policy
     -p codex-prompt-suggestions
     -p codex-provider-history
     -p codex-push-links
@@ -37,12 +38,14 @@ readonly BUILD_ARGS=(
     -p codex-release-status
     -p codex-restart-policy
     -p codex-settings
+    -p codex-side-chat-policy
     -p codex-status-format
     -p codex-suggestion-input
     -p codex-suggestion-policy
     -p codex-suggestion-state
     -p codex-terminal-resume
     -p codex-title-history
+    -p codex-title-policy
     -p codex-tool-output-json
     -p codex-transcript-format
     -p codex-turn-evidence

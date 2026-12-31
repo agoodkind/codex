@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn ag_restoring_input_and_saving_a_restart_snapshot_have_independent_requirements() {
+    let mut state = Readiness {
+        can_read_terminal: false,
+        draw_only: false,
+        startup_input_blocked: false,
+        has_pending_app_events: false,
+        waiting_for_initial_session_configured: false,
+        pending_draft: false,
+    };
+    assert!(!state.accepts_input(false));
+    assert!(!state.can_snapshot(false, false));
+
+    state.can_read_terminal = true;
+    assert!(state.accepts_input(false));
+    assert!(!state.accepts_input(true));
+    state.draw_only = true;
+    assert!(!state.accepts_input(false));
+    state.draw_only = false;
+    state.startup_input_blocked = true;
+    assert!(!state.accepts_input(false));
+    assert!(state.can_snapshot(false, false));
+
+    state.startup_input_blocked = false;
+    assert!(!state.can_snapshot(true, false));
+    assert!(!state.can_snapshot(false, true));
+    state.has_pending_app_events = true;
+    assert!(!state.can_snapshot(false, false));
+    state.has_pending_app_events = false;
+    state.waiting_for_initial_session_configured = true;
+    assert!(!state.can_snapshot(false, false));
+    state.waiting_for_initial_session_configured = false;
+    state.pending_draft = true;
+    assert!(!state.can_snapshot(false, false));
+    assert!(state.accepts_input(false));
+}
+
+#[test]
 fn ag_restart_wakes_at_the_deadline_and_counts_whole_milliseconds() {
     let start = Instant::now();
     let deadline = start + QUIET;

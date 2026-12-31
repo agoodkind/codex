@@ -35,6 +35,7 @@ pub(super) const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_secs(/*s
 
 // [ag] Resume side chats in a separate terminal.
 mod continuation;
+mod fork; // [ag] Route local events and side chat starts.
 mod legacy;
 
 enum Dispatch {
@@ -86,30 +87,16 @@ impl App {
         // [ag] Keychain access can finish while the daemon reconnects.
         #[cfg(target_os = "macos")]
         if let AppEvent::KeychainAccessFinished(notice) = event {
-            if !self.chat_widget.refresh_config_panel(Some(notice.clone())) {
-                self.chat_widget.add_info_message(notice, /*hint*/ None);
-            }
-            tui.frame_requester().schedule_frame();
+            self.report_keychain_access(tui, notice);
             return Box::pin(async { Ok(AppRunControl::Continue) });
         }
-        // [ag] A temporary side chat builds its editor synchronously. Poll it outside the
-        // large dispatcher frame to fit the CLI stack in debug builds.
         if let AppEvent::StartSide {
             parent_thread_id,
             user_message,
             mode,
         } = event
         {
-            if self.reconnect.offline || self.chat_widget.has_misalignment_policy_violation() {
-                return Box::pin(async { Ok(AppRunControl::Continue) });
-            }
-            return crate::boxed_future!(self.handle_start_side(
-                tui,
-                app_server,
-                parent_thread_id,
-                user_message,
-                mode,
-            ));
+            return self.dispatch_start_side(tui, app_server, parent_thread_id, user_message, mode);
         }
         // Opening a Dot constructs a chat widget. Poll it without the larger dispatcher frame.
         if let AppEvent::Dot(event) = event {
@@ -139,18 +126,10 @@ impl App {
         app_server: &mut AppServerSession,
         event: AppEvent,
     ) -> Result<Dispatch> {
-        let event = if let AppEvent::ContinueSideChat { source, name } = event {
-            if self.current_displayed_thread_id() != Some(source) || !self.chat_widget.side_conversation_active() {
-                return Ok(Dispatch::Done(AppRunControl::Continue));
-            }
-            if self.chat_widget.is_user_turn_pending_or_running() || self.chat_widget.has_unsent_input() {
-                self.chat_widget.add_info_message("Side chat input changed. Enter /continue again when ready.".into(), None);
-                return Ok(Dispatch::Done(AppRunControl::Continue));
-            }
-            AppEvent::ForkCurrentSession { name }
-        } else {
-            event
-        };
+        let mut event = event;
+        if !self.prepare_continuation(&mut event) {
+            return Ok(Dispatch::Done(AppRunControl::Continue));
+        }
         let from_agents_overview = matches!(event, AppEvent::ForkAgentsOverviewThreadReady { .. });
         let event = if let AppEvent::ForkAgentsOverviewThreadReady { thread_id } = event {
             if self.current_displayed_thread_id() != Some(thread_id)
@@ -199,6 +178,7 @@ impl App {
             return Ok(Dispatch::Done(AppRunControl::Continue));
         }
         if self.reconnect.offline
+            && !fork::handles_offline(&event)
             && !matches!(
                 &event,
                 AppEvent::RetryReconnect
@@ -230,7 +210,6 @@ impl App {
                     | AppEvent::KeymapCleared { .. }
                     | AppEvent::TestConfigNotification
                     | AppEvent::SendConfigTestNotification { .. }
-                    | AppEvent::ForkSetting(_)
                     | AppEvent::SaveConfigPreference(_)
                     | AppEvent::SaveReasoningSummary { .. }
                     | AppEvent::RefreshConfigReasoningSummary
@@ -245,13 +224,9 @@ impl App {
                     | AppEvent::ThreadInterruptFailed(_)
                     | AppEvent::OlderThreadHistoryLoaded { .. }
                     | AppEvent::InsertHistoryCell(_)
-                    // [ag] Allow fork status updates while offline.
-                    | AppEvent::ForkStatusChanged
                     | AppEvent::CloudFeedbackReady(..)
                     | AppEvent::InsertRecoveredHistoryCell { .. }
                     | AppEvent::CompleteBackgroundCommand(_)
-                    | AppEvent::UpdateInlineReasoning(..)
-                    | AppEvent::ReactToPrompt(_)
                     | AppEvent::CommitRealtimeTranscriptHistory
                     | AppEvent::SideCreated { .. }
                     | AppEvent::SideChatRemovalFinished { .. }
@@ -296,10 +271,6 @@ impl App {
                     | AppEvent::DynamicToolResumeFailed { .. }
                     | AppEvent::ResolveCloudTaskRead { .. }
                     | AppEvent::TaskToolsAvailable { .. }
-                    // [ag] Handle pending suggestion events while offline.
-                    | AppEvent::DismissPromptSuggestion(_)
-                    | AppEvent::PromptSuggestionStarted { .. }
-                    | AppEvent::PromptSuggestionFinished { .. }
                     | AppEvent::ThreadTitleStarted { .. }
                     | AppEvent::GeneratedThreadTitle { .. }
                     | AppEvent::RecapStarted { .. }
@@ -814,12 +785,7 @@ impl App {
                 self.transcript_view.jump_to_latest();
                 tui.frame_requester().schedule_frame();
             }
-            // [ag] Redraw the header when the fork status changes.
-            AppEvent::ForkStatusChanged => {
-                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-                crate::fork_update::refresh_result(&tui.frame_requester());
-                self.schedule_immediate_resize_reflow(tui);
-            }
+            AppEvent::ForkStatusChanged => self.refresh_fork_status(tui),
             AppEvent::InsertHistoryCell(mut cell) => {
                 self.prepare_collab_history(app_server, cell.as_mut());
                 self.insert_history_cell(tui, cell);
@@ -1292,16 +1258,10 @@ impl App {
                     }
                 }
             }
-            // [ag] Use the same app server as the active thread.
-            // [ag] Keep menu results with the originating editor.
             AppEvent::McpMenu(event) => {
                 self.chat_widget.handle_mcp_menu(*event, app_server.request_handle());
             }
-            AppEvent::RefreshMcpCommands => {
-                if app_server.thread_params_mode() != crate::ThreadParamsMode::Cloud {
-                    self.chat_widget.refresh_mcp_commands(app_server.request_handle());
-                }
-            }
+            AppEvent::RefreshMcpCommands => self.refresh_command_catalog(app_server),
             AppEvent::McpCommandsLoaded { request_id, result } => {
                 self.chat_widget.on_mcp_commands_loaded(request_id, result);
             }
@@ -1729,10 +1689,7 @@ impl App {
                     self.model_catalog = self.chat_widget.model_catalog();
                     // Only a refresh blocking turn submission needs a bounded wait.
                     let timeout = self.chat_widget.daybreak_refresh_pending.then_some(Duration::from_secs(/*secs*/ 5));
-                    let replace_missing = self.chat_widget.can_replace_missing_provider();
-                    if let Some(active) = self.chat_widget.picker_provider(request_id) {
-                        app_server.fetch_picker_providers(request_id, active, replace_missing, self.chat_widget.event_sender().clone());
-                    }
+                    let replace_missing = self.refresh_picker_providers(app_server, request_id);
                     if !replace_missing {
                         app_server.fetch_models(request_id, &self.model_catalog, timeout, self.chat_widget.event_sender().clone());
                     }
@@ -1762,11 +1719,7 @@ impl App {
                 self.chat_widget.on_picker_models(request_id, provider, result);
             }
             AppEvent::ProviderReasoning { provider, model, advanced } => {
-                if advanced {
-                    self.chat_widget.open_provider_advanced_reasoning_popup(model, Some(provider));
-                } else {
-                    self.chat_widget.open_provider_reasoning_popup(model, Some(provider));
-                }
+                self.open_picker_reasoning(provider, model, advanced);
             }
             AppEvent::OpenReasoningPopup { model } => {
                 self.chat_widget.open_reasoning_popup(model);

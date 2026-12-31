@@ -6,7 +6,22 @@ use crate::app::cli_update::Updates;
 use crate::app_server_session::ResumeModelSettings;
 use crate::backend_id::BackendId;
 use crate::resume_permissions::ResumePermissions;
+pub(super) use codex_restart_policy::Readiness;
 use std::io;
+
+#[cfg(not(debug_assertions))]
+pub(super) fn upgrade_version(
+    settings: &crate::local_settings::LocalSettings,
+    environment: &EnvironmentManager,
+) -> Option<String> {
+    if crate::uses_fork_updates() {
+        return None;
+    }
+    crate::updates::get_upgrade_version(
+        settings,
+        environment.http_client_factory().network_policy(),
+    )
+}
 
 /// Request views show the update status of the server that owns each request.
 pub(super) fn share_request_status(
@@ -68,10 +83,11 @@ impl RestartLoop {
         })
     }
 
-    pub(super) fn input_ready(&mut self, app: &mut App) {
-        if !std::mem::take(&mut self.awaiting_input) {
+    pub(super) fn resume_input(&mut self, app: &mut App, readiness: &Readiness) {
+        if !self.awaiting_input || !readiness.accepts_input(app.reconnect.offline) {
             return;
         }
+        self.awaiting_input = false;
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(notice) =
             crate::fork_update::finish_restart(app.current_displayed_thread_id(), || {
@@ -101,13 +117,17 @@ impl RestartLoop {
     }
 
     /// An active daemon turn alone never delays a terminal update.
-    pub(super) fn ready(
+    pub(super) fn on_tick(
         &mut self,
         app: &mut App,
-        tui: &tui::Tui,
-        safe: bool,
+        tui: &mut tui::Tui,
+        readiness: &Readiness,
         input_is_idle: impl FnOnce() -> bool,
-    ) -> bool {
+    ) -> Option<Result<ExitReason>> {
+        let safe = readiness.can_snapshot(
+            app.pending_startup_thread_start,
+            app.pending_input_drain.is_some(),
+        );
         let focused = tui.is_terminal_focused();
         let restart = self.updates.update(
             app,
@@ -115,18 +135,18 @@ impl RestartLoop {
             safe,
             focused,
             tui.terminal_resume.as_deref(),
-        );
-        let Some(restart) = restart else {
-            return false;
-        };
+        )?;
         if !input_is_idle() || focused != tui.is_terminal_focused() {
-            return false;
+            return None;
         }
         self.restart = Some(restart);
-        true
+        Some(
+            self.show_update(app, tui)
+                .map(|()| ExitReason::UserRequested),
+        )
     }
 
-    pub(super) fn show_update(&self, app: &mut App, tui: &mut tui::Tui) -> Result<()> {
+    fn show_update(&self, app: &mut App, tui: &mut tui::Tui) -> Result<()> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         {
             crate::fork_update::set_restart_notice(Some(
@@ -138,10 +158,15 @@ impl RestartLoop {
         Ok(())
     }
 
-    pub(super) fn keep_screen(&self) -> bool {
-        self.restart
+    pub(super) fn clear_screen(&self, tui: &mut tui::Tui) -> io::Result<()> {
+        if self
+            .restart
             .as_ref()
             .is_some_and(|restart| restart.keep_screen)
+        {
+            return Ok(());
+        }
+        tui.terminal.clear()
     }
 
     pub(super) fn pending(&self) -> bool {

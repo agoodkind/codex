@@ -659,10 +659,7 @@ impl BottomPane {
         // Show the first shortcut from the same keymap ChatWidget uses to handle queued edits.
         self.pending_input_preview
             .set_edit_binding(keymap.primary_hint(KeymapContext::Chat, "edit_queued_message"));
-        // [ag] Up leaves the first line of the draft to take back messages.
-        let hints = &mut self.pending_input_preview.queue_hints;
-        hints.take_back = keymap.primary_hint(KeymapContext::Editor, "move_up");
-        hints.send_now = keymap.primary_hint(KeymapContext::Chat, "send_queued_now");
+        self.set_queue_bindings(keymap);
         let interrupt_binding = keymap.primary_hint(KeymapContext::Chat, "interrupt_turn");
         self.pending_input_preview
             .set_interrupt_binding(interrupt_binding);
@@ -1816,13 +1813,7 @@ impl BottomPane {
         };
 
         let replaces_active_view = index + 1 == self.view_stack.len();
-        if params.is_searchable && params.initial_search_query.is_none() {
-            params.initial_search_query = self.view_stack[index].search_query().map(str::to_owned);
-            // [ag] An empty filter must not activate search on a background MCP update.
-            if matches!(view_id, "mcp-servers" | "mcp-server") {
-                params.initial_search_query = params.initial_search_query.filter(|q| !q.is_empty());
-            }
-        }
+        self.preserve_search(index, view_id, &mut params);
         self.apply_standard_popup_hint(&mut params);
         let mut view = list_selection_view::ListSelectionView::new(
             params,
@@ -1928,14 +1919,6 @@ impl BottomPane {
             .iter()
             .rfind(|view| view.view_id() == Some(view_id))
             .and_then(|view| view.selected_index())
-    }
-
-    // [ag] A background refresh must preserve the menu under the server details.
-    pub(crate) fn present_tab(&self, view_id: &'static str) -> Option<&str> {
-        self.view_stack
-            .iter()
-            .rfind(|view| view.view_id() == Some(view_id))?
-            .active_tab_id()
     }
 
     pub(crate) fn active_tab_id_for_active_view(&self, view_id: &'static str) -> Option<&str> {
@@ -2843,10 +2826,7 @@ impl BottomPane {
                 flex.push(/*flex*/ 0, RenderableItem::Borrowed(banner));
             }
             let mut steer_status = None;
-            let has_stop_hint = stop_hint.is_some();
-            if let Some(hint) = stop_hint {
-                flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(hint)));
-            }
+            let has_stop_hint = fork::push_notice(&mut flex, stop_hint);
             if let Some(status) = status_row {
                 if self.pending_input_preview.pending_steers.is_empty() {
                     flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(status)));
@@ -2873,12 +2853,7 @@ impl BottomPane {
                     RenderableItem::Borrowed(&self.unified_exec_footer),
                 );
             }
-            // [ag] Keep update notices beside the background terminal count.
-            let update = self.update_activity();
-            let has_update = update.is_some();
-            if let Some(message) = update {
-                flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(message)));
-            }
+            let has_update = fork::push_notice(&mut flex, self.update_activity());
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
             // [ag] The draft can change without a queue update.
             self.update_empty_queue_hints();
@@ -3037,10 +3012,7 @@ impl BottomPane {
     /// This keeps the footer plumbing cheap during thread transitions where `App` may recompute
     /// the label several times while the visible thread settles.
     pub(crate) fn set_active_agent_label(&mut self, active_agent_label: Option<String>) {
-        let active_agent_label = active_agent_label.map(|label| match self.thread_id {
-            Some(id) => crate::multi_agents::identity::styled(id, label),
-            None => label.into(),
-        });
+        let active_agent_label = self.agent_label(active_agent_label);
         if self.composer.set_active_agent_label(active_agent_label) {
             self.request_redraw();
         }
