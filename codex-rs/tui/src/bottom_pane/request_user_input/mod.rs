@@ -125,20 +125,8 @@ impl ComposerDraft {
     }
 }
 
-// [ag] Save the unfinished answer independently of the daemon's request.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SavedForm {
-    thread: ThreadId,
-    request: RequestId,
-    questions: Vec<ToolRequestUserInputQuestion>,
-    answers: Vec<AnswerState>,
-    current: usize,
-    cursor: usize,
-    focus: Focus,
-    confirm: Option<ScrollState>,
-    snoozed: bool,
-    elapsed: Duration,
-}
+mod restart; // [ag]
+pub(crate) use restart::SavedForm;
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct AnswerState {
@@ -1156,54 +1144,23 @@ impl RequestUserInputOverlay {
 
 impl BottomPaneView for RequestUserInputOverlay {
     fn can_replay_after_restart(&self) -> bool {
-        !self.done && !self.composer.is_in_paste_burst() && self.pending_submission_draft.is_none()
+        codex_restart_policy::can_replay_form(
+            self.done,
+            self.composer.is_in_paste_burst(),
+            self.pending_submission_draft.is_some(),
+        )
     }
 
     fn restart_form(&self) -> Option<super::RestartForm> {
-        let mut answers = self.answers.clone();
-        let answer = answers.get_mut(self.current_idx)?;
-        let draft = self.capture_composer_draft();
-        if answer.draft != draft {
-            answer.answer_committed = false;
-            answer.draft = draft;
-        }
-        Some(super::RestartForm::Questions(SavedForm {
-            thread: self.request.thread_id,
-            request: self.request.request_id.clone(),
-            questions: self.request.questions.clone(),
-            answers,
-            current: self.current_idx,
-            cursor: self.composer.current_cursor(),
-            focus: self.focus,
-            confirm: self.confirm_unanswered,
-            snoozed: self.auto_resolution_snoozed,
-            elapsed: self.request_started_at.elapsed(),
-        }))
+        self.capture_restart_form()
+            .map(super::RestartForm::Questions)
     }
 
     fn restore_restart_form(&mut self, form: &super::RestartForm) -> bool {
         let super::RestartForm::Questions(saved) = form else {
             return false;
         };
-        if self.request.thread_id != saved.thread
-            || self.request.request_id != saved.request
-            || self.request.questions != saved.questions
-            || self.answers.len() != saved.answers.len()
-            || saved.current >= self.answers.len()
-        {
-            return false;
-        }
-        self.answers.clone_from(&saved.answers);
-        self.current_idx = saved.current;
-        self.focus = saved.focus;
-        self.confirm_unanswered = saved.confirm;
-        self.auto_resolution_snoozed = saved.snoozed;
-        if let Some(started) = Instant::now().checked_sub(saved.elapsed) {
-            self.request_started_at = started;
-        }
-        self.restore_current_draft();
-        self.composer.set_current_cursor(saved.cursor);
-        true
+        self.apply_restart_form(saved)
     }
 
     fn cancel_vim_count(&mut self) {

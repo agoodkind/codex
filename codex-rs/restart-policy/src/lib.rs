@@ -11,6 +11,60 @@ pub const POSTPONEMENT: Duration = Duration::from_secs(15 * 60);
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const TICKET_LIFETIME: Duration = Duration::from_secs(45);
 
+/// A busy event store may still contain unsaved input.
+#[derive(PartialEq, Eq)]
+pub enum ParkedInput {
+    Empty,
+    Pending,
+    Busy,
+}
+
+/// Save the active chat first. Temporary chats use a separate restart ticket.
+pub fn persistence_target<Id: Eq + Copy, Rollout>(
+    active: Id,
+    temporary: bool,
+    active_rollout: Rollout,
+    mut parked: impl Iterator<Item = (Id, Rollout)>,
+    resumable: impl Fn(Rollout) -> bool,
+    input: impl Fn(Id) -> ParkedInput,
+) -> Option<Id> {
+    if !temporary && !resumable(active_rollout) {
+        return Some(active);
+    }
+    parked.find_map(|(id, rollout)| {
+        (id != active && !resumable(rollout) && input(id) != ParkedInput::Empty).then_some(id)
+    })
+}
+
+pub fn can_replay_form(done: bool, pasting: bool, submitting: bool) -> bool {
+    !done && !pasting && !submitting
+}
+
+/// Question forms compare full questions. MCP forms include the server in the key
+/// and compare field IDs in order.
+pub struct Form<Key, Fields> {
+    pub key: Key,
+    pub fields: Fields,
+    pub answers: usize,
+}
+
+impl<Key, Fields> Form<Key, Fields>
+where
+    Key: PartialEq,
+    Fields: IntoIterator,
+    Fields::Item: PartialEq,
+{
+    pub fn can_restore<Saved>(self, saved: Form<Key, Saved>, current: usize) -> bool
+    where
+        Saved: IntoIterator<Item = Fields::Item>,
+    {
+        self.key == saved.key
+            && self.answers == saved.answers
+            && current < self.answers
+            && self.fields.into_iter().eq(saved.fields)
+    }
+}
+
 /// The event loop samples these conditions before it waits for the next event.
 pub struct Readiness {
     pub can_read_terminal: bool,

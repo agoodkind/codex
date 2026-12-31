@@ -9,6 +9,8 @@ use crate::cli_restart::Session;
 use crate::cli_restart::SideDraft;
 use codex_restart_policy::Input;
 use codex_restart_policy::POLL_INTERVAL;
+#[cfg(any(unix, windows))]
+use codex_restart_policy::ParkedInput;
 use codex_restart_policy::Status;
 use codex_restart_policy::TICKET_LIFETIME;
 use crossterm::event::KeyCode;
@@ -315,52 +317,50 @@ fn temporary_threads(app: &App) -> impl Iterator<Item = codex_protocol::ThreadId
 #[cfg(any(unix, windows))]
 fn needs_persistence(app: &App) -> Option<codex_protocol::ThreadId> {
     let active = app.current_displayed_thread_id()?;
-    if !temporary_threads(app).any(|id| id == active)
-        && !app
-            .chat_widget
-            .rollout_path()
-            .as_deref()
-            .is_some_and(super::rollout_path_is_resumable)
+    let parked = app
+        .threads
+        .overview
+        .blank_sessions
+        .iter()
+        .map(|(&id, blank)| (id, blank.session.rollout_path.as_deref()));
+    codex_restart_policy::persistence_target(
+        active,
+        temporary_threads(app).any(|id| id == active),
+        app.chat_widget.rollout_path().as_deref(),
+        parked,
+        |path| path.is_some_and(super::rollout_path_is_resumable),
+        |id| parked_input(app, id),
+    )
+}
+
+#[cfg(any(unix, windows))]
+fn parked_input(app: &App, id: codex_protocol::ThreadId) -> ParkedInput {
+    let key = app.thread_view_key(id);
+    if app
+        .threads
+        .input_states
+        .get(&key)
+        .is_some_and(crate::chatwidget::ThreadInputState::has_restart_input)
+        || app
+            .thread_views
+            .get(key)
+            .is_some_and(|view| view.chat_widget.has_unsent_input())
     {
-        return Some(active);
+        return ParkedInput::Pending;
     }
-    for (&id, blank) in &app.threads.overview.blank_sessions {
-        if id == active
-            || blank
-                .session
-                .rollout_path
-                .as_deref()
-                .is_some_and(super::rollout_path_is_resumable)
-        {
-            continue;
-        }
-        let key = app.thread_view_key(id);
-        if app
-            .threads
-            .input_states
-            .get(&key)
+    if let Some(channel) = app.threads.thread_event_channels.get(&id) {
+        let Ok(store) = channel.store.try_lock() else {
+            return ParkedInput::Busy;
+        };
+        if store
+            .input_state
+            .as_ref()
             .is_some_and(crate::chatwidget::ThreadInputState::has_restart_input)
-            || app
-                .thread_views
-                .get(key)
-                .is_some_and(|view| view.chat_widget.has_unsent_input())
-            || app
-                .threads
-                .thread_event_channels
-                .get(&id)
-                .is_some_and(|channel| {
-                    channel.store.try_lock().map_or(true, |store| {
-                        store
-                            .input_state
-                            .as_ref()
-                            .is_some_and(crate::chatwidget::ThreadInputState::has_restart_input)
-                    })
-                })
         {
-            return Some(id);
+            return ParkedInput::Pending;
         }
     }
-    None
+    ParkedInput::Empty
 }
 
 fn snapshot(

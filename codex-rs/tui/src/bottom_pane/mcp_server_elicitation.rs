@@ -190,18 +190,8 @@ pub(crate) struct McpServerElicitationFormRequest {
     tool_suggestion: Option<ToolSuggestionRequest>,
 }
 
-// [ag] Only a matching tool, conversation and request may receive these answers.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SavedForm {
-    thread: ThreadId,
-    request: AppServerRequestId,
-    server: String,
-    fields: Vec<String>,
-    answers: Vec<McpServerElicitationAnswerState>,
-    current: usize,
-    cursor: usize,
-    error: Option<String>,
-}
+mod restart; // [ag]
+pub(crate) use restart::SavedForm;
 
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct McpServerElicitationAnswerState {
@@ -1600,61 +1590,18 @@ impl Renderable for McpServerElicitationOverlay {
 
 impl BottomPaneView for McpServerElicitationOverlay {
     fn can_replay_after_restart(&self) -> bool {
-        !self.done && !self.composer.is_in_paste_burst()
+        codex_restart_policy::can_replay_form(self.done, self.composer.is_in_paste_burst(), false)
     }
 
     fn restart_form(&self) -> Option<super::RestartForm> {
-        let mut answers = self.answers.clone();
-        if !self.current_field_is_select()
-            && let Some(answer) = answers.get_mut(self.current_idx)
-        {
-            let draft = self.capture_composer_draft();
-            if draft != answer.draft {
-                answer.answer_committed = false;
-                answer.draft = draft;
-            }
-        }
-        Some(super::RestartForm::Mcp(SavedForm {
-            thread: self.request.thread_id,
-            request: self.request.request_id.clone(),
-            server: self.request.server_name.clone(),
-            fields: self
-                .request
-                .fields
-                .iter()
-                .map(|field| field.id.clone())
-                .collect(),
-            answers,
-            current: self.current_idx,
-            cursor: self.composer.current_cursor(),
-            error: self.validation_error.clone(),
-        }))
+        Some(super::RestartForm::Mcp(self.capture_restart_form()))
     }
 
     fn restore_restart_form(&mut self, form: &super::RestartForm) -> bool {
         let super::RestartForm::Mcp(saved) = form else {
             return false;
         };
-        if self.request.thread_id != saved.thread
-            || self.request.request_id != saved.request
-            || self.request.server_name != saved.server
-            || self.answers.len() != saved.answers.len()
-            || self
-                .request
-                .fields
-                .iter()
-                .map(|field| &field.id)
-                .ne(saved.fields.iter())
-            || saved.current >= self.answers.len()
-        {
-            return false;
-        }
-        self.answers.clone_from(&saved.answers);
-        self.current_idx = saved.current;
-        self.validation_error.clone_from(&saved.error);
-        self.restore_current_draft();
-        self.composer.set_current_cursor(saved.cursor);
-        true
+        self.apply_restart_form(saved)
     }
 
     fn next_frame_delay(&self) -> Option<std::time::Duration> {
