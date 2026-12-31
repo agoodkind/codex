@@ -48,13 +48,11 @@ fn ag_chat_mentions_browse_and_filter_the_same_chat() {
                 matches!(event, AppEvent::StartFileSearch(value) if value == query)
             })
         );
-        if query.is_empty() {
-            composer.handle_key_event(KeyCode::Left.into());
-        }
         composer.on_task_search_result(
             Some(query),
             false,
             vec![crate::task_mentions::TaskMention {
+                updated_at: None,
                 thread_id: "destination".into(),
                 title: "resume-engine-ci-cutover".into(),
                 label_style: crate::thread_label::ThreadLabelStyle::Plain,

@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 fn rows() -> Vec<SearchResult> {
     let mut rows = (0..10)
         .map(|index| SearchResult {
+            updated_at: None,
             display_name: format!("Plugin {index:02}"),
             description: Some("Tools and workflows".to_string()),
             mention_type: MentionType::Plugin,
@@ -21,6 +22,7 @@ fn rows() -> Vec<SearchResult> {
         .collect::<Vec<_>>();
     for name in ["src/界.rs", "src/plain.rs"] {
         rows.push(SearchResult {
+            updated_at: None,
             display_name: name.to_string(),
             description: None,
             mention_type: MentionType::File,
@@ -176,6 +178,7 @@ fn fuzzy_matches_preserve_graphemes_when_truncated() {
     plugin.match_indices = Some(vec![2, 3]);
     let path = "👩‍💻abcdef/f";
     let file = SearchResult {
+        updated_at: None,
         display_name: path.to_string(),
         description: None,
         mention_type: MentionType::File,
@@ -212,6 +215,7 @@ fn fuzzy_matches_preserve_graphemes_when_truncated() {
 fn parent_path_highlight_after_joined_emoji() {
     let path = "👩‍💻notes/report_beta.rs";
     let row = SearchResult {
+        updated_at: None,
         display_name: path.to_string(),
         description: None,
         mention_type: MentionType::File,
@@ -246,6 +250,7 @@ fn long_mentions_leave_room_for_distinguishing_parent_paths() {
         "deep/a_very_long_filename_that_exceeds_the_column.rs",
     ] {
         rows.push(SearchResult {
+            updated_at: None,
             display_name: name.to_string(),
             description: None,
             mention_type: MentionType::File,

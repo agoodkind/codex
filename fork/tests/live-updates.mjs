@@ -279,18 +279,24 @@ async function startDestination(phase, name) {
 }
 
 async function selectChat({ client, panel }, prompt, query, name, browse = false) {
+  client.write(prompt + " @" + (browse ? "" : query));
+  // Older releases open All Results and put Chats last.
+  const tabs = await until(
+    "chat picker tabs",
+    () => panel().match(/Chats +All Results|All Results .*Chats/),
+    15000,
+  );
+  const startsOnChats = tabs[0].startsWith("Chats");
+  if (browse !== startsOnChats) {
+    client.write(browse ? "\x1b[D" : "\x1b[C");
+  }
   if (browse) {
-    client.write(prompt + " @");
-    await until("Chats tab", () => panel().includes("Chats"), 15000);
-    client.write("\x1b[D");
     await until(
       "recent chat " + name,
       () => panel().split("All Results").at(1)?.includes(name),
       15000,
     );
     client.write(query);
-  } else {
-    client.write(prompt + " @" + query);
   }
   await until(
     "chat picker result " + name,

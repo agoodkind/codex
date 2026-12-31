@@ -346,7 +346,11 @@ The Codex daemon provides local chat tools through `codex_threads`. Local chats 
 
 The terminal uses `codex_tui` for worktrees, sidebar previews and Cloud reads. It also supplies local chat tools when an older daemon lacks them.
 
-Type `@` and press the left arrow to browse recent conversations in **Chats**. Type part of a title in **Chats** or **All Results**, then press Enter or Tab to insert a reference. Codex reads the selected chat when it needs the conversation.
+Type `@` to open **Chats**. Press the right arrow for **All Results**. When chat search is disabled, Codex opens **All Results** directly.
+
+Both tabs show how long ago each chat changed. Codex uses the creation time when it cannot determine the last update and shows `-` when neither time is available.
+
+Type part of a title, then press Enter or Tab to insert a reference. Codex reads the selected chat when it needs the conversation.
 
 If Codex cannot read other chats, the picker shows **Chat mentions unavailable**. Keep the picker open to retry automatically. Other results remain available.
 
@@ -929,7 +933,8 @@ Fork Rust tests:
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
 | [Task tools after a CLI restart and daemon deduplication](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers`, `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
-| [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
+| [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_identical_chat_titles_insert_the_selected_thread`, `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
+| [Chat timestamps](../codex-rs/tui/src/bottom_pane/mentions_v2/render/fork/tests.rs) | `ag_chat_ages_align_before_titles_at_different_widths` |
 | [Chat search retry](../codex-rs/tui/src/task_mentions/fork/tests.rs) | `ag_chat_mentions_retry_until_readable` |
 | [In-process MCP transport](../codex-rs/codex-mcp/src/in_process_tests.rs) | `ag_in_process_transport_survives_materialization_for_matching_transport` |
 | [Delegated turn queue](../codex-rs/ext/queue/src/service/fork_tests.rs) | `ag_delegated_turn_input_validation_and_payload_roundtrip` |

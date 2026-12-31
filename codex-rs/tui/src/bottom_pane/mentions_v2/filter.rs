@@ -100,6 +100,7 @@ fn file_match_to_row(file_match: &FileMatch) -> SearchResult {
         MatchType::Directory => MentionType::Directory,
     };
     SearchResult {
+        updated_at: None,
         display_name: file_match.path.to_string_lossy().to_string(),
         description: None,
         mention_type,

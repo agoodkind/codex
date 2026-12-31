@@ -47,6 +47,7 @@ pub(crate) struct TaskMention {
     pub(crate) title: String,
     pub(crate) label_style: ThreadLabelStyle,
     pub(crate) cwd: String,
+    pub(crate) updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Replace just the responding source, keeping local results first in either arrival order.
@@ -274,6 +275,8 @@ impl TaskSearch {
                     title,
                     label_style,
                     cwd: thread.cwd.into_string(),
+                    updated_at: chrono::DateTime::from_timestamp(thread.updated_at, 0)
+                        .or_else(|| chrono::DateTime::from_timestamp(thread.created_at, 0)),
                 })
             })
             .collect::<Vec<_>>();

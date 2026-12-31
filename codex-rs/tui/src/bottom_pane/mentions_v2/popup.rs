@@ -30,7 +30,7 @@ pub(crate) struct Popup {
 }
 
 impl Popup {
-    pub(crate) fn new(candidates: Vec<Candidate>, query: &str) -> Self {
+    pub(crate) fn new(candidates: Vec<Candidate>, query: &str, chats_enabled: bool) -> Self {
         let mut file_search = FileSearch::default();
         file_search.set_query(query);
         let mut popup = Self {
@@ -38,7 +38,11 @@ impl Popup {
             file_search,
             candidates,
             rows: Vec::new(),
-            search_mode: SearchMode::Results,
+            search_mode: if chats_enabled {
+                SearchMode::Chats
+            } else {
+                SearchMode::Results
+            },
             state: ScrollState::new(),
             chat_unavailable: false,
         };
