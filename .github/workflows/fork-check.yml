@@ -20,7 +20,7 @@ env:
 jobs:
   tests:
     name: Fork Tests (x86-64)
-    if: github.event.pull_request.draft == false
+    if: &ready_for_review github.event.pull_request.draft == false
     concurrency:
       group: fork-check-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -34,7 +34,7 @@ jobs:
 
   footprint:
     name: Fork Edit Count
-    if: github.event.pull_request.draft == false
+    if: *ready_for_review
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true
