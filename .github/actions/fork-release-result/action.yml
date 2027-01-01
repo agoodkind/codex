@@ -1,0 +1,27 @@
+# [ag] Read version metadata from the commit that produced the release.
+name: Report a completed release
+description: Verify publication or record failure details for the completed attempt.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ env.RELEASE_COMMIT }}
+        persist-credentials: false
+        path: revision
+        sparse-checkout: /codex-rs/Cargo.toml
+        sparse-checkout-cone-mode: false
+    - id: jobs
+      if: env.RELEASE_RESULT != 'success'
+      uses: octokit/request-action@v3.x
+      with:
+        route: GET /repos/${{ github.repository }}/actions/runs/${{ env.RELEASE_RUN_ID }}/attempts/${{ github.event.workflow_run.run_attempt }}/jobs?per_page=100
+    - id: report
+      shell: bash
+      run: ruby fork/release/release.rb report
+      env:
+        RELEASE_MANIFEST: revision/codex-rs/Cargo.toml
+        RELEASE_JOBS: ${{ steps.jobs.outputs.data }}
+    - uses: ./.github/actions/fork-status
+      with:
+        update: ${{ steps.report.outputs.update }}

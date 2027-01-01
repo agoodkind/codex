@@ -3,19 +3,12 @@ name: Checks
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  CARGO_BUILD_JOBS: "3"
-  CARGO_INCREMENTAL: "0"
   CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-  RUSTC_WRAPPER: sccache
-  RUST_MIN_STACK: "8388608"
-  SCCACHE_CACHE_SIZE: 2G
-  SCCACHE_IDLE_TIMEOUT: "0"
 
 jobs:
   tests:
@@ -29,21 +22,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/fork-tests
-
-  prune-test-caches:
-    name: Retain the two newest successful test caches per lockfile
-    needs: tests
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - uses: actions/checkout@v7
+      - uses: ./.github/actions/fork-rust-cache
+      - id: tests
+        uses: ./.github/actions/fork-tests
+      - uses: actions/cache/save@v6
         with:
-          persist-credentials: false
-      - run: ruby fork/release/test_cache.rb --delete
-        env:
-          GH_TOKEN: ${{ github.token }}
+          path: ~/.cache/sccache
+          key: ${{ steps.tests.outputs.compiler-key }}

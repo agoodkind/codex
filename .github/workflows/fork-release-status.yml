@@ -20,31 +20,25 @@ jobs:
       group: fork-status
       queue: max
     runs-on: ubuntu-latest
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-      RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
-      RELEASE_RESULT: ${{ github.event.workflow_run.conclusion }}
-      RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
-      RELEASE_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
-      RUN_URL: ${{ github.event.workflow_run.html_url }}
     steps:
+      # [ag] A queued release can predate the reporting action.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_COMMIT }}
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/fork-release-result
+            .github/actions/fork-status
+            .github/actions/fork-write-status
+            fork
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.5"
           enable-cache: false
-      - id: jobs
-        if: env.RELEASE_RESULT != 'success'
-        uses: octokit/request-action@v3.x
-        with:
-          route: GET /repos/${{ github.repository }}/actions/runs/${{ env.RELEASE_RUN_ID }}/attempts/${{ github.event.workflow_run.run_attempt }}/jobs?per_page=100
-      - id: report
-        run: ruby fork/release/release.rb report
+      - uses: ./.github/actions/fork-release-result
         env:
-          RELEASE_JOBS: ${{ steps.jobs.outputs.data }}
-      - uses: ./.github/actions/fork-status
-        with:
-          update: ${{ steps.report.outputs.update }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_RESULT: ${{ github.event.workflow_run.conclusion }}
+          RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
+          RELEASE_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}

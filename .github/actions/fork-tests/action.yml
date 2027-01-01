@@ -1,6 +1,10 @@
-# [ag] Run the fork tests for pull requests and pushes to main.
+# [ag] Run the fork tests for every check trigger.
 name: Run fork tests
-description: Restore the Rust caches and run the fork Rust unit tests and CLI integration tests.
+description: Restore the compiler cache and run the fork Rust unit tests and CLI integration tests.
+outputs:
+  compiler-key:
+    description: Cache key for this test run.
+    value: ${{ steps.compiler.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
@@ -25,18 +29,8 @@ runs:
     - name: Check Python types and test upstream integration
       shell: bash
       run: make -C fork check
-    - uses: ./.github/actions/fork-rust-cache
-    - uses: actions/cache@v6
-      if: github.ref == 'refs/heads/main'
-      with:
-        path: ~/.cache/sccache
-        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
-        restore-keys: |
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-
-    - uses: actions/cache/restore@v6
-      if: github.ref != 'refs/heads/main'
+    - id: compiler
+      uses: actions/cache/restore@v6
       with:
         path: ~/.cache/sccache
         key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
@@ -57,6 +51,12 @@ runs:
       shell: bash
       working-directory: codex-rs
       env:
+        CARGO_BUILD_JOBS: "3"
+        CARGO_INCREMENTAL: "0"
+        RUSTC_WRAPPER: sccache
+        RUST_MIN_STACK: "8388608"
+        SCCACHE_CACHE_SIZE: 2G
+        SCCACHE_IDLE_TIMEOUT: "0"
         CARGO_LOG: ${{ runner.debug == '1' && 'cargo::compiler::fingerprint=info' || '' }}
       run: /usr/bin/time -v bash ../fork/tests.sh
     - name: Show compiler cache statistics

@@ -1,0 +1,24 @@
+# [ag] Test the selected revision without publishing caches.
+name: Manual fork tests
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CODEX_FORK_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+
+jobs:
+  tests:
+    name: Fork Tests (x86-64)
+    concurrency:
+      group: fork-check-manual-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fork-test-restore
