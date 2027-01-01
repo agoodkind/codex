@@ -116,32 +116,9 @@ impl App {
             Action::Apply(mode, pair) => return self.try_pair(server, mode, pair).await,
             Action::Edit(draft) => ui::edit(draft, config.pairs.len()),
             Action::Providers(draft, main) => {
-                let providers = provider::rpc::list_providers(&server.request_handle())
-                    .await
-                    .map_err(|e| eyre!(e))?;
-                let items = providers
-                    .data
-                    .into_iter()
-                    .filter(AppServerSession::picker_eligible)
-                    .map(|p| {
-                        ui::item(
-                            format!("{} ({})", p.name, p.id),
-                            Action::Models(draft.clone(), main, p.id),
-                        )
-                    })
-                    .collect();
-                ui::menu(
-                    if main {
-                        "Coordinator provider"
-                    } else {
-                        "Subagent provider"
-                    },
-                    items,
-                )
-            }
-            Action::Models(draft, main, provider) => {
-                let models = server.list_provider_models(provider.clone()).await?;
-                ui::models(draft, main, provider, models)?
+                self.chat_widget
+                    .open_settings_picker(server, Destination::Delegation(Box::new(draft), main));
+                return Ok(());
             }
             Action::Save(draft) => {
                 let enter = draft.enter;

@@ -76,7 +76,7 @@ Open `/config` in a main or side chat. Press **/** to search across tabs.
 | Appearance | Inline reasoning and reasoning status |
 | Input | Prompt suggestions and the stash shortcut |
 | Sessions | Startup mode, questions, agent reactions, and compaction |
-| Models | Current model, providers, model preferences, Delegation, background models, chat title model, and reasoning summary |
+| Models | Current model, providers, model preferences, Delegation, chat title model, and reasoning summary |
 | Access | Prompt hooks and Keychain access |
 
 Codex shows **Keychain access** only in local macOS sessions that use Keychain for MCP credentials.
@@ -331,24 +331,21 @@ Set `usage_url` for each account that reports rolling limits or monthly spending
 
 The cache hit percentage divides total cached input by total input. Reasoning tokens count toward output. Codex shows **unknown** for missing measurements. Suggestions and titles have separate totals for the current client view.
 
-### Choose a shared background provider
+### Choose models for chat titles and prompt suggestions
 
-Open **Models > Background models** to select one provider and model for suggestions and titles. That provider receives the chat context. Omit the provider to use the conversation’s provider. Codex does not retry a failed request with another key.
+In `/config`, open **Models > Chat title model** or **Input > Prompt suggestions > Model**. Both settings open the `/model` picker. Select a provider and account, then select a model or enter a model ID. Search from the first page to find models across accounts.
+
+The selected provider receives chat context for that feature. Codex keeps the current conversation and the other feature on their own providers. Select **Use chat model** to follow the conversation when it changes models.
+
+This example sends title requests to OpenAI and uses the conversation's model for suggestions.
 
 ```toml
-[tui.background]
-provider = "work"
-model = "work-fast"
-
-[tui.suggestions]
-automatic = true
-accept_key = "auto"
-
-[tui.chat_titles]
-model = "work-coder"
+[tui.feature_models]
+chat_titles = { provider = "openai", model = "gpt-6-luna" }
+suggestions = "chat"
 ```
 
-Suggestions use **work-fast** here. Titles use **work-coder**. Select **Use shared model** to remove an individual override. Each model picker also accepts an unlisted model ID. When only a provider is set, Codex uses the chat’s model ID on that provider.
+Codex reads older settings for each feature until a selection replaces them. A legacy feature model overrides the shared model and uses the shared provider or, by default, the conversation's provider. Older releases ignore the new table. Codex does not retry failed requests with another account.
 
 ## Edit a running goal
 
@@ -437,7 +434,7 @@ If the first title request fails, Codex uses an excerpt from the opening message
 
 Enter `/rename Fix daemon updates` to save **Fix daemon updates** exactly and stop automatic updates. Codex records the last automatic title and turn count under `CODEX_HOME`. It leaves existing titles alone when it cannot verify their origin. Run `/rename` without arguments to generate a fresh title and resume automatic updates.
 
-Set `tui.chat_titles.model` to choose one model for all titles. By default, reviews and bare `/rename` use the conversation’s model. For the first title, Codex prefers `gpt-5.6-luna` when the OpenAI or cloud model list includes it and a ChatGPT account is active. Otherwise, Codex uses the conversation’s model. Turning off `tui.suggestions.automatic` does not disable title generation.
+Initial titles, automatic reviews, and bare `/rename` use the chat title model. Turning off `tui.suggestions.automatic` does not disable title generation.
 
 ## Keep recent messages during compaction
 
@@ -969,7 +966,7 @@ Fork Rust tests:
 | Settings validation and selection | `ag_compaction_and_hooks_validate_input_before_writing`, `ag_menu_selects_the_configured_accept_key` |
 | Provider history during compaction | `ag_compaction_keeps_local_reasoning_and_the_current_trigger` |
 | Model commands and selection in Configuration | `ag_model_commands_open_the_picker_with_one_enter`, `ag_current_model_returns_to_the_opening_command`, `ag_disconnect_disables_current_model_in_an_open_panel`, `ag_side_chat_picker_only_offers_supported_session_choices` |
-| Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
+| Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_feature_models_override_shared_settings_independently`, `ag_feature_picker_search_saves_the_account_without_changing_chat`, `ag_delegation_picker_updates_only_the_selected_role`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | [Emoji completion](../codex-rs/emoji-completion/src/tests.rs) | The tests check byte offsets, protected input elements and the order of matching emoji. |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
 | [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They check that text reactions keep the bottom edge flat in the transcript and terminal scrollback after resizing. The macOS graphics test checks that the emoji crosses the edge in light and dark themes. |

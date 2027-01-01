@@ -509,7 +509,6 @@ fn settings(tui: &Tui, status: &ConfigPanelStatus) -> Vec<ConfigSetting> {
         },
         Page::ModelPicker.row(tui, status),
         Page::Subagent.row(tui, status),
-        Page::Background.row(tui, status),
         Page::TitleModel.row(tui, status),
         ConfigSetting {
             section: ConfigSection::Models,

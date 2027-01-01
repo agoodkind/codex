@@ -11,6 +11,7 @@ expression: "render(&panel, 140)"
 › Automatic recaps           [ ] Off              Prepare recaps while the terminal is unfocused
   Session picker layout      Dense ›              Choose tighter rows or a roomier list when resuming and forking conversations
   Resume directory           Ask ›                Choose which working directory to use when the current directory and saved session differ
+  Startup mode               Default ›            Choose the starting mode for new chats
   Questions                  Open and wait ›      Choose when questions open and whether Codex waits for an answer
   Agent reactions            Off ›                Allow the agent to react to the latest message with an emoji
   Compaction                 Ordinary ›           Keep a percentage of recent history unchanged

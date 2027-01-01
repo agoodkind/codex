@@ -45,12 +45,18 @@ impl AppServerSession {
         replace_missing: bool,
         tx: AppEventSender,
     ) {
-        use std::time::Duration;
-        use tokio::time::timeout;
+        self.discover_picker_models(request_id, Some((active.to_owned(), replace_missing)), tx);
+    }
 
+    pub(crate) fn discover_picker_models(
+        &self,
+        request_id: Uuid,
+        conversation: Option<(String, bool)>,
+        tx: AppEventSender,
+    ) {
+        use tokio::time::timeout;
         let mode = self.thread_params_mode;
         let handle = self.request_handle();
-        let active = active.to_owned();
         tokio::spawn(async move {
             let providers = timeout(
                 Duration::from_secs(5),
@@ -74,12 +80,21 @@ impl AppServerSession {
                         });
                     }
                 }
-                labels =
-                    codex_settings::picker::selectable_providers(labels, &active, replace_missing);
+                if let Some((active, replace_missing)) = &conversation {
+                    labels = codex_settings::picker::selectable_providers(
+                        labels,
+                        active,
+                        *replace_missing,
+                    );
+                }
             }
             let others = labels
                 .iter()
-                .filter(|entry| entry.id != active)
+                .filter(|entry| {
+                    conversation
+                        .as_ref()
+                        .is_none_or(|(active, _)| &entry.id != active)
+                })
                 .map(|entry| entry.id.clone())
                 .collect::<Vec<_>>();
             tx.send(AppEvent::ProviderModels {

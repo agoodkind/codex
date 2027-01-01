@@ -2134,6 +2134,38 @@
       },
       "type": "object"
     },
+    "FeatureModel": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/InheritModel"
+        },
+        {
+          "$ref": "#/definitions/Target"
+        }
+      ]
+    },
+    "FeatureModels": {
+      "additionalProperties": false,
+      "properties": {
+        "chat_titles": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FeatureModel"
+            }
+          ],
+          "default": null
+        },
+        "suggestions": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FeatureModel"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
     "FeatureToggleToml": {
       "additionalProperties": false,
       "description": "Optional enablement of a configured feature.",
@@ -3311,6 +3343,12 @@
         "small",
         "medium",
         "large"
+      ],
+      "type": "string"
+    },
+    "InheritModel": {
+      "enum": [
+        "chat"
       ],
       "type": "string"
     },
@@ -6360,6 +6398,18 @@
             "welcome": true
           },
           "description": "Individual visual effects. Each also requires animations to be enabled."
+        },
+        "feature_models": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FeatureModels"
+            }
+          ],
+          "default": {
+            "chat_titles": null,
+            "suggestions": null
+          },
+          "description": "[ag] Older releases reject new fields inside chat_titles and suggestions."
         },
         "fullscreen_transcript": {
           "default": true,

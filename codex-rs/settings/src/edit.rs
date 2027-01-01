@@ -16,6 +16,29 @@ pub struct LocalEdit {
     pub value: Option<toml_edit::Item>,
 }
 
+pub fn feature_edit(
+    page: Page,
+    target: Option<codex_config::config_toml::delegation::Target>,
+) -> color_eyre::Result<LocalEdit> {
+    let value = match target {
+        None => toml_edit::value("chat"),
+        Some(target) => {
+            let model = target.model.trim();
+            if model.is_empty() || model.chars().any(char::is_control) {
+                color_eyre::eyre::bail!("Enter a model ID on one line.");
+            }
+            let mut pair = toml_edit::InlineTable::new();
+            pair.insert("provider", target.provider.into());
+            pair.insert("model", model.into());
+            toml_edit::value(pair)
+        }
+    };
+    Ok(LocalEdit {
+        segments: page.path().split('.').map(str::to_owned).collect(),
+        value: Some(value),
+    })
+}
+
 pub fn model_edits(
     provider: String,
     preference: Option<ModelPickerPreference>,

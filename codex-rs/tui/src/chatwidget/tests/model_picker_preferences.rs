@@ -27,26 +27,117 @@ async fn ag_model_commands_open_the_picker_with_one_enter() {
 #[tokio::test]
 async fn ag_fork_model_search_matches_name_id_and_automatic() {
     for (query, expected) in [
-        ("neon", "Neon"),
-        ("gemini-4", "Neon"),
+        ("neon", "Gemini · Neon"),
+        ("gemini-4", "Gemini · Neon"),
         ("auto", "Automatic"),
     ] {
         let (mut chat, _events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
         let mut model = get_available_model(&chat, "gpt-5.5");
         model.display_name = "Neon".into();
         model.model = "gemini-4".into();
-        let view = crate::config_panel::fork::picker_models(
-            &chat.local_settings,
-            "gemini".into(),
-            Ok(vec![model]),
-        );
-        chat.show_selection_view(view);
+        let request = chat.start_settings_picker(codex_settings::picker::Destination::Preferences);
+        chat.on_picker_providers(request, vec![picker_provider("gemini", "Gemini")]);
+        chat.on_picker_models(request, "gemini".into(), Ok(vec![model]));
         for ch in query.chars() {
             chat.handle_key_event(KeyCode::Char(ch).into());
         }
         let menu = render_bottom_popup(&chat, 100);
         assert!(menu.contains(&format!("› {expected}")), "{menu}");
     }
+}
+
+#[tokio::test]
+async fn ag_feature_picker_search_saves_the_account_without_changing_chat() {
+    use codex_settings::Event;
+    use codex_settings::Page;
+    use codex_settings::picker::Destination;
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let preset = get_available_model(&chat, "gpt-5.5");
+    let original = chat.config.model_provider_id.clone();
+    for page in [Page::TitleModel, Page::SuggestionModel] {
+        let request = chat.start_settings_picker(Destination::Feature(page));
+        chat.on_picker_providers(
+            request,
+            vec![
+                picker_provider("openai", "OpenAI"),
+                picker_provider("work", "Work"),
+            ],
+        );
+        for id in ["openai", "work"] {
+            chat.on_picker_models(request, id.into(), Ok(vec![preset.clone()]));
+        }
+        for ch in "work".chars() {
+            chat.handle_key_event(KeyCode::Char(ch).into());
+        }
+        chat.handle_key_event(KeyCode::Enter.into());
+        let selected = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                AppEvent::ForkSetting(Event::SetFeatureModel(destination, Some(target))) => {
+                    Some((destination, target))
+                }
+                _ => None,
+            })
+            .expect("search selects an account and a model");
+        assert_eq!(selected.0, page);
+        assert_eq!(selected.1.provider, "work");
+        assert_eq!(selected.1.model, preset.model);
+        assert_eq!(chat.config.model_provider_id, original);
+        let request = chat.start_settings_picker(Destination::Feature(page));
+        chat.handle_key_event(KeyCode::Esc.into());
+        chat.on_picker_providers(request, vec![picker_provider("work", "Work")]);
+        assert!(chat.no_modal_or_popup_active());
+    }
+}
+
+#[tokio::test]
+async fn ag_delegation_picker_updates_only_the_selected_role() {
+    use codex_config::config_toml::delegation::Target;
+    use codex_protocol::protocol::MultiAgentVersion;
+    use codex_settings::Event;
+    use codex_settings::picker::Destination;
+    use codex_settings::subagent::Action;
+    use codex_settings::subagent::Draft;
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut model = get_available_model(&chat, "gpt-5.5");
+    model.multi_agent_version = None;
+    let mut excluded = model.clone();
+    excluded.model = "ineligible".into();
+    excluded.display_name = "Ineligible".into();
+    excluded.multi_agent_version = Some(MultiAgentVersion::Disabled);
+    let coordinator = Target {
+        provider: "openai".into(),
+        model: model.model.clone(),
+    };
+    let draft = Draft {
+        coordinator: coordinator.clone(),
+        index: None,
+        enter: None,
+        subagent: None,
+    };
+    let request = chat.start_settings_picker(Destination::Delegation(Box::new(draft), false));
+    chat.on_picker_providers(request, vec![picker_provider("work", "Work")]);
+    chat.on_picker_models(request, "work".into(), Ok(vec![excluded, model.clone()]));
+    let menu = render_bottom_popup(&chat, 120);
+    assert!(!menu.contains("Ineligible"), "{menu}");
+    chat.handle_key_event(KeyCode::Enter.into());
+    let draft = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| {
+            if let AppEvent::ForkSetting(Event::Delegation(action)) = event
+                && let Action::Edit(draft) = *action
+            {
+                return Some(draft);
+            }
+            None
+        })
+        .expect("choosing a subagent reopens the pair editor");
+    assert_eq!(draft.coordinator, coordinator);
+    assert_eq!(
+        draft.subagent,
+        Some(Target {
+            provider: "work".into(),
+            model: model.model
+        })
+    );
 }
 
 #[tokio::test]

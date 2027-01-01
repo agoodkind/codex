@@ -6,9 +6,12 @@ use super::*;
 use crate::app_event::PickerProvider;
 use crate::app_event::ProviderPage;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
+use codex_settings::picker::Destination;
 use codex_settings::picker::Providers;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+mod settings; // [ag]
 
 pub(super) const ACCOUNT_VIEW_ID: &str = "model-accounts";
 pub(super) const PROVIDER_MODELS_VIEW_ID: &str = "provider-models";
@@ -55,6 +58,8 @@ impl PickerPage {
 #[derive(Default)]
 pub(super) struct ProviderPicker {
     request: Option<Uuid>,
+    destination: Option<Destination>,
+    settings_models: HashMap<String, Vec<ModelPreset>>,
     labels: Vec<PickerProvider>,
     pages: HashMap<&'static str, PickerPage>,
     last_models: HashMap<String, String>,
@@ -65,6 +70,8 @@ pub(super) struct ProviderPicker {
 impl ProviderPicker {
     pub(super) fn reset(&mut self) {
         self.request = None;
+        self.destination = None;
+        self.settings_models.clear();
         self.results.clear();
         self.pages.clear();
     }
@@ -101,6 +108,9 @@ impl ChatWidget {
         {
             return None;
         }
+        if self.fork.provider_picker.destination.is_some() {
+            return Some(&self.config.model_provider_id);
+        }
         self.missing_provider()
             .or_else(|| self.model_catalog.provider())
     }
@@ -113,8 +123,21 @@ impl ChatWidget {
         if self.picker_provider(request_id).is_none() {
             return;
         }
-        if self.can_replace_missing_provider() {
+        if self.fork.provider_picker.destination.is_none() && self.can_replace_missing_provider() {
             self.model_popup_request_id = None;
+        }
+        if providers.is_empty() && self.fork.provider_picker.destination.is_some() {
+            self.fork.provider_picker.reset();
+            if self
+                .bottom_pane
+                .dismiss_active_view_if_id(MODEL_LOADING_VIEW_ID)
+            {
+                self.add_error_message(
+                    "Could not list providers. Check the server connection and provider settings."
+                        .into(),
+                );
+            }
+            return;
         }
         if providers.is_empty() {
             self.fork.provider_picker.reset();
@@ -163,6 +186,13 @@ impl ChatWidget {
             return;
         }
         let status = result.map(|models| {
+            if self.fork.provider_picker.destination.is_some() {
+                self.fork
+                    .provider_picker
+                    .settings_models
+                    .insert(provider.clone(), models);
+                return;
+            }
             self.model_catalog
                 .catalogs
                 .insert(Some(provider.clone()), models, None);
@@ -295,6 +325,7 @@ impl ChatWidget {
             ProviderPage::Accounts(group) => format!("{group} › Select account"),
             ProviderPage::Models(_) => "Select model".to_string(),
         };
+        self.add_settings_defaults(view_id, &page, &mut keys.rows, &mut items);
         for provider in &self.fork.provider_picker.labels {
             if !page.includes(provider) {
                 continue;
@@ -303,6 +334,7 @@ impl ChatWidget {
                 && self.model_catalog.provider() == Some(provider.id.as_str());
             let label = Providers(&self.fork.provider_picker.labels).display_name(provider);
             let choices = self.provider_choices(provider, active);
+            let active = self.settings_current(&provider.id, None).unwrap_or(active);
             if matches!(page, ProviderPage::Models(_)) {
                 if view_id != MODEL_SELECTION_VIEW_ID {
                     title = format!("{label} › Select model");
@@ -315,6 +347,7 @@ impl ChatWidget {
                     &mut keys.rows,
                     &mut items,
                 );
+                self.add_custom_model(&provider.id, &mut keys.rows, &mut items);
                 continue;
             }
             let (row_name, target) =
@@ -336,6 +369,7 @@ impl ChatWidget {
                 let scoped = self.scope_model_picker_event();
                 items.push(SelectionItem {
                     name: format!("{row_name} ›"),
+                    description: self.preference_summary(&target),
                     is_current: active,
                     actions: vec![Box::new(move |tx| {
                         tx.send(scoped(AppEvent::OpenProviderPage {
@@ -357,7 +391,9 @@ impl ChatWidget {
                 &mut search_items,
             );
         }
-        let header = if let Some(provider) = self.missing_provider() {
+        let header = if let Some(destination) = &self.fork.provider_picker.destination {
+            self.settings_header(destination, &title)
+        } else if let Some(provider) = self.missing_provider() {
             let heading = if view_id == MODEL_SELECTION_VIEW_ID {
                 "Choose a replacement model"
             } else {
@@ -443,6 +479,31 @@ impl ChatWidget {
         provider: &PickerProvider,
         active: bool,
     ) -> Result<Vec<ModelPreset>, Unavailable> {
+        if let Some(destination) = &self.fork.provider_picker.destination {
+            let picker = &self.fork.provider_picker;
+            if let Some(Err(message)) = picker.results.get(&provider.id) {
+                return Err(Unavailable::Failed(message.clone()));
+            }
+            let models = picker
+                .settings_models
+                .get(&provider.id)
+                .ok_or(Unavailable::Loading)?;
+            let choices = models
+                .iter()
+                .filter(|model| {
+                    model.show_in_picker
+                        && (!matches!(destination, Destination::Delegation(..))
+                            || codex_settings::subagent::eligible(model))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if choices.is_empty() && !matches!(destination, Destination::Feature(_)) {
+                return Err(Unavailable::Failed(
+                    "This account does not offer eligible models.".into(),
+                ));
+            }
+            return Ok(choices);
+        }
         // Keep the active thread's access restrictions when browsing another account.
         let listed = (!active).then(|| {
             self.model_catalog
@@ -503,6 +564,17 @@ impl ChatWidget {
             } else {
                 preset.display_name.clone()
             };
+            if let Some(destination) = &self.fork.provider_picker.destination {
+                items.push(self.settings_model_row(
+                    destination,
+                    provider_id,
+                    preset,
+                    model_name,
+                    label,
+                    &search,
+                ));
+                continue;
+            }
             let direct = match preset.supported_reasoning_efforts.as_slice() {
                 [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
                 [one] => {

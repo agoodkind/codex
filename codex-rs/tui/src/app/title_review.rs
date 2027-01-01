@@ -192,12 +192,11 @@ impl App {
             return;
         }
         let handle = server.request_handle();
-        let provider = widget.local_settings.tui.background.provider.clone();
+        let (provider, model) = Sample::Review(&title).target(widget);
         if provider.is_some() && matches!(handle, AppServerRequestHandle::Cloud(_)) {
             tracing::warn!("Configured background providers require a local or remote app server.");
             return;
         }
-        let model = Sample::Review(&title).model(widget);
         let usage = widget.fork.background_usage.clone();
         let destination = ThreadTitleDestination::Review;
         let cancellation = CancellationToken::new();

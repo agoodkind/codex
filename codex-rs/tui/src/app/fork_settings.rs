@@ -11,13 +11,12 @@ use crate::config_panel::fork::Page;
 use crate::config_update;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
-use codex_app_server_protocol::ProviderSettings;
 use codex_config::config_toml::ModelPickerPreference;
+use codex_config::config_toml::delegation::Target;
 use codex_settings::LocalEdit;
 use codex_settings::PreferenceEdit;
 use codex_settings::percentage;
-
-use std::time::Duration;
+use codex_settings::picker::Destination;
 
 impl App {
     pub(super) async fn handle_fork_setting(
@@ -42,67 +41,48 @@ impl App {
                     &keymap,
                 );
             }
-            Event::Open(
-                page @ (Page::TitleModel
-                | Page::SuggestionModel
-                | Page::SharedModel
-                | Page::ModelPicker
-                | Page::Provider),
-            ) => {
-                self.load_fork_catalog(server, page);
+            Event::Open(page @ (Page::TitleModel | Page::SuggestionModel)) => {
+                self.chat_widget
+                    .open_settings_picker(server, Destination::Feature(page));
+            }
+            Event::Open(Page::ModelPicker) => {
+                self.chat_widget
+                    .open_settings_picker(server, Destination::Preferences);
             }
             Event::Open(Page::Subagent) => self.open_delegation(),
             Event::Open(page) => {
                 let view = fork::menu(page, &self.local_settings);
                 self.chat_widget.show_selection_view(view);
             }
-            Event::Catalog {
-                page,
-                dismissed,
-                choices,
-            } => {
-                if codex_settings::discovery_view_is_present(&dismissed) {
-                    let view = if page == Page::ModelPicker {
-                        fork::picker_providers(&self.local_settings, choices)
-                    } else {
-                        fork::view(codex_settings::catalog(
+            Event::EnterModel(page, provider) => {
+                let tx = self.app_event_tx.clone();
+                let scoped = self.chat_widget.scope_model_picker_event();
+                let mut view = CustomPromptView::new(
+                    format!("Model for {provider}"),
+                    "Enter a model ID".into(),
+                    String::new(),
+                    None,
+                    Box::new(move |model| {
+                        tx.send(scoped(AppEvent::ForkSetting(Event::SetFeatureModel(
                             page,
-                            &self.local_settings.tui,
-                            choices,
-                        ))
-                    };
-                    self.chat_widget
-                        .replace_selection_view_if_present(fork::LOADING, view);
-                }
+                            Some(Target {
+                                provider: provider.clone(),
+                                model,
+                            }),
+                        ))))
+                    }),
+                );
+                view.set_keymap_bindings(&self.keymap);
+                self.chat_widget.show_bottom_pane_view(Box::new(view));
+            }
+            Event::SetFeatureModel(page, target) => {
+                let outcome = self.persist_feature_model(server, page, target).await;
+                self.finish_preference(page, outcome);
             }
             Event::Delegation(action) => {
                 if let Err(error) = self.delegation_action(server, *action).await {
                     self.chat_widget
                         .add_error_message(format!("Delegation: {error:#}"));
-                }
-            }
-            Event::PickModel(page, provider) => {
-                let models = server.list_provider_models(provider.clone());
-                self.load_fork_choices(
-                    async move { models.await.map_err(|error| error.to_string()) },
-                    move |dismissed, models| Event::Models {
-                        page,
-                        provider,
-                        dismissed,
-                        models,
-                    },
-                );
-            }
-            Event::Models {
-                page: _,
-                provider,
-                dismissed,
-                models,
-            } => {
-                if codex_settings::discovery_view_is_present(&dismissed) {
-                    let view = fork::picker_models(&self.local_settings, provider, models);
-                    self.chat_widget
-                        .replace_selection_view_if_present(fork::LOADING, view);
                 }
             }
             Event::PickEffort {
@@ -155,71 +135,19 @@ impl App {
         }
     }
 
-    fn load_fork_choices<T: Send + 'static>(
+    async fn persist_feature_model(
         &mut self,
-        fetch: impl Future<Output = Result<T, String>> + Send + 'static,
-        complete: impl FnOnce(tokio::sync::watch::Receiver<()>, Result<T, String>) -> Event
-        + Send
-        + 'static,
-    ) {
-        let (view, mut dismissed) = provider::progress(fork::LOADING, "Loading choices…");
-        self.chat_widget.show_selection_view(view);
-        let tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
-            let result = tokio::select! {
-                _ = dismissed.changed() => return,
-                result = tokio::time::timeout(Duration::from_secs(10), fetch) => {
-                    result.unwrap_or_else(|_| Err("Model discovery timed out.".into()))
-                }
-            };
-            tx.send(AppEvent::ForkSetting(complete(dismissed, result)));
-        });
-    }
-
-    fn load_fork_catalog(&mut self, server: &AppServerSession, page: Page) {
-        let provider = self
-            .local_settings
-            .tui
-            .background
-            .provider
-            .as_ref()
-            .unwrap_or(&self.chat_widget.config_ref().model_provider_id)
-            .clone();
-        let models = server.list_provider_models(provider);
-        let handle = server.request_handle();
-        self.load_fork_choices(
-            async move {
-                if matches!(page, Page::Provider | Page::ModelPicker) {
-                    let list = provider::rpc::list_providers(&handle).await?;
-                    return Ok(list
-                        .data
-                        .into_iter()
-                        .filter(|p| {
-                            if matches!(page, Page::ModelPicker) {
-                                return AppServerSession::picker_eligible(p);
-                            }
-                            matches!(
-                                p.settings,
-                                ProviderSettings::OpenAi | ProviderSettings::CustomGateway { .. }
-                            )
-                        })
-                        .map(|p| (p.id, p.name))
-                        .collect());
-                }
-                models.await.map_err(|err| err.to_string()).map(|items| {
-                    items
-                        .into_iter()
-                        .filter(|m| m.show_in_picker)
-                        .map(|m| (m.model, m.display_name))
-                        .collect()
-                })
-            },
-            move |dismissed, choices| Event::Catalog {
-                page,
-                dismissed,
-                choices,
-            },
-        );
+        server: &mut AppServerSession,
+        page: Page,
+        target: Option<Target>,
+    ) -> color_eyre::Result<()> {
+        let edit = codex_settings::feature_edit(page, target)?;
+        ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
+            .with_edits([config_edit(edit)])
+            .apply()
+            .await
+            .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
+        self.reload_fork_preferences(server, page, None).await
     }
 
     async fn persist_model_preference(
@@ -249,6 +177,10 @@ impl App {
         let outcome = self
             .persist_fork_preference(server, page, value.as_deref(), remove)
             .await;
+        self.finish_preference(page, outcome);
+    }
+
+    fn finish_preference(&mut self, page: Page, outcome: color_eyre::Result<()>) {
         let notice = match outcome {
             Ok(()) => None,
             Err(error) => Some(format!("Could not apply {}: {error:#}", page.label())),
@@ -396,14 +328,25 @@ mod tests {
             (Page::Hooks, "REX_BLOCK"),
             (Page::Suggestions, "false"),
             (Page::AcceptKey, "space"),
-            (Page::Provider, "work"),
-            (Page::SharedModel, "draft"),
-            (Page::TitleModel, "title"),
             (Page::InlineReasoning, "collapse_on_completion"),
             (Page::ReasoningStatus, "hint"),
         ] {
             app.persist_fork_preference(&mut server, page, Some(value), false)
                 .await?;
+        }
+        for (page, provider) in [
+            (Page::TitleModel, "openai"),
+            (Page::SuggestionModel, "gemini"),
+        ] {
+            app.persist_feature_model(
+                &mut server,
+                page,
+                Some(Target {
+                    provider: provider.into(),
+                    model: "shared-id".into(),
+                }),
+            )
+            .await?;
         }
         let (reopened, _) = app.load_local_settings().await?;
         assert_eq!(reopened.question_mode, QuestionMode::Shortcut);
@@ -414,9 +357,14 @@ mod tests {
             reopened.tui.suggestions.accept_key,
             codex_config::types::TuiPromptSuggestionKey::Space
         );
-        assert_eq!(reopened.tui.background.provider.as_deref(), Some("work"));
-        assert_eq!(reopened.tui.suggestion_model(), Some("draft"));
-        assert_eq!(reopened.tui.title_model(), Some("title"));
+        assert_eq!(
+            reopened.tui.suggestion_target(),
+            (Some("gemini"), Some("shared-id"))
+        );
+        assert_eq!(
+            reopened.tui.title_target(),
+            (Some("openai"), Some("shared-id"))
+        );
         assert_eq!(
             reopened.tui.reasoning.inline,
             InlineReasoningMode::CollapseOnCompletion
@@ -488,7 +436,7 @@ mod tests {
         );
         app.persist_fork_preference(&mut server, Page::Hooks, Some("REX_BLOCK"), true)
             .await?;
-        app.persist_fork_preference(&mut server, Page::TitleModel, None, false)
+        app.persist_feature_model(&mut server, Page::TitleModel, None)
             .await?;
         assert!(
             app.chat_widget
@@ -499,8 +447,12 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            app.chat_widget.local_settings.tui.title_model(),
-            Some("draft")
+            app.chat_widget.local_settings.tui.title_target(),
+            (None, None)
+        );
+        assert_eq!(
+            app.chat_widget.local_settings.tui.suggestion_target(),
+            (Some("gemini"), Some("shared-id"))
         );
         Ok(())
     }

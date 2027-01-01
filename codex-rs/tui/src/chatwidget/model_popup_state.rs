@@ -60,7 +60,7 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn scope_model_picker_event(&self) -> impl Fn(AppEvent) -> AppEvent + use<> {
+    pub(crate) fn scope_model_picker_event(&self) -> impl Fn(AppEvent) -> AppEvent + use<> {
         let backend = self.model_catalog.backend;
         let provider_revision = self.model_catalog.provider_revision();
         let thread_id = self.thread_id;

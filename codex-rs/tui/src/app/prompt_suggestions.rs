@@ -53,16 +53,13 @@ impl Sample<'_> {
         }
     }
 
-    pub(super) fn model(&self, widget: &ChatWidget) -> Option<String> {
+    pub(super) fn target(&self, widget: &ChatWidget) -> (Option<String>, Option<String>) {
         let settings = &widget.local_settings.tui;
-        self.output()
-            .model(
-                settings.suggestion_model(),
-                settings.title_model(),
-                settings.background.provider.is_some(),
-                widget.current_model(),
-            )
-            .map(str::to_owned)
+        self.output().target(
+            settings.suggestion_target(),
+            settings.title_target(),
+            widget.current_model(),
+        )
     }
 }
 
@@ -261,21 +258,32 @@ impl App {
         } else {
             Sample::Suggestion
         };
-        let model = kind.model(widget);
-        let provider = widget.local_settings.tui.background.provider.clone();
+        let (provider, model) = kind.target(widget);
         let usage = widget.fork.background_usage.clone();
+        let title_request = title_cancel.map(|cancel| {
+            (
+                cancel,
+                format!(
+                    "{} / {}",
+                    provider
+                        .as_deref()
+                        .unwrap_or(&widget.config_ref().model_provider_id),
+                    model.as_deref().unwrap_or_else(|| widget.current_model())
+                ),
+            )
+        });
         let completion = events.clone();
         let finish = move |request: SuggestionRequest,
                            temporary_thread_id,
                            text: Option<String>| {
-            if let Some(cancellation) = title_cancel {
+            if let Some((cancellation, target)) = title_request {
                 completion.send(AppEvent::GeneratedThreadTitle {
                     backend_id,
                     cancellation,
                     thread_id: request.thread_id,
                     temporary_thread_id,
                     destination: ThreadTitleDestination::RenameSuggestion { request_id: request.id },
-                    result: text.ok_or_else(|| "Could not generate a thread title. Try /rename again or specify a title.".to_owned()),
+                    result: text.ok_or_else(|| format!("Could not generate a title with {target}. Check Chat title model in /config or specify a title with /rename.")),
                 });
             } else {
                 completion.send(AppEvent::PromptSuggestionFinished {

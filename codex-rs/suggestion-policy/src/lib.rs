@@ -45,18 +45,20 @@ pub enum Output {
 }
 
 impl Output {
-    pub fn model<'a>(
+    pub fn target<'a>(
         self,
-        suggestion: Option<&'a str>,
-        title: Option<&'a str>,
-        explicit_provider: bool,
+        suggestion: (Option<&'a str>, Option<&'a str>),
+        title: (Option<&'a str>, Option<&'a str>),
         current: &'a str,
-    ) -> Option<&'a str> {
-        let configured = match self {
+    ) -> (Option<String>, Option<String>) {
+        let (provider, model) = match self {
             Self::Suggestion => suggestion,
             Self::Title => title,
         };
-        configured.or(explicit_provider.then_some(current))
+        (
+            provider.map(str::to_owned),
+            model.or(provider.map(|_| current)).map(str::to_owned),
+        )
     }
 
     pub fn feature(self) -> &'static str {

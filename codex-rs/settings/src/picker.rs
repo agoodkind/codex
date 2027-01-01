@@ -13,6 +13,13 @@ pub struct PickerProvider {
 }
 
 #[derive(Clone, Debug)]
+pub enum Destination {
+    Feature(super::Page),
+    Preferences,
+    Delegation(Box<super::subagent::Draft>, bool),
+}
+
+#[derive(Clone, Debug)]
 pub enum ProviderPage {
     Providers,
     Accounts(String),

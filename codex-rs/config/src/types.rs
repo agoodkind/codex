@@ -1015,6 +1015,8 @@ where
 mod background_models; // [ag]
 pub use background_models::BackgroundModels;
 pub use background_models::ChatTitles;
+pub use background_models::FeatureModel;
+pub use background_models::FeatureModels;
 pub use background_models::PromptSuggestions;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
@@ -1114,6 +1116,9 @@ pub struct Tui {
     pub background: BackgroundModels,
     #[serde(default)]
     pub chat_titles: ChatTitles,
+    /// [ag] Older releases reject new fields inside chat_titles and suggestions.
+    #[serde(default)]
+    pub feature_models: FeatureModels,
 
     /// Preferred attachment thumbnail size in drafts and sent messages.
     #[serde(default)]
