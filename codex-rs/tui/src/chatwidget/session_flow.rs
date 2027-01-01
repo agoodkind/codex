@@ -416,6 +416,12 @@ impl ChatWidget {
             self.apply_preferred_startup_mode();
         }
         self.apply_startup_mode();
+        // [ag] Check the restored team before accepting the first message.
+        if previous_thread_id != self.thread_id
+            && display != SessionConfiguredDisplay::SideConversation
+        {
+            self.check_resumed_team();
+        }
         let initial_user_message_pending = self.initial_user_message.is_some();
         self.submit_initial_user_message_if_pending();
         if self.mcp_startup_status.is_none()

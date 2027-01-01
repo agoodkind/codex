@@ -278,6 +278,10 @@ impl ChatWidget {
         if self.start_team_setup(&user_message, source) {
             return (true, None);
         }
+        // [ag] Leave an unsent message editable until the user chooses a replacement.
+        if self.request_replacement_team() {
+            return self.restore_handoff(user_message, &history_record);
+        }
         let restore_prompt = |message: UserMessage| message.for_retry(&history_record, source);
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud
             && user_message

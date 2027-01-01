@@ -90,6 +90,57 @@ async fn ag_delegation_settings_show_selected_help_below_rows_on_narrow_screens(
 }
 
 #[tokio::test]
+async fn ag_team_validation_uses_the_server_catalog_for_a_local_daemon() -> Result<()> {
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+    use codex_app_server_protocol::ClientRequest;
+    use serde_json::json;
+
+    let (client, mut commands, _events) = CloudClient::channel(1);
+    let server = AppServerSession::new(
+        crate::backend_id::BackendId::new(),
+        AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Embedded,
+    );
+    let mut team = draft("legacy", "Neon", "gemini").team;
+    for member in &mut team.subagents {
+        member.target = team.coordinator.clone();
+    }
+    for available in [true, false] {
+        let reply = async {
+            let command = commands.recv().await.expect("model catalog request");
+            let CloudOperation::Request(request) = command.operation else {
+                panic!("expected a request");
+            };
+            let ClientRequest::ModelList { params, .. } = *request else {
+                panic!("expected model/list");
+            };
+            assert_eq!(params.model_provider.as_deref(), Some("gemini"));
+            let response = if available {
+                Ok(Ok(json!({"data": [{
+                    "id": "coordinator", "model": "coordinator", "displayName": "Neon",
+                    "description": "", "hidden": false, "isDefault": true,
+                    "defaultReasoningEffort": "high", "supportedReasoningEfforts": []
+                }], "nextCursor": null})))
+            } else {
+                Err(std::io::Error::other("provider unavailable"))
+            };
+            command.response.send(response).unwrap();
+        };
+        let (result, ()) = tokio::join!(App::validate_team_models(&server, &team), reply);
+        if available {
+            let (effort, catalogs) = result?;
+            assert_eq!(effort, Some(ReasoningEffort::High));
+            assert_eq!(catalogs.len(), 1);
+        } else {
+            assert!(result.is_err());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn ag_plan_delegation_waits_for_an_explicit_level() {
     let mut app = Box::pin(make_test_app()).await;
     let team = draft("first", "Everyday", "openai").team;

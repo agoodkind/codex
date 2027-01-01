@@ -123,7 +123,7 @@ Choose **Sessions > Startup mode** in `/config` to start new chats in Default, P
 
 After Codex proposes a plan, select **Implement Plan With Subagents** to open **Delegation**. Review the team, choose a coordination level and confirm the coordinator’s tools. Select **Implement Plan** to start work in the current chat. **Back** and **Esc** return to the previous menu without starting work.
 
-Press **Shift+Tab** in the composer to cycle from Default to Plan to Delegation and back to Default. During startup, Codex counts each press and shows a pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
+Press **Shift+Tab** in the composer to cycle from Default to Plan to Delegation and back to Default. If Codex opens **Agent Teams** because a team is missing or unavailable, press **Shift+Tab** again to skip Delegation and keep the draft. **Esc** closes the picker without changing modes. During startup, Codex counts each press and shows a pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
 
 Enter `/plan` to select Plan directly or `/coordination` to choose a Delegation setting. Both commands and **Shift+Tab** work during a turn. Tools already running finish. Codex skips calls from the previous reply that have not started and tells the model why. The next model request uses the selected mode. If the reply finishes the turn, Codex waits for another message.
 
@@ -254,6 +254,8 @@ To choose each member manually, follow these steps.
 6. Select **Save Team**. Codex saves the team in `delegation.teams`. Older model pairs open as teams with one Balanced subagent.
 
 Saving changes makes them available the next time the team becomes active. Sending another message in a chat that already uses the team does not apply those changes. To use the new settings, leave Delegation and enter it again.
+
+When a chat reopens with a team that is no longer available, sending a message opens **Agent Teams** and keeps the message in the composer. Choose a replacement or press **Shift+Tab** to return to Default. Press **Enter** to send the draft.
 
 To delete the global default when other teams exist, choose its replacement and confirm **Delete Team**. **Back** keeps both teams and their preferences.
 
@@ -750,6 +752,8 @@ Each new interactive launch captures terminal exports before Codex reads its pri
 
 Each launch adds new variables and updates existing ones. Codex continues to use the previous value when a launch omits a variable. An empty export clears an ordinary setting. Codex ignores blank replacements for a provider’s `env_key` and variables that supply authentication headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`, `Api-Key`, or `X-Auth-Token`). For example, starting Codex without `WORK_API_KEY` leaves the key available to other chats. If Codex never received the key, the provider still reports it missing.
 
+When a terminal selects a team, the app server checks each provider’s credentials while loading its models. The terminal can use a team even when only the server has the provider key.
+
 Every conversation on that server uses the merged environment on its next turn, including Remote Control conversations. Active turns and independent requests finish with their original values. Each conversation retains its own working directory. After a launch changes `WORK_API_KEY`, the model picker uses the new key’s catalog.
 
 When both daemons support environment transfer, the running daemon sends its exports directly to the replacement before retiring. If the previous daemon predates this feature or cannot answer the update probe, the replacement uses its login or startup environment. A full stop and fresh start also rebuilds the environment.
@@ -1240,8 +1244,8 @@ Fork Rust tests:
 | [Tool availability](../codex-rs/tool-policy/src/tests.rs) | The tests check which tools, model overrides and question modes each session can use. |
 | [Delegation tools](../codex-rs/core/src/tools/spec_plan/delegation/tests.rs) | `ag_delegation_limits_the_registry_even_with_code_mode` |
 | [Agent team preferences](../codex-rs/config/src/config_toml/delegation/tests.rs) | `ag_legacy_pair_preserves_chat_key_and_effort`, `ag_team_preferences_survive_reordering_and_explicit_overrides`, `ag_invalid_team_never_silently_replaces_a_missing_preference` |
-| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat`, `ag_delegation_checkboxes_select_files_and_web_independently`, `ag_delegation_access_preserves_the_coordinator`, `ag_preferred_startup_mode_only_affects_fresh_chats`, `ag_plan_picker_requests_delegation_before_submission`, `ag_plan_back_returns_to_levels_without_applying_permissions`, `ag_delegation_model_command_opens_teams_without_changing_access`, `ag_delegation_permissions_remain_readable_in_a_narrow_picker` |
-| [Delegation settings](../codex-rs/tui/src/app/fork_settings/delegation/tests.rs) | `ag_agent_teams_save_and_replace_referenced_global_default`, `ag_agent_teams_render_the_full_roster_on_separate_lines`, `ag_empty_team_menu_explains_when_the_first_team_becomes_default`, `ag_delegation_settings_show_selected_help_below_rows_on_narrow_screens`, `ag_plan_delegation_waits_for_an_explicit_level` |
+| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat`, `ag_delegation_checkboxes_select_files_and_web_independently`, `ag_delegation_access_preserves_the_coordinator`, `ag_preferred_startup_mode_only_affects_fresh_chats`, `ag_plan_picker_requests_delegation_before_submission`, `ag_plan_back_returns_to_levels_without_applying_permissions`, `ag_delegation_model_command_opens_teams_without_changing_access`, `ag_shift_tab_skips_delegation_without_a_team_and_preserves_the_draft`, `ag_resumed_chat_keeps_the_draft_until_a_missing_team_is_replaced`, `ag_delegation_permissions_remain_readable_in_a_narrow_picker` |
+| [Delegation settings](../codex-rs/tui/src/app/fork_settings/delegation/tests.rs) | `ag_team_validation_uses_the_server_catalog_for_a_local_daemon`, `ag_agent_teams_save_and_replace_referenced_global_default`, `ag_agent_teams_render_the_full_roster_on_separate_lines`, `ag_empty_team_menu_explains_when_the_first_team_becomes_default`, `ag_delegation_settings_show_selected_help_below_rows_on_narrow_screens`, `ag_plan_delegation_waits_for_an_explicit_level` |
 | [Guided setup](../codex-rs/settings/src/subagent/setup/tests.rs) | `ag_team_setup_skips_supplied_preferences_and_returns_to_the_last_question` |
 | [Team recommendations](../codex-rs/settings/src/subagent/recommendation_tests.rs) | `ag_recommendation_uses_catalog_providers_and_assigns_distinct_draft_ids`, `ag_recommendation_rejects_unavailable_models_unsupported_effort_and_empty_teams`, `ag_prefill_preserves_unanswered_setup_questions`, `ag_revision_prompt_includes_current_choices_without_saved_ids` |
 | [Team setup cancellation](../codex-rs/tui/src/app/fork_settings/delegation/ag_inference_tests.rs) | `ag_team_setup_cancels_and_unsubscribes_an_isolated_thread_before_starting_a_turn` |

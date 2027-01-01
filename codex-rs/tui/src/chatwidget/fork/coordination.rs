@@ -49,6 +49,83 @@ impl ChatWidget {
         }
     }
 
+    const DELEGATION_ENTRY: &str = "delegation-entry";
+
+    pub(in crate::chatwidget) fn check_resumed_team(&mut self) {
+        self.fork.missing_team_on_resume = self.active_mode_kind().pair_key().filter(|key| {
+            self.thread_params_mode == crate::ThreadParamsMode::Embedded
+                && self.local_settings.delegation.team_by_key(*key).is_none()
+        });
+    }
+
+    fn needs_replacement_team(&self) -> bool {
+        self.fork.missing_team_on_resume.is_some_and(|key| {
+            self.active_mode_kind().pair_key() == Some(key)
+                && self.local_settings.delegation.team_by_key(key).is_none()
+        })
+    }
+
+    pub(in crate::chatwidget) fn request_replacement_team(&self) -> bool {
+        if !self.needs_replacement_team() || self.is_user_turn_pending_or_running() {
+            return false;
+        }
+        self.request_pair_action(Action::List(Some(self.active_mode_kind())));
+        true
+    }
+
+    pub(crate) fn prepare_delegation_entry(&self, view: &mut codex_settings::Menu) {
+        let guidance = if self.needs_replacement_team() {
+            "This chat’s team is no longer available. Choose a team or press Shift+Tab to return to Default. Codex will keep the draft."
+        } else if self.active_mode_kind().is_delegation() {
+            return;
+        } else {
+            "Delegation needs a team. Choose or create one, or press Shift+Tab to return to Default."
+        };
+        view.view_id = Self::DELEGATION_ENTRY;
+        view.subtitle = Some(guidance.into());
+        if !self.local_settings.delegation.normalized().teams.is_empty() {
+            view.note =
+                Some("Choosing a team switches this chat to Delegation immediately.".into());
+        }
+    }
+
+    pub(crate) fn show_team_list(&mut self, menu: codex_settings::Menu) {
+        let mut picker = crate::config_panel::fork::delegation_view(menu);
+        if picker.view_id == Some(Self::DELEGATION_ENTRY) {
+            let mut hints = crate::bottom_pane::popup_consts::picker_hint_line_for_keymap(
+                &self.bottom_pane.list_keymap(),
+            );
+            if !hints.spans.is_empty() {
+                hints.push_span(" · ".dim());
+            }
+            hints.push_span("shift+tab".bold());
+            hints.push_span(" to Default".dim());
+            picker.footer_hint = Some(hints);
+        }
+        self.show_selection_view(picker);
+    }
+
+    pub(in crate::chatwidget) fn skip_delegation_picker(&mut self, key: KeyEvent) -> bool {
+        if key.kind != KeyEventKind::Press
+            || !key_hint::plain(KeyCode::BackTab).is_press(key)
+            || self.bottom_pane.active_view_id() != Some(Self::DELEGATION_ENTRY)
+            || self.blocks_direct_input
+            || !self.collaboration_modes_enabled()
+        {
+            return false;
+        }
+        let Some(mask) = collaboration_modes::default_mode_mask(&self.model_catalog) else {
+            return false;
+        };
+        self.bottom_pane
+            .dismiss_active_view_if_id(Self::DELEGATION_ENTRY);
+        self.set_collaboration_mask_from_user_action(mask);
+        if self.bottom_pane.no_modal_or_popup_active() {
+            self.on_modal_or_popup_closed();
+        }
+        true
+    }
+
     pub(crate) fn request_pair_action(&self, action: codex_settings::subagent::Action) {
         self.app_event_tx
             .send(AppEvent::ForkSetting(codex_settings::subagent::event(
@@ -131,6 +208,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn remember_pair(&mut self, pair: Option<Selection>) {
+        self.fork.missing_team_on_resume = None;
         self.fork.delegation_pair = pair.map(Box::new);
         if let Some(path) = self.coordination_path() {
             let pair = self.fork.delegation_pair.clone();
