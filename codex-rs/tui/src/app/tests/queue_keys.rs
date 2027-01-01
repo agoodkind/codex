@@ -63,15 +63,11 @@ async fn resume_key(draft: &str, modifiers: KeyModifiers) -> Result<()> {
     let Op::UserTurn { items, .. } = next_user_turn_op(&mut ops) else {
         panic!("expected a user turn");
     };
-    let expected = match (interrupt, draft.is_empty()) {
-        (_, true) => "follow-up",
-        (true, false) => "follow-up\ndraft",
-        (false, false) => "draft",
-    };
+    let expected = if draft.is_empty() { "follow-up" } else { draft };
     assert!(matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == expected));
     assert_eq!(
         app.chat_widget.has_queued_follow_up_messages(),
-        !interrupt && !draft.is_empty()
+        !draft.is_empty()
     );
     server.shutdown().await?;
     Ok(())

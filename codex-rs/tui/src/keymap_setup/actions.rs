@@ -159,7 +159,7 @@ define_keymap_actions! {
         previous_permission_mode => "Switch to the previous available permission mode.",
         next_permission_mode => "Switch to the next available permission mode.",
         edit_queued_message => "Move forward through questions, then edit the last queued message.",
-        send_queued_now => "Stop the response and send queued messages with the draft.",
+        send_queued_now => "Interrupt and send only the draft, or send waiting messages if the composer is empty.",
         prompt_stack_back => "Move back through questions toward the composer.",
         skip_question => "Skip the focused question.",
         toggle_voice => "Start or stop a voice conversation.",

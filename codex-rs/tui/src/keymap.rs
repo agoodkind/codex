@@ -216,7 +216,7 @@ pub(crate) struct ChatKeymap {
     pub(crate) next_permission_mode: Vec<KeyBinding>,
     /// Move forward through async questions, then edit the most recently queued message.
     pub(crate) edit_queued_message: Vec<KeyBinding>,
-    /// [ag] Stop the current response and send queued messages with the draft.
+    /// [ag] Interrupt and send only the draft, or send waiting messages if the composer is empty.
     pub(crate) send_queued_now: Vec<KeyBinding>,
     /// Move back through async questions toward the composer.
     pub(crate) prompt_stack_back: Vec<KeyBinding>,
