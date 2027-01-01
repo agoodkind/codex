@@ -93,6 +93,7 @@ def next_status(update: StatusUpdate, previous: Status) -> Status | None:
         upstream=upstream,
         state=update.state,
         updated_at=now.replace(UTC_OFFSET, UTC_SUFFIX),
+        started_at=update.started_at,
         run=update.run or os.environ[GITHUB_RUN_ID],
         detail=detail,
         url=update.url,

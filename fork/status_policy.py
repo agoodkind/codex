@@ -37,6 +37,7 @@ class Status(BaseModel):
     upstream: str
     state: str
     updated_at: str
+    started_at: str | None = None
     run: RunId | None = None
     detail: str | None = None
     url: str | None = None
@@ -45,9 +46,11 @@ class Status(BaseModel):
 
 def later_run_reported(update: StatusUpdate, previous: Status) -> bool:
     """GitHub can deliver an older run's completion after a newer report."""
-    if not update.run or not update.started_at or previous.run == update.run:
+    if not update.run or not update.started_at:
         return False
-    previous_time = datetime.fromisoformat(previous.updated_at)
+    if previous.run is not None and str(previous.run) == str(update.run):
+        return False
+    previous_time = datetime.fromisoformat(previous.started_at or previous.updated_at)
     return previous_time > datetime.fromisoformat(update.started_at)
 
 
