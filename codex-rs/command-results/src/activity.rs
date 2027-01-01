@@ -114,8 +114,15 @@ fn parse<T>(command: &[String], build: impl FnOnce(&[&str]) -> Option<T>) -> Opt
 // An unqualified CLI read can establish the repository for a later local diff.
 pub fn local_review(command: &[String]) -> bool {
     parse(command, |argv| {
-        let [program, "pr", "view" | "diff" | "checks", args @ ..] = argv else {
-            return None;
+        let (program, args) = match argv {
+            [
+                program,
+                "pr",
+                "view" | "diff" | "checks" | "merge" | "edit" | "close",
+                args @ ..,
+            ]
+            | [program, "stack", "merge", args @ ..] => (program, args),
+            _ => return None,
         };
         Some(
             program.rsplit('/').next() == Some("gh")

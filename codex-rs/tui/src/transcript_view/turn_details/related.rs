@@ -38,7 +38,7 @@ impl ToolGroup {
                     branch: output.git_branch.as_deref(),
                 })
             });
-        self.worktrees = codex_command_results::group::reconcile(
+        self.associations = codex_command_results::group::reconcile(
             &mut self.summary.outcomes,
             self.call_count,
             calls,

@@ -505,7 +505,9 @@ Expanded details can identify the environment and the reported error. For exampl
 
 Codex recognizes renamed Rust test programs when the reported totals agree with the number of tests that started. It also distinguishes a shell permission error from a program that started and then reported a panic, an exception or a missing library. If the command stops without an explanation, the heading shows only what Codex can verify.
 
-Codex groups related commands in the order each group first appears. If Codex reads a file, checks Git status and reads another file, the heading can show **Read a.rs and b.rs, Checked app status**. Expand the group to see all three commands in execution order.
+While commands run, Codex groups related actions in the order they first appear. When a message closes the group, Codex ranks the heading once. Merges, deployments and releases appear first, followed by other changes, checks, reads and generic commands. Actions with equal priority keep their original order. Expand the group to see every command in execution order.
+
+Codex combines actions on one target and uses the highest priority among them. For example, **Viewed and merged PR #1750 into main** keeps both verbs and links the number to the pull request. Codex also links each number in the expanded rows when it can identify the repository. Matching numbers from different repositories stay separate.
 
 Codex lists pull request numbers before the details it inspected, as in **Viewed PR #285, #284, reviews, comments, and commits**. Each number links to its own pull request when Codex knows the repository. Expand the group to see which details Codex read for each pull request.
 
@@ -1288,8 +1290,8 @@ Fork Rust tests:
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
 | [Mixed command results](../codex-rs/tui/src/transcript_view/outcome_tests/mixed.rs) | Tests check action labels, failure colors, row alignment after a failure, resizing and access to commands and errors. |
-| [Command targets](../codex-rs/tui/src/transcript_view/outcome_tests/context.rs) | Tests check grouping across intervening actions, link destinations, expanded command order, list shortening, duplicate filenames, repetition counts, relative directories, clock formats and Git revisions. |
-| [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. |
+| [Command targets](../codex-rs/tui/src/transcript_view/outcome_tests/context.rs) | Tests check priority after a group finishes, shared targets, link destinations before and after resizing, expanded command order, list shortening, duplicate filenames, repetition counts, relative directories, clock formats and Git revisions. |
+| [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. It compares how often headings show merges and other changes before and after the group finishes. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |
 | [Command reports](../codex-rs/command-results/src/activity/reports.rs) | Tests check tool-specific diagnostics, test counts and stack overflows. |
 | [Runtime errors](../codex-rs/command-results/src/activity/reports/runtime.rs) | Tests cover process failures, missing packages, workspace dependency errors and incomplete startup reports. |

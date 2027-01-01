@@ -29,7 +29,7 @@ pub(crate) enum TurnRow {
     Tools(Arc<ToolGroup>),
     Member {
         distance: usize,
-        marks: Vec<brief::State>,
+        marks: Vec<brief::Mark>,
         command: Option<String>,
         additional: Vec<String>,
     },
@@ -90,7 +90,11 @@ impl TurnRow {
         if command.is_some()
             && let Some(cell) = cell
             && (expanded || group.is_none())
-            && (tools::uses_details(cell) || self.marks().contains(&brief::State::Failed))
+            && (tools::uses_details(cell)
+                || self
+                    .marks()
+                    .iter()
+                    .any(|mark| mark.state == brief::State::Failed))
         {
             return self.tool_layout(cell, width, expanded, auxiliary, bidi_layout, opened);
         }
@@ -126,9 +130,12 @@ impl TurnRow {
                     let line = Line::from(format!("      {label}")).dim();
                     lines.push(clipped_line(line, width));
                 } else if nested {
-                    first = command
-                        .as_ref()
-                        .map(|id| (id.clone(), Line::from(format!("{arrow} {label}")).dim()));
+                    first = command.as_ref().map(|id| {
+                        (
+                            id.clone(),
+                            HyperlinkLine::new(Line::from(format!("{arrow} {label}")).dim()),
+                        )
+                    });
                 } else if group.is_none() {
                     return detail
                         .layout(lines, auxiliary, width)
@@ -183,7 +190,7 @@ struct Entry {
 pub(crate) struct ToolGroup {
     brief: Option<Arc<brief::Brief>>,
     slots: Vec<Option<usize>>,
-    worktrees: Vec<related::Checkout>,
+    associations: command_group::Associations,
     anchor: Option<usize>,
     members: Vec<(usize, usize)>,
     command: Option<String>,
@@ -487,7 +494,16 @@ impl TurnDetails {
                 continue;
             };
             let group = Arc::make_mut(group);
-            let mut marks = brief::collect(group, cells, active);
+            // A gap between calls does not close a group. A subsequent message does.
+            let finished = !latest
+                || self.preview
+                || group.members.first().is_some_and(|(last, _)| {
+                    cells.get(last + 1..).is_some_and(|rest| {
+                        rest.iter()
+                            .any(|cell| !crate::thread_transcript::is_hidden_activity_detail(cell))
+                    })
+                });
+            let mut marks = brief::collect(group, cells, active, finished);
             for id in group.ids.iter_mut().rev() {
                 if !id.starts_with("summary:") {
                     continue;

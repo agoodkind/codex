@@ -80,7 +80,7 @@ pub(crate) struct TextLayout {
     pub(super) separated: bool,
     pub(super) disclosure: bool,
     // The nested command shares this header. Keep its ID and label out of selectable text.
-    pub(super) first_command: Option<(String, Line<'static>)>,
+    pub(super) first_command: Option<(String, HyperlinkLine)>,
     leading_blank_hidden: bool,
     disclosure_control: Option<DisclosureControl>,
 }
@@ -453,9 +453,7 @@ impl TextLayout {
         }
         if let Some((_, command)) = &self.first_command {
             let indent = detail::Detail::Nested.bar_column(self.width);
-            let mut line = command.clone();
-            line.spans.insert(0, " ".repeat(indent).into());
-            let line = truncate_line_with_ellipsis_if_overflow(line, usize::from(self.width));
+            let line = tools::command_line(command, " ".repeat(indent), self.width);
             self.insert_presentation_row(control_row + height, source_offset, indent, line);
         }
         self.disclosure = true;

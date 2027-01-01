@@ -256,7 +256,7 @@ fn ag_completed_runs_increment_in_place() {
     cells.push(command("next", "pwd", ""));
     let next = parked_screen(&mut view, &cells, None);
     assert!(
-        next.contains("Ran 34 commands")
+        next.contains("Read runner.py at HEAD, +33 more")
             && next.contains("New message")
             && next.contains("Ran pwd"),
         "{next}"

@@ -39,20 +39,28 @@ pub struct Call<'a> {
     pub branch: Option<&'a str>,
 }
 
+#[derive(Default, Clone)]
+pub struct Associations {
+    pub checkouts: Vec<Checkout>,
+    // Each entry records the result slot representing one additional call.
+    pub joined: Vec<usize>,
+}
+
 /// Calls arrive in execution order. A missing call breaks any pending association.
 pub fn reconcile<'a>(
     results: &mut [Vec<Outcome>],
     call_count: usize,
     calls: impl Iterator<Item = Option<Call<'a>>>,
     command_text: fn(&[String]) -> String,
-) -> Vec<Checkout> {
-    let mut checkouts = Vec::new();
+) -> Associations {
+    let mut associations = Associations::default();
     if results.is_empty() || call_count < 2 {
-        return checkouts;
+        return associations;
     }
     let mut detached: Option<(usize, PathBuf)> = None;
     let mut created: Option<(usize, String)> = None;
     let mut previous = None;
+    let mut reviews = Vec::new();
 
     for call in calls {
         let Some(call) = call.filter(|call| call.success) else {
@@ -73,6 +81,13 @@ pub fn reconcile<'a>(
             previous = None;
             continue;
         };
+        if matches!(
+            op.kind,
+            Kind::Review | Kind::Lookup | Kind::Check | Kind::Inspection
+        ) && crate::local_review(call.command)
+        {
+            reviews.push((cwd, i));
+        }
         let raw = command_text(call.command);
         if raw
             .split_whitespace()
@@ -119,7 +134,7 @@ pub fn reconcile<'a>(
                 } else {
                     " for branch "
                 };
-                checkouts.push(Checkout {
+                associations.checkouts.push(Checkout {
                     tree,
                     branch: prior.map(|(slot, _)| slot),
                     switch: i,
@@ -138,11 +153,61 @@ pub fn reconcile<'a>(
             && !results[i].is_empty()
         {
             combine(results, j, i, &raw, call.output, call.branch);
+            if results[j].is_empty() {
+                associations.joined.push(i);
+            } else if results[i].is_empty() {
+                associations.joined.push(j);
+            }
         }
 
         previous = Some((i, cwd));
     }
-    checkouts
+    resolve_reviews(results, &reviews);
+    associations
+}
+
+// Only an unqualified lookup in this directory can identify its default repository.
+fn resolve_reviews(results: &mut [Vec<Outcome>], reviews: &[(&Path, usize)]) {
+    let mut repositories = std::collections::HashMap::new();
+    for &(cwd, i) in reviews {
+        for op in &results[i] {
+            for part in &op.parts {
+                if let Part::Link(_, url) = part
+                    && let Some((repo, _)) = url
+                        .strip_prefix("https://github.com/")
+                        .and_then(|s| s.split_once("/pull/"))
+                {
+                    let key = repo.to_ascii_lowercase();
+                    let known = repositories.entry(cwd).or_insert_with(|| Some(key.clone()));
+                    if known.as_ref() != Some(&key) {
+                        *known = None;
+                    }
+                }
+            }
+        }
+    }
+    for &(cwd, i) in reviews {
+        let Some(Some(repo)) = repositories.get(cwd) else {
+            continue;
+        };
+        for op in &mut results[i] {
+            for op in
+                std::iter::once(&mut op.parts).chain(op.compact.as_mut().map(|c| &mut c.parts))
+            {
+                for part in op {
+                    if let Part::Name(number) = part
+                        && number
+                            .strip_prefix('#')
+                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                        && let Some(Part::Link(_, url)) =
+                            crate::github::target(Some(repo), &format!("PR {number}"))
+                    {
+                        *part = Part::Link(number.clone(), url);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn combine(

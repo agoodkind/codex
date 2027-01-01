@@ -40,7 +40,8 @@ fn ag_failed_calls_break_the_worktree_and_checkout_association() {
             }),
         ];
         let original = results.clone();
-        let associations = reconcile(&mut results, 3, calls.into_iter(), |args| args.join(" "));
+        let associations =
+            reconcile(&mut results, 3, calls.into_iter(), |args| args.join(" ")).checkouts;
         assert_eq!(results, original);
         if failed {
             assert!(associations.is_empty());
