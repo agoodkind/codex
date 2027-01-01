@@ -274,6 +274,10 @@ impl ChatWidget {
         {
             return (false, None);
         }
+        // [ag] A team interview uses a separate read-only request.
+        if self.start_team_setup(&user_message, source) {
+            return (true, None);
+        }
         let restore_prompt = |message: UserMessage| message.for_retry(&history_record, source);
         if self.thread_params_mode != crate::ThreadParamsMode::Cloud
             && user_message

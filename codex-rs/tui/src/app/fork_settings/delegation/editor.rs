@@ -159,6 +159,10 @@ impl App {
                     Err(error) => Err(error),
                 };
                 match result {
+                    Ok(()) if let TeamList::Guided(level) = draft.list => {
+                        self.chat_widget.fork.team_setup = None;
+                        self.after_team_setup(draft.team, level);
+                    }
                     Ok(()) => match draft.list.open(draft.list_index) {
                         Action::Teams(list, selected) => {
                             self.show_agent_teams(server, list, selected, None).await

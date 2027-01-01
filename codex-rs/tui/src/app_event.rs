@@ -2328,6 +2328,25 @@ pub(crate) enum AppEvent {
     /// Requests saving a local `/config` preference and refreshing its effective value.
     SaveConfigPreference(crate::config_panel::ConfigPreference),
     ForkSetting(crate::config_panel::fork::Event),
+    // [ag] Keep setup results separate from ordinary chat turns.
+    TeamSetupCatalog {
+        id: Uuid,
+        result: Result<codex_settings::subagent::setup::Catalog, String>,
+    },
+    TeamSetupStarted {
+        backend_id: BackendId,
+        id: Uuid,
+        thread_id: ThreadId,
+        run: tokio::sync::oneshot::Sender<
+            tokio::sync::mpsc::UnboundedReceiver<codex_app_server_protocol::ServerNotification>,
+        >,
+    },
+    TeamSetupFinished {
+        view_id: crate::backend_id::ThreadViewId,
+        id: Uuid,
+        thread_id: Option<ThreadId>,
+        result: Result<String, String>,
+    },
 
     /// Save the connected server's reasoning-summary default for new chats.
     SaveReasoningSummary {

@@ -17,5 +17,7 @@ codex-compaction-policy = { workspace = true }
 codex-config = { workspace = true }
 codex-protocol = { workspace = true }
 color-eyre = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 toml_edit = { workspace = true }
+uuid = { workspace = true }

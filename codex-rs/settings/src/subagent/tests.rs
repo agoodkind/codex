@@ -108,7 +108,12 @@ fn ag_empty_team_preferences_open_the_editor_with_their_own_return_destination()
     let config = Delegation::default();
     let labels = TeamLabels::default();
     let teams = list(&config, None, TeamList::Settings, &labels, 0);
-    assert_eq!(teams.items[0].name, "New Team");
+    assert!(
+        matches!(&teams.items[0].event, Event::Delegation(action) if matches!(action.as_ref(), Action::Setup(setup::Step::Start(_))))
+    );
+    assert!(
+        matches!(&teams.items[1].event, Event::Delegation(action) if matches!(action.as_ref(), Action::NewTeam(TeamList::Settings)))
+    );
     let global = choose_preference(&config, None, &labels);
     let overrides = provider_overrides(&config, &labels.providers, 0);
     let draft_for = |view: &Menu| {

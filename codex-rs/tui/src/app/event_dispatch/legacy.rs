@@ -2160,6 +2160,16 @@ impl App {
                 }
                 Box::pin(self.finish_prompt_suggestion(backend_id, &request, text)).await;
             }
+            // [ag] Complete the interview in the originating chat.
+            AppEvent::TeamSetupCatalog { id, result } => self.team_setup_catalog(app_server, id, result),
+            AppEvent::TeamSetupStarted { id, backend_id, thread_id, run } => {
+                if self.team_setup_pending(id) {
+                    self.register_setup_request(backend_id, thread_id, run);
+                }
+            }
+            AppEvent::TeamSetupFinished { view_id, id, thread_id, result } => {
+                self.finish_setup_in_view(app_server, view_id, id, thread_id, result);
+            }
             AppEvent::ForkSetting(event) => {
                 Box::pin(self.handle_fork_setting(app_server, event)).await;
                 tui.frame_requester().schedule_frame();

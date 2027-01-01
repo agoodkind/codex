@@ -2321,6 +2321,9 @@ impl App {
             | AppEvent::PromptSuggestionFinished { .. }
             | AppEvent::SelectProviderModel { .. }
             | AppEvent::ForkSetting(..)
+            | AppEvent::TeamSetupCatalog { .. } // [ag]
+            | AppEvent::TeamSetupStarted { .. }
+            | AppEvent::TeamSetupFinished { .. }
             | AppEvent::OpenDaemonMenu
             | AppEvent::ConfirmDaemonUpdate(..)
             | AppEvent::RunDaemonUpdate(..)

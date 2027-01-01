@@ -30,6 +30,9 @@ pub(super) fn allows_offline(event: &AppEvent, displayed_backend: bool) -> bool 
     matches!(
         event,
         AppEvent::ForkSetting(_)
+            | AppEvent::TeamSetupCatalog { .. }
+            | AppEvent::TeamSetupStarted { .. }
+            | AppEvent::TeamSetupFinished { .. }
             | AppEvent::ForkStatusChanged
             | AppEvent::UpdateInlineReasoning(..)
             | AppEvent::ReactToPrompt(_)

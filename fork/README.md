@@ -238,6 +238,14 @@ Codex chooses new nicknames from a list of historical figures unless the role su
 
 A team has one coordinator and one or more subagents. The coordinator chooses a team member for each assignment. Each member can use a different account, model and reasoning effort. Delegation menus show each setting, its value and an explanation. On narrow terminals, the explanation for the highlighted setting appears below the list.
 
+Select **Set Up With Codex** under **Models > Delegation > Agent Teams** in `/config`, or enter `$setup-team` in chat. Include preferences such as `$setup-team Review Go code with Gemini and prioritize quality` to skip questions those details answer.
+
+Codex asks about the work, priorities, coordinator and providers. The current model uses the answers, available models and saved team names to recommend a team in a separate read-only session. Choose **Make Changes** to revise the recommendation or **Review Team** to edit it. Only **Save Team** writes the team to settings.
+
+After saving, choose a default coordination level and confirm permissions, or select **Keep Current Setting**. These defaults apply to all teams unless a chat has its own settings. Select **Use Team Now** to switch the current chat.
+
+To choose each member manually, follow these steps.
+
 1. Open **Models > Delegation > Agent Teams** in `/config` and select **New Team**.
 2. Enter a unique name. **Coordinator** starts with the current chat model and reasoning effort. Select that row to change either setting.
 3. Select **Add Subagent**. Choose an account, a model and a reasoning effort when the model offers a choice.
@@ -1232,6 +1240,10 @@ Fork Rust tests:
 | [Agent team preferences](../codex-rs/config/src/config_toml/delegation/tests.rs) | `ag_legacy_pair_preserves_chat_key_and_effort`, `ag_team_preferences_survive_reordering_and_explicit_overrides`, `ag_invalid_team_never_silently_replaces_a_missing_preference` |
 | [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat`, `ag_delegation_checkboxes_select_files_and_web_independently`, `ag_delegation_access_preserves_the_coordinator`, `ag_preferred_startup_mode_only_affects_fresh_chats`, `ag_plan_picker_requests_delegation_before_submission`, `ag_plan_back_returns_to_levels_without_applying_permissions`, `ag_delegation_model_command_opens_teams_without_changing_access`, `ag_delegation_permissions_remain_readable_in_a_narrow_picker` |
 | [Delegation settings](../codex-rs/tui/src/app/fork_settings/delegation/tests.rs) | `ag_agent_teams_save_and_replace_referenced_global_default`, `ag_agent_teams_render_the_full_roster_on_separate_lines`, `ag_empty_team_menu_explains_when_the_first_team_becomes_default`, `ag_delegation_settings_show_selected_help_below_rows_on_narrow_screens`, `ag_plan_delegation_waits_for_an_explicit_level` |
+| [Guided setup](../codex-rs/settings/src/subagent/setup/tests.rs) | `ag_team_setup_skips_supplied_preferences_and_returns_to_the_last_question` |
+| [Team recommendations](../codex-rs/settings/src/subagent/recommendation_tests.rs) | `ag_recommendation_uses_catalog_providers_and_assigns_distinct_draft_ids`, `ag_recommendation_rejects_unavailable_models_unsupported_effort_and_empty_teams`, `ag_prefill_preserves_unanswered_setup_questions`, `ag_revision_prompt_includes_current_choices_without_saved_ids` |
+| [Team setup cancellation](../codex-rs/tui/src/app/fork_settings/delegation/ag_inference_tests.rs) | `ag_team_setup_cancels_and_unsubscribes_an_isolated_thread_before_starting_a_turn` |
+| [Team setup defaults](../codex-rs/tui/src/app/fork_settings/delegation/after_setup/tests.rs) | `ag_team_setup_access_returns_to_levels_and_can_keep_global_setting`, `ag_team_setup_saves_access_without_enabling_the_team_in_the_current_chat` |
 | [Team menus](../codex-rs/settings/src/subagent/tests.rs) | `ag_team_picker_lists_every_member_and_uses_provider_display_names`, `ag_plan_requires_access_confirmation_before_enabling_implementation`, `ag_provider_overrides_identify_the_inherited_team`, `ag_empty_team_preferences_open_the_editor_with_their_own_return_destination`, `ag_team_edits_preserve_permissions_and_the_original_chat`, `ag_deleting_a_team_uses_saved_names_and_clears_only_its_overrides` |
 | [Team name entry](../codex-rs/tui/src/bottom_pane/custom_prompt_view_tests.rs) | `ag_prompt_back_cancels_without_submitting_the_draft` |
 | [Team model picker](../codex-rs/tui/src/chatwidget/tests/team_model_picker.rs) | `ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort`, `ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effort_unset` |

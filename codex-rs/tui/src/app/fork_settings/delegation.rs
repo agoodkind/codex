@@ -1,5 +1,9 @@
 //! [ag] Apply an agent team after validating every member.
+mod after_setup;
 mod editor;
+mod inference;
+mod setup;
+pub(crate) use setup::TeamSetup;
 mod preferences;
 #[cfg(test)]
 mod tests;
@@ -198,6 +202,13 @@ impl App {
         ));
         match action {
             Action::Close => {}
+            Action::Setup(step) => self.team_setup_step(server, step),
+            Action::SetupAccess(..)
+            | Action::SaveSetupAccess(..)
+            | Action::SetupDone(_)
+            | Action::SetupLevels(..) => {
+                self.after_setup_action(server, action).await?;
+            }
             Action::Root(selected) => self.delegation_root(selected),
             Action::List(mode) => {
                 let list = mode.map_or(TeamList::Settings, TeamList::Chat);

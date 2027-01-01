@@ -123,6 +123,7 @@ pub(crate) struct WidgetForkState {
     // Only a live push can trigger a GitHub request.
     pub(crate) live_pushes: HashSet<String>,
     coordination: Option<ModeKind>,
+    pub(crate) team_setup: Option<Box<crate::app::TeamSetup>>,
     pub(crate) delegation_pair: Option<Box<codex_config::config_toml::delegation::Selection>>,
     pub(super) mcp_menu: super::mcp_menu::Menu,
     pub(crate) previews: crate::app::image_previews::Viewer,

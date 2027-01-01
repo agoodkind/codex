@@ -37,6 +37,7 @@ pub(crate) enum TemporaryThreadKind {
     Recap,
     // [ag] A fresh chat can generate a manual suggestion before its first turn.
     PromptSuggestion,
+    TeamSetup,
 }
 
 /// Settings for an isolated structured request using the visible thread's provider.
@@ -64,6 +65,7 @@ pub(crate) async fn start_temporary_thread(
         cwd,
         active_permission_profile,
     } = options;
+    let isolated_dynamic_tools = kind == TemporaryThreadKind::TeamSetup;
     let (source, permissions, preferred_approval_policy) = match kind {
         TemporaryThreadKind::PromptSuggestion | TemporaryThreadKind::Title => (
             if kind == TemporaryThreadKind::PromptSuggestion {
@@ -71,6 +73,11 @@ pub(crate) async fn start_temporary_thread(
             } else {
                 BackgroundOutput::Title.feature()
             },
+            Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
+            Some(AskForApproval::Never),
+        ),
+        TemporaryThreadKind::TeamSetup => (
+            "team_setup",
             Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
             Some(AskForApproval::Never),
         ),
@@ -110,6 +117,10 @@ pub(crate) async fn start_temporary_thread(
                     runtime_workspace_roots: Some(Vec::new()),
                     ephemeral: Some(true),
                     thread_source: Some(ThreadSource::Feature(source.to_string())),
+                    base_instructions: isolated_dynamic_tools
+                        .then(|| "Help the user set up an agent team.".to_string()),
+                    developer_instructions: isolated_dynamic_tools.then(String::new),
+                    isolated_dynamic_tools,
                     environments: Some(Vec::new()),
                     dynamic_tools: Some(Vec::new()),
                     selected_capability_roots: Some(Vec::new()),
@@ -122,6 +133,13 @@ pub(crate) async fn start_temporary_thread(
     })
     .await
     .map_err(|_| eyre!("temporary structured thread start timed out"))??;
+
+    if isolated_dynamic_tools && !response.isolated_dynamic_tools {
+        unsubscribe_temporary_thread(request_handle, response.thread.id).await;
+        return Err(eyre!(
+            "the app server did not isolate the team setup thread"
+        ));
+    }
 
     if kind == TemporaryThreadKind::Recap
         && let Some(expected_profile) = permissions
@@ -288,9 +306,28 @@ pub(crate) async fn run_temporary_structured_turn(
     cancellation: CancellationToken,
     usage: Option<UsageTarget>,
 ) -> color_eyre::Result<String> {
+    run_temporary_structured_turn_with_timeout(
+        request_handle,
+        params,
+        notifications,
+        cancellation,
+        usage,
+        STRUCTURED_TURN_TIMEOUT,
+    )
+    .await
+}
+
+pub(crate) async fn run_temporary_structured_turn_with_timeout(
+    request_handle: AppServerRequestHandle,
+    params: TurnStartParams,
+    notifications: UnboundedReceiver<ServerNotification>,
+    cancellation: CancellationToken,
+    usage: Option<UsageTarget>,
+    timeout: Duration,
+) -> color_eyre::Result<String> {
     let thread_id = params.thread_id.clone();
     let mut turn_id = None;
-    let result = tokio::time::timeout(STRUCTURED_TURN_TIMEOUT, async {
+    let result = tokio::time::timeout(timeout, async {
         if cancellation.is_cancelled() {
             return Err(eyre!("temporary structured turn cancelled"));
         }

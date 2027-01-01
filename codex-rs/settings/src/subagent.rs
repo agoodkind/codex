@@ -8,10 +8,13 @@ use codex_config::config_toml::delegation::Team;
 use codex_config::config_toml::delegation::TeamTarget;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ModeKind;
+use codex_protocol::delegation::CoordinationLevel;
 use std::collections::BTreeMap;
 
 mod editor;
-mod policy; // [ag]
+mod policy;
+pub mod recommendation;
+pub mod setup; // [ag]
 pub use editor::*;
 pub use policy::*;
 
@@ -38,6 +41,11 @@ pub enum Action {
     Root(usize),
     Teams(TeamList, usize),
     NewTeam(TeamList),
+    Setup(setup::Step),
+    SetupAccess(Team, CoordinationLevel, Access),
+    SaveSetupAccess(Team, CoordinationLevel, Access),
+    SetupDone(Team),
+    SetupLevels(Team, CoordinationLevel),
     Edit(Draft, usize),
     Name(Draft),
     Named(Draft, String),
@@ -72,6 +80,7 @@ pub enum Action {
 
 #[derive(Clone, Debug)]
 pub enum TeamList {
+    Guided(CoordinationLevel),
     Settings,
     Chat(ModeKind),
     Plan(ThreadId, Option<Team>, Option<Access>),
@@ -83,6 +92,7 @@ pub enum TeamList {
 impl TeamList {
     pub fn open(self, selected: usize) -> Action {
         match self {
+            Self::Guided(_) => Action::Setup(setup::Step::Review),
             Self::GlobalDefault => Action::GlobalDefault,
             Self::ProviderOverrides => Action::ProviderOverrides(selected),
             Self::ProviderOverride(provider, index) => Action::ProviderOverride(provider, index),
@@ -331,10 +341,24 @@ pub fn list(
             }
         });
     }
-    items.push(item("New Team", Action::NewTeam(list.clone())));
+    if matches!(list, TeamList::Settings) {
+        items.push(describe(
+            item(
+                "Set Up With Codex",
+                Action::Setup(setup::Step::Start(String::new())),
+            ),
+            "Answer a few questions to get a recommendation.",
+        ));
+        items.push(describe(
+            item("New Team", Action::NewTeam(list.clone())),
+            "Choose each agent and its model manually.",
+        ));
+    } else {
+        items.push(item("New Team", Action::NewTeam(list.clone())));
+    }
     let (guidance, back) = match list {
         TeamList::Settings => (
-            "Each team has one coordinator and one or more subagents. Each member can use a different model, provider and reasoning effort.",
+            "A team has one coordinator and one or more subagents. The coordinator assigns work to each subagent.",
             Action::Root(0),
         ),
         TeamList::Chat(_) => (
