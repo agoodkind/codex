@@ -40,6 +40,25 @@ def replay_reverse(ref: str, source: str, record: str) -> bool:
     expected = RESULT.fullmatch(result)
     if not separator or not expected or not patch:
         raise ValueError(f"Invalid reverse patch for {source}")
+    paths = input_paths(listing, source)
+    if git("ls-tree", ref, "--", *paths) != listing:
+        return False
+
+    with TemporaryDirectory() as directory:
+        env = {**os.environ, INDEX_FILE: str(Path(directory) / "index")}
+        git("update-index", "--index-info", stdin=listing + "\n", env=env)
+        original = git("write-tree", env=env)
+        git("apply", "--cached", "--unidiff-zero", "-", stdin=patch + "\n", env=env)
+        actual = git("write-tree", env=env)
+        if actual == original or actual != expected.group(1):
+            raise ValueError(f"Review the reverse patch result for {source}")
+        if input_paths(git("ls-tree", "-r", actual), source) != paths:
+            raise ValueError(f"Reverse patch changed the file list for {source}")
+    return True
+
+
+def input_paths(listing: str, source: str) -> list[str]:
+    """Require regular Rust files and preserve the order Git uses for a tree."""
     paths: list[str] = []
     for entry in listing.splitlines():
         match = INPUT.fullmatch(entry)
@@ -48,16 +67,7 @@ def replay_reverse(ref: str, source: str, record: str) -> bool:
         paths.append(match.group(1))
     if source not in paths:
         raise ValueError(f"Missing reverse input for {source}")
-    if git("ls-tree", ref, "--", *paths) != listing:
-        return False
-
-    with TemporaryDirectory() as directory:
-        env = {**os.environ, INDEX_FILE: str(Path(directory) / "index")}
-        git("update-index", "--index-info", stdin=listing + "\n", env=env)
-        git("apply", "--cached", "--unidiff-zero", "-", stdin=patch + "\n", env=env)
-        if git("write-tree", env=env) != expected.group(1):
-            raise ValueError(f"Review the reverse patch result for {source}")
-    return True
+    return paths
 
 
 def reverse_matches(ref: str, snapshot: str, conflicts: set[str]) -> set[str]:
@@ -92,11 +102,11 @@ def main() -> None:
     print(f"{EDIT_LABEL}: {edit_count}")
     print(f"{CONFLICT_LABEL}: {len(conflicts)}")
     matched = reverse_matches(HEAD, snapshot, set(conflicts))
-    print(f"Verified reverse resolutions: {len(matched)}")
+    print(f"Verified reverse patch replays: {len(matched)}")
     print(f"Reverse conflicts without a verified patch: {len(conflicts) - len(matched)}")
     for path in conflicts:
         if path in matched:
-            print(f"  {path} (verified reverse resolution)")
+            print(f"  {path} (verified reverse patch)")
         else:
             print(f"  {path}")
 

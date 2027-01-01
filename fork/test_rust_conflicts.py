@@ -471,6 +471,14 @@ class ResolutionTests(GitTestCase):
         with expect_error(ValueError, "Review the reverse patch result"):
             reverse_matches(git("write-tree"), snapshot, {source})
 
+        git("read-tree", original)
+        stage_text(f"{RUST}/other.rs", UNRELATED_EDIT.decode())
+        expanded = git("write-tree")
+        extra = git("diff", "--full-index", "--unified=0", original, expanded)
+        stage_text(path, f"Result: {expanded}\n{listing}\n\n{extra}\n")
+        with expect_error(ValueError, "Reverse patch changed the file list"):
+            reverse_matches(git("write-tree"), snapshot, {source})
+
     def test_reject_unlisted_snapshots(self) -> None:
         path = f"{KEYMAP_IMPORT}/{OTHER_SNAPSHOT}{WHOLE_FILE_SUFFIX}"
         stage_text(path, INVALID_RECORD)
