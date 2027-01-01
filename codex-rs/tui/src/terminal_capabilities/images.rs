@@ -26,6 +26,14 @@ pub(crate) fn fullscreen_graphics() -> FullscreenGraphics {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn supports_reaction_overlay() -> bool {
+    matches!(
+        super::direct_terminal_name(),
+        Some(TerminalName::Rex | TerminalName::Ghostty | TerminalName::Kitty)
+    )
+}
+
 /// Some implementations discard pixel data when the placement is removed.
 pub(crate) fn retains_image_data() -> bool {
     terminal_info().name != TerminalName::Iterm2

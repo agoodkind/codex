@@ -68,6 +68,11 @@ impl UserHistoryCell {
         Some(Arc::new(prompt))
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn reaction_emoji(&self) -> Option<&'static str> {
+        self.presentation.reaction
+    }
+
     pub(super) fn reaction_edge(&self, width: u16) -> Option<Line<'static>> {
         codex_transcript_format::reaction_edge(
             self.presentation.reaction?,

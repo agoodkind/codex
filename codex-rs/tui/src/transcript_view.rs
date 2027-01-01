@@ -25,6 +25,9 @@ mod layout;
 mod mutations;
 mod prompt_header;
 mod push_links; // [ag] Resolve GitHub pushes outside the render loop.
+#[cfg(target_os = "macos")]
+mod reaction_images; // [ag] Draw reactions across the prompt boundary.
+mod reactions; // [ag] Paint reactions after laying out prompts.
 mod search;
 mod select_mode;
 mod selection;
@@ -117,6 +120,8 @@ enum RenderContent {
 pub(crate) struct TranscriptView {
     pub(crate) image_protocol: Option<crate::pets::ImageProtocol>,
     pub(crate) cell_size: Option<(u32, u32)>,
+    #[cfg(target_os = "macos")]
+    reaction_images: reaction_images::Reactions,
     pub(crate) bidi_layout: bool,
     pub(crate) agent_links: Option<crate::backend_id::BackendId>,
     pub(crate) document_links: bool,
@@ -180,6 +185,8 @@ impl Default for TranscriptView {
         Self {
             image_protocol: None,
             cell_size: None,
+            #[cfg(target_os = "macos")]
+            reaction_images: reaction_images::Reactions::default(),
             bidi_layout: false,
             agent_links: None,
             document_links: false,
@@ -322,6 +329,8 @@ impl TranscriptView {
         current_cells: &[Arc<dyn HistoryCell>],
         content: RenderContent,
     ) {
+        #[cfg(target_os = "macos")]
+        self.reaction_images.clear_placements();
         // Replies measures its height before painting. Reuse that frame exactly once.
         let previous_viewport_height = self
             .measured_dot_frame
@@ -570,13 +579,6 @@ impl TranscriptView {
         for (row_area, visible) in self.rows_area.rows().zip(&self.visible) {
             let (index, row, layout) = (visible.index, visible.row, &visible.layout);
             layout.render(row_area, buf, row);
-            // [ag] Reactions occupy the bottom padding of rich prompts.
-            if self.mode == HistoryRenderMode::Rich
-                && row + 1 == layout.row_count()
-                && let Some(cell) = cells.get(index)
-            {
-                crate::history_cell::reactions::render_edge(cell.as_ref(), row_area, buf);
-            }
             if self.agent_links.is_some() {
                 layout.underline_agent_links(row_area, buf, row);
             }
@@ -586,6 +588,7 @@ impl TranscriptView {
                 layout.highlight(0..layout.text().len(), row_area, buf, row);
             }
         }
+        self.paint_reactions(area.bottom(), buf, cells);
         if let Some(pointer) = self
             .selection
             .as_ref()
@@ -771,6 +774,8 @@ impl TranscriptView {
 
     pub(crate) fn image_placements(&self) -> Vec<crate::transcript_image::ImagePlacement> {
         let mut placements = Vec::new();
+        #[cfg(target_os = "macos")]
+        placements.extend(self.reaction_images.placements());
         let mut y = self.rows_area.y;
         for rows in self.visible.chunk_by(|a, b| a.index == b.index) {
             let entry_y = y;
