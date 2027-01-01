@@ -152,9 +152,11 @@ impl App {
             }
             self.drain_outgoing_thread_events(/*reattached*/ None).await;
         }
-        let saved = self.thread_views.get(key).is_some()
-            || self.threads.input_states.contains_key(&key)
-            || self.threads.thread_event_channels.contains_key(&id);
+        let saved = cloud::verify_saved_login(
+            self.thread_views.get(key).is_some(),
+            self.threads.input_states.contains_key(&key),
+            self.threads.thread_event_channels.contains_key(&id),
+        );
         let rows = &mut self.agents_overview.cloud_rows;
         if saved && !matches!(&rows.handle, Some(h) if Box::pin(verify(h)).await) {
             rows.login_revoked.cancel();

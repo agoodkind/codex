@@ -9,6 +9,7 @@ use toml::Value as TomlValue;
 
 pub mod edit;
 pub mod patch;
+pub mod resume; // [ag]
 #[cfg(test)]
 mod tests;
 

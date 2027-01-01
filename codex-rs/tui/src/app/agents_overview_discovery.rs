@@ -30,6 +30,14 @@ const PAGE_SIZE: u32 = 10;
 const NO_STATE_DB: &str = "state DB unavailable for section-ordered thread listing";
 
 // Pair each row with its batched receipt before buffering or merging source pages.
+mod pagination; // [ag]
+mod policy; // [ag] Classify and rank discovered conversations.
+pub(super) use policy::HistorySort;
+pub(super) use policy::is_overview_root;
+pub(super) use policy::is_visible_in_agents_overview;
+pub(super) use policy::matches_query;
+pub(super) use policy::supports_pinning;
+
 fn listed_threads(page: ThreadListResponse) -> impl Iterator<Item = (Thread, bool)> {
     page.data.into_iter().map(move |thread| {
         let unread = page
@@ -86,13 +94,10 @@ pub(crate) async fn list_pinned_threads(
                     threads.extend(
                         listed_threads(page).filter(|(thread, _)| supports_pinning(thread, cloud)),
                     );
-                    let Some(next_cursor) = next_cursor else {
+                    cursor = pagination::next_pin_page(&mut seen_cursors, next_cursor)?;
+                    if cursor.is_none() {
                         break;
-                    };
-                    if !seen_cursors.insert(next_cursor.clone()) {
-                        return Err("Pinned history returned a repeated cursor".to_string());
                     }
-                    cursor = Some(next_cursor);
                 }
                 Err(TypedRequestError::Server { source, .. })
                     if matches!(source.code, -32602..=-32600)
@@ -107,36 +112,6 @@ pub(crate) async fn list_pinned_threads(
         }
     }
     Ok(Some(threads))
-}
-
-pub(super) fn is_visible_in_agents_overview(thread: &Thread) -> bool {
-    !thread.ephemeral && thread.attached_to_thread_id.is_none()
-}
-
-pub(super) fn is_overview_root(thread: &Thread) -> bool {
-    is_visible_in_agents_overview(thread)
-        && thread.parent_thread_id.is_none()
-        && !matches!(
-            thread.source,
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
-        )
-}
-
-pub(super) fn supports_pinning(thread: &Thread, cloud: bool) -> bool {
-    if !is_overview_root(thread) {
-        return false;
-    }
-    let source = &thread.source;
-    if cloud {
-        return !matches!(source, SessionSource::SubAgent(_))
-            && thread.originator.as_deref().is_some_and(|origin| {
-                crate::app_server_session::CLOUD_ORIGINATORS.contains(&origin)
-            });
-    }
-    matches!(
-        source,
-        SessionSource::Cli | SessionSource::VsCode | SessionSource::Exec | SessionSource::AppServer
-    ) || matches!(source, SessionSource::Custom(source) if matches!(source.as_str(), "atlas" | "chatgpt"))
 }
 
 #[derive(Clone, Debug)]
@@ -196,10 +171,6 @@ impl AgentsOverviewDiscovery {
         limit: usize,
         search_sort: Option<HistorySort>,
     ) -> (Vec<(Thread, bool)>, bool) {
-        let timestamp = |thread: &Thread| match search_sort {
-            Some(sort) => sort.timestamp(thread),
-            None => thread.recency_at.unwrap_or(thread.updated_at),
-        };
         let [interactive, other] = &mut self.sources;
         // Cloud does not support filtering its task list to Exec and AppServer threads.
         if matches!(handle, AppServerRequestHandle::Cloud(_)) {
@@ -212,27 +183,7 @@ impl AgentsOverviewDiscovery {
                 vec![ThreadSourceKind::Exec, ThreadSourceKind::AppServer]
             ),
         );
-        let mut rows = Vec::new();
-        for _ in 0..limit {
-            let next = self
-                .sources
-                .iter()
-                .enumerate()
-                .filter_map(|(index, source)| {
-                    source.rows.front().map(|(thread, _)| (index, thread))
-                })
-                .max_by(|(_, left), (_, right)| {
-                    timestamp(left)
-                        .cmp(&timestamp(right))
-                        .then_with(|| left.id.cmp(&right.id))
-                })
-                .map(|(index, _)| index);
-            let Some(index) = next else { break };
-            if let Some(row) = self.sources[index].rows.pop_front() {
-                rows.push(row);
-            }
-        }
-        (rows, left && right)
+        (self.drain_batch(limit, search_sort), left && right)
     }
 
     pub(super) fn has_cloud_refresh_pending(&self) -> bool {
@@ -253,10 +204,7 @@ impl AgentsOverviewDiscovery {
             if !refresh_recent {
                 let (mut rows, complete) =
                     self.next_batch(handle, limit, /*search_sort*/ None).await;
-                let mut seen = HashSet::new();
-                rows.retain(|(thread, _)| {
-                    ThreadId::from_string(&thread.id).is_ok_and(|id| seen.insert(id))
-                });
+                pagination::deduplicate(&mut rows);
                 return (rows, complete);
             }
             let mut recent = Self::default();
@@ -264,30 +212,7 @@ impl AgentsOverviewDiscovery {
             let count = recent.sources.len() * PAGE_SIZE as usize;
             let (rows, complete) = recent.next_batch(handle, count, /*search_sort*/ None).await;
             for (saved, fresh) in self.sources.iter_mut().zip(recent.sources) {
-                if fresh.cursor.is_none() && !fresh.exhausted {
-                    continue; // This source failed. Keep its saved position.
-                }
-                // An unchanged continuation also handles ties in second-resolution timestamps.
-                let overlaps = saved.sort_key == fresh.sort_key
-                    && saved
-                        .first_page
-                        .as_ref()
-                        .zip(fresh.first_page.as_ref())
-                        .is_some_and(|(old, new)| {
-                            new.oldest < old.newest
-                                || (new.oldest == old.oldest
-                                    && new.continuation.is_some()
-                                    && new.continuation == old.continuation)
-                        });
-                if overlaps && !fresh.exhausted {
-                    saved
-                        .rows
-                        .retain(|(thread, _)| !rows.iter().any(|(row, _)| row.id == thread.id));
-                    saved.first_page = fresh.first_page;
-                } else {
-                    // Without overlap, the fresh cursor can reach tasks ahead of saved history.
-                    *saved = fresh;
-                }
+                saved.refresh(fresh, &rows);
             }
             return (rows, complete);
         }
@@ -382,111 +307,15 @@ impl SourcePage {
                 .await;
             match result {
                 Err(TypedRequestError::Server { source, .. })
-                    if self.sort_key == ThreadSortKey::RecencyAt
-                        && matches!(source.code, -32600 | -32602)
-                        && source.message.contains("recency_at") =>
-                {
-                    self.sort_key = ThreadSortKey::UpdatedAt;
-                    self.cursor = None;
-                }
+                    if self.retry_with_updated_order(source.code, &source.message) => {}
                 Ok(page) => {
-                    if page.next_cursor.is_some() && page.next_cursor == self.cursor {
-                        return false;
-                    }
-                    if self.cursor.is_none()
-                        && !matches!(handle, AppServerRequestHandle::Cloud(_))
-                        && let Some((first, last)) = page.data.first().zip(page.data.last())
-                    {
-                        let timestamp = |row: &Thread| match self.sort_key {
-                            ThreadSortKey::RecencyAt => row.recency_at.unwrap_or(row.updated_at),
-                            ThreadSortKey::UpdatedAt | ThreadSortKey::SectionPosition => {
-                                row.updated_at
-                            }
-                            ThreadSortKey::CreatedAt => row.created_at,
-                        };
-                        self.first_page = Some(FirstPage {
-                            newest: timestamp(first),
-                            oldest: timestamp(last),
-                            continuation: page
-                                .next_cursor
-                                .clone()
-                                .map(|cursor| (cursor, last.id.clone())),
-                        });
-                    }
-                    self.exhausted = page.next_cursor.is_none();
-                    self.cursor = page.next_cursor.clone();
-                    self.rows.extend(
-                        listed_threads(page).filter(|(thread, _)| is_overview_root(thread)),
-                    );
-                    return true;
+                    return self.accept(page, matches!(handle, AppServerRequestHandle::Cloud(_)));
                 }
                 Err(error) => {
                     tracing::warn!(%error, "failed to list more agent threads");
                     return false;
                 }
             }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum HistorySort {
-    #[default]
-    Relevance,
-    Created,
-    Updated,
-}
-
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum TitleMatch {
-    Exact,
-    Prefix,
-    Contains,
-    Other,
-}
-
-impl HistorySort {
-    pub(super) fn order_key(
-        self,
-        thread: &Thread,
-        query: &str,
-    ) -> (TitleMatch, std::cmp::Reverse<i64>) {
-        let tier = if self == Self::Relevance {
-            let title = super::agents_overview_view::display_title(thread).to_lowercase();
-            if title == query {
-                TitleMatch::Exact
-            } else if title.starts_with(query) {
-                TitleMatch::Prefix
-            } else if title.contains(query) {
-                TitleMatch::Contains
-            } else {
-                TitleMatch::Other
-            }
-        } else {
-            TitleMatch::Other
-        };
-        (tier, std::cmp::Reverse(self.timestamp(thread)))
-    }
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Relevance => "Relevance",
-            Self::Created => "Created",
-            Self::Updated => "Updated",
-        }
-    }
-
-    fn sort_key(self) -> ThreadSortKey {
-        match self {
-            Self::Created => ThreadSortKey::CreatedAt,
-            Self::Relevance | Self::Updated => ThreadSortKey::UpdatedAt,
-        }
-    }
-
-    pub(super) fn timestamp(self, thread: &Thread) -> i64 {
-        match self {
-            Self::Created => thread.created_at,
-            Self::Relevance | Self::Updated => thread.updated_at,
         }
     }
 }
@@ -513,8 +342,12 @@ impl HistoryCursor {
         limit: usize,
         sort: HistorySort,
     ) -> (Vec<(Thread, bool)>, bool) {
-        let start_archived =
-            limit != 0 && !self.discovery.has_more() && self.include_archived && !self.archived;
+        let start_archived = policy::archived_pass(
+            limit,
+            self.discovery.has_more(),
+            self.include_archived,
+            self.archived,
+        );
         if self.refresh_pins || start_archived {
             match list_pinned_threads(handle, /*archived*/ true).await {
                 Ok(pins) => {
@@ -580,20 +413,6 @@ impl HistorySearch {
     fn invalidate_backend(&mut self, backend: BackendId) {
         self.starts.retain(|(owner, ..)| *owner != backend);
     }
-}
-
-pub(super) fn matches_query(thread: &Thread, query: &str) -> bool {
-    let name = thread.name.as_deref().unwrap_or_default();
-    let cwd = &thread.cwd;
-    format!("{name} {} {cwd}", thread.preview)
-        .to_lowercase()
-        .contains(query)
-        || thread.id.to_lowercase().contains(query)
-        || thread
-            .git_info
-            .as_ref()
-            .and_then(|git| git.branch.as_deref())
-            .is_some_and(|branch| branch.to_lowercase().contains(query))
 }
 
 impl App {

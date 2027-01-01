@@ -54,3 +54,27 @@ async fn ag_push_cache_expires_and_observes_shared_retry_time() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn ag_stored_push_evidence_takes_precedence_over_live_lookups() {
+    let review = Review {
+        title: "Add login".into(),
+        url: "https://github.com/acme/widgets/pull/42".into(),
+    };
+    let snapshot = Entry {
+        expires: 0,
+        review: Some(review.clone()),
+    };
+    assert_eq!(
+        PushLookup::select(Some(snapshot), true),
+        PushLookup::Stored(Some(review.clone()))
+    );
+    assert_eq!(PushLookup::select(None, false), PushLookup::Stored(None));
+    assert_eq!(PushLookup::select(None, true), PushLookup::Live);
+    let mut known = review.clone();
+    assert!(!review.supplements(Some(&known)));
+    known.title.clear();
+    assert!(review.supplements(Some(&known)));
+    known.url.push('1');
+    assert!(!review.supplements(Some(&known)));
+}

@@ -801,6 +801,8 @@ pub struct ResolvedMcpCatalog {
     conflicts: Vec<McpServerConflict>,
 }
 
+mod materialize; // [ag]
+
 impl ResolvedMcpCatalog {
     pub fn exposure(&self) -> McpServerExposure {
         self.exposure
@@ -905,42 +907,7 @@ impl ResolvedMcpCatalog {
             let previous = self
                 .server_by_name(&name)
                 .expect("materialized MCP server must have a catalog registration");
-            let source = previous.source.clone();
-            let precedence = match &source {
-                McpServerSource::Plugin(_) => RegistrationPrecedence::Plugin(Reverse(0)),
-                McpServerSource::SelectedPlugin(_) => {
-                    RegistrationPrecedence::SelectedPlugin(Reverse(0))
-                }
-                McpServerSource::Config => RegistrationPrecedence::Config,
-                McpServerSource::Compatibility { .. } => RegistrationPrecedence::Compatibility,
-                McpServerSource::Extension { .. } => RegistrationPrecedence::Extension(0),
-            };
-            let credential_policy = previous.credential_policy();
-            let mut registration = McpServerRegistration::new(
-                previous.name().to_owned(),
-                source,
-                config,
-                precedence,
-                credential_policy,
-            );
-            if previous.key.scoped_environment_id().is_some() {
-                registration = registration.with_environment_scope();
-            }
-            registration.protocol_mode = previous.protocol_mode();
-            if previous.request_auth_provider().is_some()
-                || previous.request_hook().is_some()
-                || previous.in_process_transport().is_some()
-            {
-                // A materialized registration cannot retarget in-process credentials.
-                if registration.config.transport != previous.config().transport {
-                    registration.config.enabled = false;
-                } else {
-                    registration.request_auth_provider = previous.request_auth_provider().cloned();
-                    registration.request_hook = previous.request_hook().cloned();
-                    registration.in_process_transport = previous.in_process_transport().cloned();
-                }
-            }
-            builder.register(registration);
+            builder.register(previous.materialize(config));
         }
         builder.build()
     }

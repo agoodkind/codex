@@ -2,20 +2,20 @@
 
 # [ag] Check release measurements and test cache retention without GitHub credentials.
 require "minitest/autorun"
-require_relative "link_report"
+require_relative "link_metrics"
 require_relative "test_cache"
 
 class ReleaseCacheTest < Minitest::Test
   def test_only_prior_removals_count_as_returning_objects
     before = { "old" => 55, "kept" => 25 }
     after = { "kept" => 25, "new" => 10, "back" => 5 }
-    changes = LinkReport.cache_changes(before, after, [{ "removed" => %w[back kept] }])
+    changes = LinkMetrics.cache_changes(before, after, [{ "removed" => %w[back kept] }])
 
     assert_equal ["back"], changes[:returned]
     assert_equal ["old"], changes[:removed]
     assert_equal %w[new back], changes[:added]
     assert_equal [2, 80, 3, 40], changes.values_at(:before_count, :before_bytes, :after_count, :after_bytes)
-    assert_empty LinkReport.cache_changes({}, after, [])[:returned]
+    assert_empty LinkMetrics.cache_changes({}, after, [])[:returned]
   end
 
   def test_wall_time_excludes_overlapping_worker_totals
@@ -25,9 +25,9 @@ class ReleaseCacheTest < Minitest::Test
       { "name" => "Total Run ThinLTO", "dur" => 7_500_000 },
       { "name" => "Total Thin backend", "dur" => 14_000_000 }
     ]
-    times = LinkReport.durations(events, 12)
+    times = LinkMetrics.durations(events, 12)
     assert_equal [3, 1, 0.5, 7.5], times.values_at(:outside_linker, :linker_outside_lto, :other_lto, :thinlto)
-    assert_raises(KeyError) { LinkReport.durations([], 12) }
+    assert_raises(KeyError) { LinkMetrics.durations([], 12) }
   end
 
   def snapshot(id, lock = "a")

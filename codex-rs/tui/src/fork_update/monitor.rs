@@ -30,7 +30,7 @@ struct LastCheck {
 }
 
 pub(super) fn fresh(checked: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    checked <= now && now - checked < INTERVAL
+    codex_release_policy::fresh(checked, now, INTERVAL)
 }
 
 pub(super) fn record_check(
@@ -66,16 +66,18 @@ fn last_check(root: &Path) -> Result<Option<LastCheck>> {
 
 impl LastCheck {
     fn result(&self) -> Result<()> {
-        if let Some(tag) = &self.install_failed {
-            return Err(InstallFailed(tag.clone()).into());
+        use codex_release_status::RecordedFailure;
+
+        match RecordedFailure::read(
+            self.install_failed.as_deref(),
+            self.config_rejected.as_ref(),
+            self.failure.as_deref(),
+        ) {
+            Some(RecordedFailure::Installation(tag)) => Err(InstallFailed(tag.to_owned()).into()),
+            Some(RecordedFailure::Configuration(rejected)) => Err(rejected.clone().into()),
+            Some(RecordedFailure::Lookup(reason)) => anyhow::bail!("{reason}"),
+            None => Ok(()),
         }
-        if let Some(rejected) = &self.config_rejected {
-            return Err(rejected.clone().into());
-        }
-        if let Some(reason) = &self.failure {
-            anyhow::bail!("{reason}");
-        }
-        Ok(())
     }
 }
 

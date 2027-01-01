@@ -1,0 +1,33 @@
+Result: 98a4977e0651adcd349f0fda903fcb33a1993b7a
+100644 blob 0971a0aa8380af629202988f5471dec2f6338afc	codex-rs/core/src/session/token_budget.rs
+100644 blob 5ea7f50520f223033389a6992f6c9b8222eb04cb	codex-rs/core/src/session/token_budget/resolution.rs
+
+diff --git a/codex-rs/core/src/session/token_budget/resolution.rs b/codex-rs/core/src/session/token_budget/resolution.rs
+index 5ea7f50520f223033389a6992f6c9b8222eb04cb..e563cb98c908eea3d52d028aeb222330fe9d30a5 100644
+--- a/codex-rs/core/src/session/token_budget/resolution.rs
++++ b/codex-rs/core/src/session/token_budget/resolution.rs
+@@ -93,0 +94,4 @@ pub(in crate::session) fn resolve_token_budget(
++    if !use_model_defaults {
++        return configured_token_budget.cloned();
++    }
++
+@@ -102,12 +105,0 @@ pub(in crate::session) fn resolve_token_budget(
+-    // Hosted note bodies belong in agent.thread_hint, even with custom budget prompts.
+-    let mut configured_token_budget = configured_token_budget.cloned();
+-    if let Some(budget) = &mut configured_token_budget
+-        && budget.use_history_notes_extension
+-        && model_defaults.history_notes_api_version.as_deref() == Some("harness_v1")
+-    {
+-        budget.context_window_as_tool_output = true;
+-    }
+-    if !use_model_defaults {
+-        return configured_token_budget;
+-    }
+-
+@@ -116 +107,0 @@ pub(in crate::session) fn resolve_token_budget(
+-            .as_ref()
+@@ -119 +109,0 @@ pub(in crate::session) fn resolve_token_budget(
+-            .as_ref()
+@@ -136 +126 @@ pub(in crate::session) fn resolve_token_budget(
+-        return configured_token_budget;
++        return configured_token_budget.cloned();

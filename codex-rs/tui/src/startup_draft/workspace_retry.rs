@@ -18,7 +18,7 @@ use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use color_eyre::eyre::bail;
 use std::future::Future;
 use std::io;
-use std::time::Duration;
+mod policy; // [ag] Validate saved accounts and server retry instructions.
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -71,21 +71,6 @@ impl AppServerSession {
 }
 
 impl WorkspaceCheck {
-    fn same_verified_identity(&self, other: &Self) -> bool {
-        self.status == WorkspaceStatus::Ready
-            && self.user == other.user
-            && self.workspace == other.workspace
-    }
-
-    fn matches(&self, response: &GetAccountResponse) -> bool {
-        matches!(response.account, Some(Account::Chatgpt { .. }))
-            && response.user_id.as_ref() == Some(&self.user)
-            && response
-                .workspace_routing
-                .as_ref()
-                .is_some_and(|route| route.chatgpt_account_id == self.workspace)
-    }
-
     fn start(self, handle: AppServerRequestHandle) -> watch::Receiver<Self> {
         let (sender, receiver) = watch::channel(self);
         tokio::spawn(async move {
@@ -147,46 +132,22 @@ pub(crate) async fn read_account(
             },
         })
         .await?;
-    let Some(active) = saved.active_session_id else {
-        // External logins require the ordinary online check.
-        if server.fork.workspace_check.is_some() {
-            bail!(ACCOUNT_CHANGED);
+    let current = server
+        .fork
+        .workspace_check
+        .as_ref()
+        .map(|check| check.borrow().clone());
+    match policy::verify_saved(
+        saved,
+        &cached,
+        config.forced_chatgpt_workspace_id.as_deref(),
+        current.as_ref(),
+    )? {
+        policy::Verification::Online => return server.read_account().await,
+        policy::Verification::Checking => {}
+        policy::Verification::Start(check) => {
+            server.fork.workspace_check = Some(check.start(handle))
         }
-        return server.read_account().await;
-    };
-    let Some(session) = saved
-        .sessions
-        .into_iter()
-        .find(|s| s.is_active && s.session_id == active)
-    else {
-        bail!(ACCOUNT_CHANGED);
-    };
-    let (Some(user), Some(workspace)) = (session.user_id, session.selected_workspace_account_id)
-    else {
-        bail!("The active ChatGPT session is missing its user or workspace. Sign in again.");
-    };
-    if user.trim().is_empty()
-        || workspace.trim().is_empty()
-        || cached.user_id.as_ref() != Some(&user)
-        || config
-            .forced_chatgpt_workspace_id
-            .as_ref()
-            .is_some_and(|allowed| !allowed.contains(&workspace))
-    {
-        bail!(ACCOUNT_CHANGED);
-    }
-    if let Some(current) = &server.fork.workspace_check {
-        let check = current.borrow();
-        if check.user != user || check.workspace != workspace {
-            bail!(ACCOUNT_CHANGED);
-        }
-    } else {
-        let check = WorkspaceCheck {
-            user,
-            workspace,
-            status: WorkspaceStatus::Waiting,
-        };
-        server.fork.workspace_check = Some(check.start(handle));
     }
     Ok(cached)
 }
@@ -195,28 +156,11 @@ async fn verify(handle: &AppServerRequestHandle) -> Result<GetAccountResponse, T
     loop {
         let request = RequestId::String(format!("startup-account-{}", Uuid::new_v4()));
         let result = account::read_account(handle, request).await;
-        let Some(delay) = result.as_ref().err().and_then(retry_delay) else {
+        let Some(delay) = result.as_ref().err().and_then(policy::retry_delay) else {
             return result;
         };
         tokio::time::sleep(delay).await;
     }
-}
-
-fn retry_delay(error: &TypedRequestError) -> Option<Duration> {
-    let TypedRequestError::Server { method, source } = error else {
-        return None;
-    };
-    if method != "account/read" || source.code != -32603 {
-        return None;
-    }
-    let data = source.data.as_ref()?;
-    if data.get("reason")? != "workspaceNetworkUnavailable" {
-        return None;
-    }
-    let millis = data.get("retryAfterMs")?.as_u64()?;
-    (1..=15_000)
-        .contains(&millis)
-        .then(|| Duration::from_millis(millis))
 }
 
 #[cfg(test)]

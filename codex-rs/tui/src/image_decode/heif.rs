@@ -13,25 +13,10 @@ use zune_heic::zune_core::bytestream::ZCursor;
 use zune_heic::zune_core::colorspace::ColorSpace;
 use zune_heic::zune_core::options::DecoderOptions;
 
-const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
-// A 48 megapixel camera image can include an alpha channel.
-const MAX_PIXEL_BYTES: usize = 192 * 1024 * 1024;
-
-pub(crate) fn has_extension(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        ["heic", "heiv", "heif"]
-            .iter()
-            .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-    })
-}
-
-pub(crate) fn has_header(bytes: &[u8]) -> bool {
-    bytes.get(4..8) == Some(b"ftyp")
-        && matches!(
-            bytes.get(8..12),
-            Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1")
-        )
-}
+use codex_image_preview::heif::MAX_FILE_BYTES;
+use codex_image_preview::heif::accepts_buffer;
+pub(crate) use codex_image_preview::heif::has_extension;
+pub(crate) use codex_image_preview::heif::has_header;
 
 pub(crate) fn check_file(file: &mut std::fs::File) -> io::Result<()> {
     if file.metadata()?.len() > MAX_FILE_BYTES as u64 {
@@ -125,7 +110,7 @@ pub(crate) fn decode(bytes: &[u8]) -> io::Result<DynamicImage> {
         .set_num_threads(1);
     let mut decoder = HeifDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder.decode_headers().map_err(invalid)?;
-    if !matches!(decoder.output_buffer_size(), Some(1..=MAX_PIXEL_BYTES)) {
+    if !accepts_buffer(decoder.output_buffer_size()) {
         return Err(invalid("invalid or oversized pixel buffer"));
     }
     let width = decoder.width().ok_or_else(|| invalid("missing width"))? as u32;

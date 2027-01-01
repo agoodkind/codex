@@ -5,6 +5,7 @@
 mod firewall;
 mod service;
 pub use service::provision_sandbox_in_process;
+mod permission_plan; // [ag]
 mod read_acl_mutex;
 
 use crate::DirectoryOpenDisposition;
@@ -42,7 +43,6 @@ use crate::string_from_sid_bytes;
 use crate::sync_persistent_deny_read_acls;
 use crate::to_wide;
 use crate::workspace_write_cap_sid_for_root;
-use crate::workspace_write_root_overlaps_path;
 use crate::write_file_atomically;
 use crate::write_setup_error_report;
 use anyhow::Context;
@@ -188,30 +188,20 @@ fn workspace_write_cap_sids_for_path(
     path: &Path,
 ) -> Result<Vec<String>> {
     let mut sid_strs = Vec::new();
-    for root in write_roots {
-        if workspace_write_root_overlaps_path(root, path) {
+    for root in permission_plan::overlapping_roots(write_roots, path) {
+        sid_strs.push(workspace_write_cap_sid_for_root(
+            codex_home,
+            command_cwd,
+            root,
+        )?);
+    }
+    if sid_strs.is_empty() {
+        for root in permission_plan::fallback_roots(command_cwd, write_roots) {
             sid_strs.push(workspace_write_cap_sid_for_root(
                 codex_home,
                 command_cwd,
                 root,
             )?);
-        }
-    }
-    if sid_strs.is_empty() {
-        if write_roots.is_empty() {
-            sid_strs.push(workspace_write_cap_sid_for_root(
-                codex_home,
-                command_cwd,
-                command_cwd,
-            )?);
-        } else {
-            for root in write_roots {
-                sid_strs.push(workspace_write_cap_sid_for_root(
-                    codex_home,
-                    command_cwd,
-                    root,
-                )?);
-            }
         }
     }
     Ok(sid_strs)

@@ -3,6 +3,10 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
+mod window;
+
+pub use window::WindowLimits;
+
 #[cfg(test)]
 mod tests;
 
@@ -162,5 +166,84 @@ impl Retention {
         self.reduced = true;
         self.over_limit = false;
         Retry::Reduced(self.keep_percent)
+    }
+}
+
+/// The caller decides whether a declined prepared result needs a foreground request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactionFallback {
+    Foreground,
+    /// Reserve the incoming text when checking the installed history.
+    BeforeInput(i64),
+    Skip,
+}
+
+pub fn before_sampling(
+    pending_tokens: i64,
+    pending_input_reaches_limit: impl FnOnce() -> bool,
+    recorded_usage_reaches_limit: bool,
+    synchronous_submit_hook: impl FnOnce() -> bool,
+) -> CompactionFallback {
+    if pending_tokens > 0 && pending_input_reaches_limit() && !synchronous_submit_hook() {
+        CompactionFallback::BeforeInput(pending_tokens)
+    } else if recorded_usage_reaches_limit {
+        CompactionFallback::Foreground
+    } else {
+        CompactionFallback::Skip
+    }
+}
+
+/// Returns true only when both turns declare compaction compatibility hashes and they differ.
+/// A missing hash does not provide enough information to trigger compaction.
+pub fn comp_hash_changed(previous: Option<&str>, current: Option<&str>) -> bool {
+    previous
+        .zip(current)
+        .is_some_and(|(previous, current)| previous != current)
+}
+
+pub fn requires_downshift(
+    model_changed: bool,
+    previous_window: i64,
+    current_window: i64,
+    active_tokens: i64,
+    total_limit: Option<i64>,
+) -> bool {
+    model_changed
+        && previous_window > current_window
+        && (active_tokens >= current_window
+            || total_limit.is_some_and(|limit| active_tokens > limit))
+}
+
+#[derive(Debug)]
+pub enum PendingInputPolicy {
+    Ignore,
+    FullWindowOnly,
+    FullWindowAndScope { buffered_limit: i64 },
+}
+
+impl PendingInputPolicy {
+    pub fn reaches_limit(
+        &self,
+        active_context_tokens: i64,
+        full_context_window_limit: Option<i64>,
+        scope_tokens: i64,
+        scope_limit: Option<i64>,
+        pending_tokens: i64,
+        already_compacted: bool,
+    ) -> bool {
+        let full_window_reached = full_context_window_limit
+            .is_some_and(|limit| active_context_tokens.saturating_add(pending_tokens) >= limit);
+        match self {
+            Self::Ignore => false,
+            Self::FullWindowOnly => full_window_reached,
+            Self::FullWindowAndScope { buffered_limit } => {
+                // A second summary cannot make the pending text itself smaller.
+                let skip_scope =
+                    already_compacted && scope_limit.is_some_and(|limit| pending_tokens >= limit);
+                full_window_reached
+                    || (!skip_scope
+                        && scope_tokens.saturating_add(pending_tokens) >= *buffered_limit)
+            }
+        }
     }
 }

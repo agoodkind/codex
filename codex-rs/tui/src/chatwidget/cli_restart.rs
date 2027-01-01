@@ -252,22 +252,24 @@ impl ChatWidget {
         // A startup confirmation still owns the visible draft. Leave it editable on restart.
         state.startup_submission = None;
         // [ag] Keep the original turn for receipt checks and preserve literal input.
-        for steer in state.pending_steers.drain(..).rev() {
-            state.queued_user_messages.push_front(QueuedUserMessage {
-                source: steer.source,
-                delivery: match steer.admitted_turn_id {
-                    Some(turn_id) => MessageDelivery::HeldSteer {
-                        turn_id,
-                        client_id: steer.client_id,
+        codex_input_dispatch::waiting::prepend_records(
+            &mut state.queued_user_messages,
+            &mut state.queued_user_message_history_records,
+            state.pending_steers.drain(..).map(|steer| {
+                let message = QueuedUserMessage {
+                    source: steer.source,
+                    delivery: match steer.admitted_turn_id {
+                        Some(turn_id) => MessageDelivery::HeldSteer {
+                            turn_id,
+                            client_id: steer.client_id,
+                        },
+                        None => MessageDelivery::Unconfirmed(Some(steer.client_id)),
                     },
-                    None => MessageDelivery::Unconfirmed(Some(steer.client_id)),
-                },
-                ..QueuedUserMessage::new(steer.user_message, QueuedInputAction::Literal)
-            });
-            state
-                .queued_user_message_history_records
-                .push_front(steer.history_record);
-        }
+                    ..QueuedUserMessage::new(steer.user_message, QueuedInputAction::Literal)
+                };
+                (message, steer.history_record)
+            }),
+        );
         state.submit_pending_steers_after_interrupt = false;
         if state.user_turn_pending_start {
             if let Some(prompt) = state.safety_buffering_prompt.take() {
@@ -303,9 +305,15 @@ impl ChatWidget {
                         MessageDelivery::Unconfirmed(Some(client_user_message_id.clone()));
                 }
                 MessageDelivery::AwaitingDispatch(receipt) => {
-                    message.delivery = match receipt.get().and_then(Option::as_ref) {
-                        Some(id) => MessageDelivery::Unconfirmed(Some(id.clone())),
-                        None => {
+                    use codex_input_dispatch::recovery::SnapshotDelivery;
+
+                    message.delivery = match codex_input_dispatch::recovery::snapshot_dispatch(
+                        receipt.get().and_then(Option::as_ref),
+                    ) {
+                        SnapshotDelivery::Unconfirmed(id) => {
+                            MessageDelivery::Unconfirmed(Some(id.clone()))
+                        }
+                        SnapshotDelivery::Unsent => {
                             state.recovered_queue = true;
                             MessageDelivery::Unsent
                         }

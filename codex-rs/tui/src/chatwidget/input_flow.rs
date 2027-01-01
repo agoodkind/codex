@@ -307,16 +307,20 @@ impl ChatWidget {
         if !should_run_now || action != QueuedInputAction::Plain {
             // A restored turn's interrupt can arrive through history. Keep a live
             // follow-up tied to that turn, leaving outage input for the next one.
-            let delivery = if !self.thread_stream_disconnected
-                && !self.input_queue.submit_pending_steers_after_interrupt
-                && source == UserMessageSource::Prompt
-                && let Some(PendingCloudStatus::CheckingIdle(id, _)) = &self.pending_cloud_status
-                && self.last_turn_id() == Some(id.as_str())
-            {
-                MessageDelivery::RestoreIfInterrupted(vec![id.as_str().into()])
-            } else {
-                MessageDelivery::Unsent
+            let cloud_idle_check = match &self.pending_cloud_status {
+                Some(PendingCloudStatus::CheckingIdle(id, _)) => Some(id.as_str()),
+                _ => None,
             };
+            let delivery = codex_input_dispatch::recovery::attached_cloud_retry_turn(
+                source.into(),
+                self.thread_stream_disconnected,
+                self.input_queue.submit_pending_steers_after_interrupt,
+                cloud_idle_check,
+                self.last_turn_id(),
+            )
+            .map_or(MessageDelivery::Unsent, |id| {
+                MessageDelivery::RestoreIfInterrupted(vec![id.into()])
+            });
             self.input_queue
                 .queued_user_messages
                 .push_back(QueuedUserMessage {
@@ -364,22 +368,22 @@ impl ChatWidget {
         ) {
             return false;
         }
-        if self.thread_stream_disconnected
-            || self.pending_cloud_status.is_some()
-            || !self.is_session_configured()
-            || self.fork_in_progress
-            || self.input_queue.wait_for_picker
-            || self.has_misalignment_policy_violation()
-            || self.input_queue.submissions_paused()
-            || self.daybreak_refresh_pending
-            || self.input_queue.rate_limit_recovery_pending
-            || self.input_queue.recovered_queue
-            || self.input_queue.recovered_answers
-            || self.input_queue.has_unconfirmed_messages()
-        {
-            return false;
-        }
-        if self.blocks_direct_input {
+        let readiness = codex_input_dispatch::QueueReadiness {
+            disconnected: self.thread_stream_disconnected,
+            cloud_pending: self.pending_cloud_status.is_some(),
+            session_configured: self.is_session_configured(),
+            forking: self.fork_in_progress,
+            waiting_for_picker: self.input_queue.wait_for_picker,
+            policy_violation: self.has_misalignment_policy_violation(),
+            submissions_paused: self.input_queue.submissions_paused(),
+            model_refresh_pending: self.daybreak_refresh_pending,
+            rate_limit_recovery: self.input_queue.rate_limit_recovery_pending,
+            restoring_queue: self.input_queue.recovered_queue,
+            restoring_answers: self.input_queue.recovered_answers,
+            unconfirmed_messages: self.input_queue.has_unconfirmed_messages(),
+            blocked_input: self.blocks_direct_input,
+        };
+        if !readiness.can_drain() {
             return false;
         }
         let mut submitted_follow_up = false;

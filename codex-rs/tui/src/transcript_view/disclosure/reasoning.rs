@@ -4,6 +4,9 @@ use super::*;
 use crate::history_cell::InlineReasoning;
 use codex_config::types::InlineReasoningMode;
 
+// [ag] Resolve explicit choices before inspecting later transcript cells.
+mod expansion;
+
 #[derive(Default)]
 pub(super) struct ReasoningDisclosure {
     mode: InlineReasoningMode,
@@ -34,18 +37,17 @@ impl Disclosure {
         let Some(id) = reasoning_id(ids) else {
             return;
         };
-        if self.reasoning.toggled.contains(id) {
+        let Some(open) = expansion::default_for(
+            self.reasoning.mode,
+            self.reasoning.toggled.contains(id),
+            || cells[last].as_any().is::<InlineReasoning>(),
+            || {
+                cells[last + 1..]
+                    .iter()
+                    .any(|cell| InlineReasoning::from_cell(cell.as_ref()).is_some())
+            },
+        ) else {
             return;
-        }
-        let open = match self.reasoning.mode {
-            InlineReasoningMode::Collapsed => false,
-            InlineReasoningMode::CollapseOnCompletion => {
-                cells[last].as_any().is::<InlineReasoning>()
-            }
-            InlineReasoningMode::LatestExpanded => !cells[last + 1..]
-                .iter()
-                .any(|cell| InlineReasoning::from_cell(cell.as_ref()).is_some()),
-            InlineReasoningMode::Expanded | InlineReasoningMode::AlwaysExpanded => true,
         };
         if open {
             self.expanded.insert(id.clone());

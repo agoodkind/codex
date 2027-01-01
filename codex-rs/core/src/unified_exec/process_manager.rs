@@ -1,8 +1,6 @@
 use crate::unified_exec::output::CapturedStream;
 use rand::Rng;
-use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -1854,7 +1852,7 @@ impl UnifiedExecProcessManager {
             .collect();
         let mut found_locked_exited_process = false;
 
-        while let Some(process_id) = Self::process_id_to_prune_from_meta(&meta) {
+        while let Some(process_id) = super::pruning::process_id_to_prune_from_meta(&meta) {
             let candidate_process = store
                 .processes
                 .get(&process_id)
@@ -1884,35 +1882,6 @@ impl UnifiedExecProcessManager {
         }
 
         None
-    }
-
-    // Centralized pruning policy so we can easily swap strategies later.
-    fn process_id_to_prune_from_meta(meta: &[(i32, Instant, bool)]) -> Option<i32> {
-        if meta.is_empty() {
-            return None;
-        }
-
-        let mut by_recency = meta.to_vec();
-        by_recency.sort_by_key(|(_, last_used, _)| Reverse(*last_used));
-        let protected: HashSet<i32> = by_recency
-            .iter()
-            .take(8)
-            .map(|(process_id, _, _)| *process_id)
-            .collect();
-
-        let mut lru = meta.to_vec();
-        lru.sort_by_key(|(_, last_used, _)| *last_used);
-
-        if let Some((process_id, _, _)) = lru
-            .iter()
-            .find(|(process_id, _, exited)| !protected.contains(process_id) && *exited)
-        {
-            return Some(*process_id);
-        }
-
-        lru.into_iter()
-            .find(|(process_id, _, _)| !protected.contains(process_id))
-            .map(|(process_id, _, _)| process_id)
     }
 
     /// Exited processes can still have output waiting for a later write_stdin.

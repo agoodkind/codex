@@ -43,3 +43,17 @@ pub fn select(
     };
     for_turn(agents_enabled, model, selected)
 }
+
+pub enum Interruption {
+    Thread,
+    Worker,
+}
+
+impl Interruption {
+    pub fn select(version: MultiAgentVersion) -> Self {
+        match version {
+            MultiAgentVersion::Disabled | MultiAgentVersion::V1 => Self::Thread,
+            MultiAgentVersion::V2 | MultiAgentVersion::V3 => Self::Worker,
+        }
+    }
+}

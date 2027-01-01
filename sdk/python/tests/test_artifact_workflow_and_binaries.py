@@ -26,6 +26,8 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_SOURCE_ROOT = ROOT.parent / "python-runtime" / "src" / "codex_cli_bin"
+RUNTIME_SOURCE_FILES = {"__init__.py", "_layout.py"}
 RELEASE_GITHUB = ROOT.parents[1] / "public" / ".github"
 if not RELEASE_GITHUB.is_dir():
     RELEASE_GITHUB = ROOT.parents[1] / ".github"
@@ -444,12 +446,11 @@ def test_generate_v2_all_uses_titles_for_generated_names() -> None:
 
 
 def test_runtime_package_template_has_no_checked_in_binaries() -> None:
-    runtime_root = ROOT.parent / "python-runtime" / "src" / "codex_cli_bin"
-    assert sorted(
-        path.name
-        for path in runtime_root.rglob("*")
+    assert {
+        path.relative_to(RUNTIME_SOURCE_ROOT).as_posix()
+        for path in RUNTIME_SOURCE_ROOT.rglob("*")
         if path.is_file() and "__pycache__" not in path.parts
-    ) == ["__init__.py"]
+    } == RUNTIME_SOURCE_FILES
 
 
 def test_examples_readme_points_to_runtime_version_source_of_truth() -> None:
@@ -632,6 +633,10 @@ def test_runtime_package_is_wheel_only_and_builds_platform_specific_wheels(
         )
         assert metadata["Root-Is-Purelib"] == "false"
         assert metadata["Tag"] == tag
+        for source in RUNTIME_SOURCE_FILES:
+            assert (
+                wheel.read(f"codex_cli_bin/{source}") == (RUNTIME_SOURCE_ROOT / source).read_bytes()
+            )
         for path in files:
             name = f"codex_cli_bin/{path.relative_to(package).as_posix()}"
             assert wheel.read(name) == path.read_bytes()

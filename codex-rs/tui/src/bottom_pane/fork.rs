@@ -337,17 +337,20 @@ impl BottomPane {
 
     // [ag] Local edits stay in memory until a matching request reopens.
     pub(crate) fn can_restart_with_draft(&self) -> bool {
-        self.warnings_view.is_none()
-            && self
+        let readiness = codex_restart_policy::EditorReadiness {
+            warnings_open: self.warnings_view.is_some(),
+            delayed_form_replayable: self
                 .delayed_user_input
                 .as_ref()
-                .is_none_or(|view| view.can_replay_after_restart())
-            && self.questions.as_ref().is_none_or(|questions| {
+                .is_none_or(|view| view.can_replay_after_restart()),
+            questions_replayable: self.questions.as_ref().is_none_or(|questions| {
                 questions.submission.is_none() && !questions.composer.is_in_paste_burst()
-            })
-            && !self.key_chord_pending
-            && !self.composer.is_in_paste_burst()
-            && !self.composer.query_active()
+            }),
+            key_chord_pending: self.key_chord_pending,
+            paste_pending: self.composer.is_in_paste_burst(),
+            query_active: self.composer.query_active(),
+        };
+        readiness.can_snapshot()
             && self.view_stack.iter().all(|view| {
                 !view.is_in_paste_burst()
                     && (view.can_replay_after_restart()

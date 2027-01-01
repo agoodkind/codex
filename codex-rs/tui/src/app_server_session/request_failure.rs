@@ -8,58 +8,13 @@ use codex_app_server_protocol::RequestId;
 use codex_protocol::ThreadId;
 use color_eyre::Report;
 use serde_json::Value;
-use std::error::Error;
 use std::fmt::Write;
 
-/// Keep diagnostics printable even when a remote service supplies control characters.
-fn clean(text: String) -> String {
-    let mut text = codex_secrets::redact_secrets(text);
-    text.retain(|ch| !ch.is_control() || ch == '\n');
-    text
-}
+mod redaction; // [ag] Remove credentials and request content before logging.
 
-fn causes(error: &dyn Error) -> String {
-    let mut message = error.to_string();
-    let mut cause = error.source();
-    while let Some(next) = cause {
-        let _ = write!(message, "\nCause: {next}");
-        cause = next.source();
-    }
-    clean(message)
-}
-
-fn redact_data(data: &mut Value) {
-    match data {
-        Value::Object(fields) => {
-            for (key, value) in fields {
-                let key = key.to_ascii_lowercase().replace(['-', '_'], "");
-                if [
-                    "token",
-                    "password",
-                    "secret",
-                    "credential",
-                    "authorization",
-                    "cookie",
-                    "apikey",
-                ]
-                .iter()
-                .any(|sensitive| key.contains(sensitive))
-                    || matches!(
-                        key.as_str(),
-                        "input" | "params" | "prompt" | "headers" | "environment" | "env"
-                    )
-                {
-                    *value = Value::String("[REDACTED]".into());
-                } else {
-                    redact_data(value);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(redact_data),
-        Value::String(text) => *text = clean(std::mem::take(text)),
-        _ => {}
-    }
-}
+use redaction::causes;
+use redaction::clean;
+use redaction::redact_data;
 
 impl AppServerSession {
     pub(super) fn request_failure(

@@ -1,0 +1,11 @@
+name: Verify release archives
+description: Build the release manifest and verify every downloaded archive against the signed job outputs.
+runs:
+  using: composite
+  steps:
+    - name: Generate update manifest and checksums
+      shell: bash
+      run: ruby fork/release/release.rb manifest
+    - name: Verify all downloaded archives
+      shell: bash
+      run: sha256sum --check SHA256SUMS

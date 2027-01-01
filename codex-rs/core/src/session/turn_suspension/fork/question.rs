@@ -99,10 +99,12 @@ impl ReviewPolicy {
     }
 
     fn matches(&self, context: &TurnContext, environment: &TurnEnvironment) -> bool {
-        !environment.environment().is_remote()
-            && context.granted_permissions(&self.id).is_none()
-            && !context.strict_auto_review_enabled()
-            && *self == Self::capture(context, environment)
+        codex_question_policy::can_resume_review(
+            environment.environment().is_remote(),
+            || context.granted_permissions(&self.id).is_some(),
+            || context.strict_auto_review_enabled(),
+            || *self == Self::capture(context, environment),
+        )
     }
 }
 

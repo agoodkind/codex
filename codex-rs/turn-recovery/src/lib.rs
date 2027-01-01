@@ -16,7 +16,9 @@ use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use std::collections::HashSet;
 
+pub mod approval_notes; // [ag]
 mod continuation;
+pub mod snapshot; // [ag]
 pub use continuation::ContinuationReport;
 pub use continuation::ContinuationStatus;
 pub use continuation::continuation_report;

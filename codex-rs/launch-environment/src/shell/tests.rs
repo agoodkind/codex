@@ -44,3 +44,21 @@ fn ag_unbrokered_shells_only_reuse_prewarmed_snapshots_without_managed_exports()
         })
     );
 }
+
+#[test]
+fn ag_shell_snapshots_require_compatible_commands_and_policy() {
+    use super::allows_snapshot;
+    use super::snapshot_matches;
+
+    let login = ["shell".into(), "-lc".into(), "command".into()];
+    let non_login = ["shell".into(), "-c".into(), "command".into()];
+    assert!(allows_snapshot(true, true, false, &login));
+    assert!(!allows_snapshot(true, false, false, &login));
+    assert!(!allows_snapshot(true, true, false, &non_login));
+    assert!(allows_snapshot(true, false, true, &non_login));
+    assert!(!allows_snapshot(true, true, true, &non_login[..2]));
+
+    assert!(!snapshot_matches(false, true, || unreachable!()));
+    assert!(snapshot_matches(true, false, || unreachable!()));
+    assert!(!snapshot_matches(true, true, || false));
+}

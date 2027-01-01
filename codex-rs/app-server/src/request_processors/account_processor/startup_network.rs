@@ -12,13 +12,14 @@ use codex_backend_client::RequestError;
 use codex_http_client::HttpError;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::Semaphore;
 use tokio::sync::SemaphorePermit;
 use tokio::time::Instant;
 
-const MAX_DELAY: Duration = Duration::from_secs(15);
+mod retry; // [ag]
+use retry::Retry;
+use retry::temporary_connection_failure;
 
 // A later arrival can start discovery first while an earlier terminal loads config.
 // Only the terminal that makes the request advances the shared delay.
@@ -36,11 +37,6 @@ pub(super) async fn acquire_discovery(
         permit.await
     };
     result.map_err(|_| WorkspaceRoutingError::DiscoveryCancelled)
-}
-
-struct Retry {
-    deadline: Instant,
-    delay: Duration,
 }
 
 #[derive(Clone, Default)]
@@ -67,12 +63,9 @@ impl WorkspaceRetries {
         let mut retries = self.0.lock().await;
         let now = Instant::now();
         // A disconnected terminal stops requesting retries. Forget abandoned schedules.
-        retries.retain(|_, retry| now < retry.deadline + MAX_DELAY);
-        if let Some(retry) = retries.get(key)
-            && retry.deadline > now
-        {
-            let remaining = (retry.deadline - now).as_nanos().div_ceil(1_000_000);
-            return Err(WorkspaceRoutingError::NetworkUnavailable(remaining as u64));
+        retries.retain(|_, retry| retry.retain(now));
+        if let Some(remaining) = retries.get(key).and_then(|retry| retry.remaining(now)) {
+            return Err(WorkspaceRoutingError::NetworkUnavailable(remaining));
         }
         Ok(())
     }
@@ -87,31 +80,11 @@ impl WorkspaceRetries {
         if !error.is_some_and(temporary_connection_failure) {
             return Ok(());
         }
-        let delay = previous.map_or(Duration::from_secs(1), |retry| {
-            (retry.delay * 2).min(MAX_DELAY)
-        });
-        retries.insert(
-            key.clone(),
-            Retry {
-                deadline: Instant::now() + delay,
-                delay,
-            },
-        );
-        Err(WorkspaceRoutingError::NetworkUnavailable(
-            delay.as_millis() as u64
-        ))
+        let retry = Retry::next(previous, Instant::now());
+        let delay = retry.delay_ms();
+        retries.insert(key.clone(), retry);
+        Err(WorkspaceRoutingError::NetworkUnavailable(delay))
     }
-}
-
-fn temporary_connection_failure(error: &RequestError) -> bool {
-    let RequestError::Other(source) = error else {
-        return false;
-    };
-    let Some(error) = source.downcast_ref::<HttpError>() else {
-        return false;
-    };
-    // TLS and proxy authentication failures can also report a connection error.
-    error.is_timeout() || (error.is_connect() && error.failure_class().is_none())
 }
 
 pub(super) fn retry_response(delay: u64) -> JSONRPCErrorError {

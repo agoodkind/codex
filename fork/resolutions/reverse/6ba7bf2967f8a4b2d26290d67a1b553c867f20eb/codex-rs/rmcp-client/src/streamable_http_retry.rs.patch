@@ -1,0 +1,38 @@
+Result: a87a906ef5bd7de57849b15f58dbb908af327b74
+100644 blob c0a4e8535c113249b2a6e9009345be68eb018f5d	codex-rs/rmcp-client/src/streamable_http_retry.rs
+100644 blob 15aee6add7c58a7d08e64fadae716868ca9949fb	codex-rs/rmcp-client/src/streamable_http_retry/policy.rs
+
+diff --git a/codex-rs/rmcp-client/src/streamable_http_retry.rs b/codex-rs/rmcp-client/src/streamable_http_retry.rs
+index c0a4e8535c113249b2a6e9009345be68eb018f5d..cba5119e61c6b2f42d4fd217bc9ae087817e76ca 100644
+--- a/codex-rs/rmcp-client/src/streamable_http_retry.rs
++++ b/codex-rs/rmcp-client/src/streamable_http_retry.rs
+@@ -10,2 +9,0 @@ use rmcp::service::ClientInitializeError;
+-use rmcp::service::ServiceError;
+-use rmcp::transport::streamable_http_client::StreamableHttpError;
+@@ -16 +13,0 @@ use crate::http_client_adapter::HttpHandshake;
+-use crate::http_client_adapter::StreamableHttpClientAdapterError;
+@@ -18 +14,0 @@ use crate::http_client_adapter::StreamableHttpClientAdapterError;
+-use super::ClientOperationError;
+@@ -143,22 +138,0 @@ impl RmcpClient {
+-
+-    pub(crate) fn task_poll_retry_delay(
+-        error: &ClientOperationError,
+-        attempt: usize,
+-    ) -> Option<Duration> {
+-        let delay = Duration::from_millis(*STREAMABLE_HTTP_RETRY_DELAYS_MS.get(attempt)?);
+-        let ClientOperationError::Service(ServiceError::TransportSend(transport)) = error else {
+-            return None;
+-        };
+-        let error = transport.error.downcast_ref()?;
+-        if !Self::is_retryable_streamable_http_error(error) {
+-            return None;
+-        }
+-        if let StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpStatus {
+-            retry_after: Some(hint),
+-            ..
+-        }) = error
+-        {
+-            return Some(delay.max(hint.remaining_delay()));
+-        }
+-        Some(delay)
+-    }

@@ -8,6 +8,7 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 
+pub mod answers;
 pub mod command;
 
 #[cfg(test)]
@@ -70,4 +71,13 @@ impl ReviewContext<'_> {
             permissions.cwd.as_ref(),
         )
     }
+}
+
+pub fn can_resume_review(
+    remote_environment: bool,
+    has_granted_permissions: impl FnOnce() -> bool,
+    strict_auto_review: impl FnOnce() -> bool,
+    policy_matches: impl FnOnce() -> bool,
+) -> bool {
+    !remote_environment && !has_granted_permissions() && !strict_auto_review() && policy_matches()
 }

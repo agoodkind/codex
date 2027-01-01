@@ -20,7 +20,7 @@ impl ChatComposerHistory {
         next_older_cursor: Option<HistoryBatchCursor>,
         app_event_tx: &AppEventSender,
     ) -> Option<HistorySearchResult> {
-        if self.persistent_log_id != Some(log_id) {
+        if !codex_message_history::recall::current_log(self.persistent_log_id, log_id) {
             return None;
         }
 
@@ -73,7 +73,7 @@ impl ChatComposerHistory {
         cursor: HistoryBatchCursor,
         app_event_tx: &AppEventSender,
     ) -> Option<HistorySearchResult> {
-        if self.persistent_log_id != Some(log_id) {
+        if !codex_message_history::recall::current_log(self.persistent_log_id, log_id) {
             return None;
         }
 

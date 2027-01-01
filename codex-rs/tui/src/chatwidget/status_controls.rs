@@ -257,8 +257,15 @@ impl ChatWidget {
             crate::status::compose_agents_summary(&self.config, &self.instruction_source_paths);
         // [ag] Show the version serving this chat during an overlapping upgrade.
         let mut connection = self.remote_connection.clone();
-        if let (Some(connection), Some(server)) = (&mut connection, self.thread_server()) {
-            connection.version = Some(format!("v{}", server.version));
+        if let Some(connection) = &mut connection
+            && let Some(version) = codex_status_format::connected_server_version(
+                true,
+                self.thread_server()
+                    .as_ref()
+                    .map(|server| server.version.as_str()),
+            )
+        {
+            connection.version = Some(version);
         }
         let mut report = StatusReport::new(
             &self.config,

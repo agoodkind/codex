@@ -42,3 +42,43 @@ pub fn history_thread(
     }
     Ok(Some(thread))
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RestartSnapshot {
+    Private,
+    Pending,
+    Saved,
+}
+
+impl RestartSnapshot {
+    pub fn at_startup(public_owner: bool) -> Self {
+        if public_owner {
+            Self::Pending
+        } else {
+            Self::Private
+        }
+    }
+
+    pub fn should_save(self, stopping: bool, active_admissions: usize) -> bool {
+        self == Self::Pending && stopping && active_admissions == 0
+    }
+
+    pub fn may_exit(self, forced: bool) -> bool {
+        forced || self != Self::Pending
+    }
+}
+
+pub fn is_bridge_resume(id: &str) -> bool {
+    let Some(raw) = id.strip_prefix("resume:") else {
+        return false;
+    };
+    uuid::Uuid::parse_str(raw).is_ok_and(|id| {
+        id.get_version_num() == 7
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == raw
+    })
+}
+
+pub fn suppress_thread_closed(thread_closed: bool, retiring: impl FnOnce() -> bool) -> bool {
+    thread_closed && retiring()
+}

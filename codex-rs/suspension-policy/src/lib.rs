@@ -103,3 +103,15 @@ impl<Id> PausedPrompt<Id> {
         }
     }
 }
+
+pub fn recovery_candidate(
+    regular_turn: bool,
+    cancelled: impl FnOnce() -> bool,
+    input_recorded: impl FnOnce() -> bool,
+) -> bool {
+    regular_turn && !cancelled() && input_recorded()
+}
+
+pub fn recoverable_environment(registrations: usize) -> bool {
+    registrations == 1
+}

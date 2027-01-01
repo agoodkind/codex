@@ -5,7 +5,6 @@ use codex_app_server_protocol::Model;
 use codex_config::ConfigPathContext;
 use codex_core::config::permission_profile_catalog;
 use codex_hooks::HookListEntryHandler;
-use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::protocol::HookTrustStatus;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
 use codex_utils_path_uri::PathConvention;
@@ -297,11 +296,9 @@ impl CatalogRequestProcessor {
             }
         }
         // [ag] A local chat can use cached models while the workspace check runs.
-        let strategy = if local_startup && codex_core::LocalStartupCatalog::applies(&config) {
-            RefreshStrategy::Offline
-        } else {
-            RefreshStrategy::OnlineIfUncached
-        };
+        let strategy = crate::model_catalog::policy::refresh_strategy(local_startup, || {
+            codex_core::LocalStartupCatalog::applies(&config)
+        });
         let presets = self
             .model_catalog
             .list_models_from_snapshot(Arc::clone(&config), models_manager, strategy)

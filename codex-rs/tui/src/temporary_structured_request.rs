@@ -19,7 +19,6 @@ use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
 use codex_prompt_suggestions::Output as BackgroundOutput;
-use codex_prompt_suggestions::background::DISABLED_FOR_SUGGESTIONS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::openai_models::ReasoningEffort;
 use color_eyre::eyre::eyre;
@@ -152,61 +151,12 @@ pub(crate) async fn isolated_thread_config(
     cwd: String,
     kind: TemporaryThreadKind,
 ) -> color_eyre::Result<std::collections::HashMap<String, Value>> {
-    let mut config = std::collections::HashMap::from([
-        ("features.apps".to_string(), false.into()),
-        ("features.code_mode".to_string(), false.into()),
-        ("features.code_mode_only".to_string(), false.into()),
-        ("features.context_management".to_string(), false.into()),
-        ("features.current_time_reminder".to_string(), false.into()),
-        ("features.deferred_executor".to_string(), false.into()),
-        ("features.enable_fanout".to_string(), false.into()),
-        ("features.goals".to_string(), false.into()),
-        ("features.hooks".to_string(), false.into()),
-        ("features.image_generation".to_string(), false.into()),
-        ("features.memories".to_string(), false.into()),
-        ("features.multi_agent".to_string(), false.into()),
-        ("features.multi_agent_v2".to_string(), false.into()),
-        ("features.plugins".to_string(), false.into()),
-        (
-            "features.request_permissions_tool".to_string(),
-            false.into(),
-        ),
-        ("features.shell_snapshot".to_string(), false.into()),
-        ("features.shell_tool".to_string(), false.into()),
-        ("features.standalone_web_search".to_string(), false.into()),
-        ("features.token_budget".to_string(), false.into()),
-        ("features.tool_suggest".to_string(), false.into()),
-        ("features.unified_exec".to_string(), false.into()),
-        ("features.view_image".to_string(), false.into()),
-        ("cloud.skills.enabled".to_string(), false.into()),
-        ("skills.include_instructions".to_string(), false.into()),
-        // [ag] Background requests cannot ask the operator to change modes.
-        (
-            "include_collaboration_mode_instructions".to_string(),
-            false.into(),
-        ),
-        (
-            "tools.experimental_request_user_input.enabled".to_string(),
-            false.into(),
-        ),
-        ("tools.history".to_string(), false.into()),
-        ("tools.notes.enabled".to_string(), false.into()),
-        ("tools.notes.recent".to_string(), "none".into()),
-        ("tools.update_plan.enabled".to_string(), false.into()),
-        ("web_search".to_string(), "disabled".into()),
-    ]);
-    if kind == TemporaryThreadKind::PromptSuggestion {
-        // Fork history can select a multi-agent version independently of feature flags.
-        for setting in DISABLED_FOR_SUGGESTIONS {
-            config.insert(setting.to_owned(), false.into());
-        }
-    }
+    let mut config = codex_prompt_suggestions::background::isolated_config(
+        kind == TemporaryThreadKind::PromptSuggestion,
+    );
     // Fail closed if the remote-effective MCP configuration cannot be read.
-    let mut servers = crate::config_update::read_mcp_servers(request_handle, cwd).await?;
-    for server in servers.values_mut() {
-        *server = serde_json::json!({ "enabled": false });
-    }
-    config.insert("mcp_servers".to_string(), Value::Object(servers));
+    let servers = crate::config_update::read_mcp_servers(request_handle, cwd).await?;
+    codex_prompt_suggestions::background::disable_mcp(&mut config, servers);
 
     Ok(config)
 }

@@ -99,3 +99,57 @@ impl<T: DeserializeOwned + Serialize> Store<T> {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+pub fn can_restore(queue_empty: bool, draft_empty: bool, saved_queue_present: bool) -> bool {
+    queue_empty && (draft_empty || saved_queue_present)
+}
+
+pub struct SaveState {
+    pub preparing_images: bool,
+    pub submitting: bool,
+    pub configured: bool,
+}
+
+impl SaveState {
+    pub fn ready(&self) -> bool {
+        !self.preparing_images && !self.submitting && self.configured
+    }
+}
+
+pub fn should_write(ready: bool, store_open: bool, became_ready: bool) -> bool {
+    !ready || store_open || became_ready
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Persistence {
+    Unchanged,
+    Clear,
+    Save,
+}
+
+#[derive(Default)]
+pub struct Contents {
+    pub queued: bool,
+    pub text: bool,
+    pub local_images: bool,
+    pub remote_images: bool,
+    pub pending_pastes: bool,
+}
+
+impl Contents {
+    pub fn persistence(&self, dirty: bool, same_draft: bool) -> Persistence {
+        if !dirty && same_draft {
+            return Persistence::Unchanged;
+        }
+        if self.queued
+            || self.text
+            || self.local_images
+            || self.remote_images
+            || self.pending_pastes
+        {
+            Persistence::Save
+        } else {
+            Persistence::Clear
+        }
+    }
+}

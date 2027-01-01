@@ -26,6 +26,11 @@ if str(_MODULE_DIR) not in sys.path:
     # continues to work alongside the Bazel entry point.
     sys.path.insert(0, str(_MODULE_DIR))
 
+from protocol_expectations import (  # noqa: E402
+    validate_echo,
+    validate_inventory,
+    validate_registration,
+)
 from official_conformance import (  # noqa: E402 - direct scripts must first add their sibling directory.
     OFFICIAL_CONFORMANCE_GIT_REF,
     OFFICIAL_CONFORMANCE_REPOSITORY,
@@ -517,32 +522,15 @@ def _validate_registration(
     mode: str,
     http_url: str | None,
 ) -> tuple[bool, str]:
-    if config.get("name") != TEST_SERVER_NAME or config.get("enabled") is not True:
-        return False, "registered server name or enabled state was incorrect"
-    value = config.get("transport")
-    if not isinstance(value, dict):
-        return False, "registered server did not contain a transport object"
-    if transport == "stdio":
-        args = value.get("args")
-        if value.get("type") != "stdio" or not isinstance(args, list):
-            return False, f"unexpected stdio transport: {value!r}"
-        if mode not in args or "stdio" not in args:
-            return False, f"stdio registration omitted mode or transport: {args!r}"
-        env = value.get("env")
-        modern_opt_in = (
-            isinstance(env, dict)
-            and env.get("CODEX_MCP_PROTOCOL_VERSION") == MODERN_VERSION
-        )
-        if mode == MODERN_VERSION and not modern_opt_in:
-            return False, "modern stdio registration omitted its protocol opt-in"
-        if mode in (SHIPPING_LEGACY_VERSION, LEGACY_VERSION) and modern_opt_in:
-            return (
-                False,
-                "legacy stdio registration unexpectedly enabled the modern protocol",
-            )
-    elif value.get("type") != "streamable_http" or value.get("url") != http_url:
-        return False, f"unexpected HTTP transport: {value!r}"
-    return True, f"registered {value.get('type')} transport"
+    return validate_registration(
+        config,
+        transport=transport,
+        mode=mode,
+        http_url=http_url,
+        server_name=TEST_SERVER_NAME,
+        modern_mode=MODERN_VERSION,
+        legacy_modes=(SHIPPING_LEGACY_VERSION, LEGACY_VERSION),
+    )
 
 
 def _validate_inventory(
@@ -550,64 +538,18 @@ def _validate_inventory(
     *,
     mode: str,
 ) -> tuple[bool, str]:
-    entries = result.get("data")
-    if not isinstance(entries, list):
-        return False, "mcpServerStatus/list result did not contain data"
-    entry = next(
-        (
-            item
-            for item in entries
-            if isinstance(item, dict) and item.get("name") == TEST_SERVER_NAME
-        ),
-        None,
+    return validate_inventory(
+        result,
+        mode=mode,
+        modern_mode=MODERN_VERSION,
+        server_name=TEST_SERVER_NAME,
+        expected_name=SERVER_NAME,
+        expected_version=SERVER_VERSION,
+        expected_resources=RESOURCE_URIS,
     )
-    if not isinstance(entry, dict):
-        return False, f"{TEST_SERVER_NAME!r} was absent from MCP status"
-
-    missing: list[str] = []
-    server_info = entry.get("serverInfo")
-    if (
-        not isinstance(server_info, dict)
-        or server_info.get("name") != SERVER_NAME
-        or server_info.get("version") != SERVER_VERSION
-    ):
-        missing.append("server identity")
-    tools = entry.get("tools")
-    expected_tools = {"echo", "client_metadata", "progress"}
-    if mode == MODERN_VERSION:
-        expected_tools.add("request_input")
-    if not isinstance(tools, dict):
-        missing.append("tool inventory")
-    else:
-        absent_tools = sorted(expected_tools - set(tools))
-        if absent_tools:
-            missing.append("tools " + ", ".join(absent_tools))
-    resources = entry.get("resources")
-    resource_uris = (
-        {
-            item.get("uri")
-            for item in resources
-            if isinstance(item, dict) and isinstance(item.get("uri"), str)
-        }
-        if isinstance(resources, list)
-        else set()
-    )
-    absent_resources = sorted(set(RESOURCE_URIS) - resource_uris)
-    if absent_resources:
-        missing.append("paginated resources " + ", ".join(absent_resources))
-    if missing:
-        return False, "missing " + "; ".join(missing)
-    return True, "identity, tools, and both paginated resources discovered"
 
 
-def _validate_echo(
-    result: Mapping[str, object],
-    sentinel: str,
-) -> tuple[bool, str]:
-    structured = result.get("structuredContent")
-    if isinstance(structured, dict) and structured.get("text") == sentinel:
-        return True, "echo returned the exact sentinel"
-    return False, f"unexpected echo result: {dict(result)!r}"
+_validate_echo = validate_echo
 
 
 def _ratio(passed: int, total: int) -> dict[str, int | float]:

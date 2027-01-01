@@ -148,13 +148,9 @@ async fn verify_codex_app_bundle(app_path: &Path) -> anyhow::Result<()> {
     );
 }
 
-fn codex_new_thread_url(workspace: &Path) -> String {
-    let workspace = workspace.as_os_str().to_string_lossy();
-    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-    serializer.append_pair("path", workspace.as_ref());
-    let query = serializer.finish();
-    format!("codex://threads/new?{query}")
-}
+mod workspace; // [ag]
+use workspace::codex_new_thread_url;
+use workspace::parse_hdiutil_attach_mount_point;
 
 async fn download_and_install_codex_to_user_applications(dmg_url: &str) -> anyhow::Result<PathBuf> {
     let temp_dir = Builder::new()
@@ -335,26 +331,10 @@ fn user_applications_dir() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(home).join("Applications"))
 }
 
-fn parse_hdiutil_attach_mount_point(output: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        if !line.contains("/Volumes/") {
-            return None;
-        }
-        if let Some((_, mount)) = line.rsplit_once('\t') {
-            return Some(mount.trim().to_string());
-        }
-        line.split_whitespace()
-            .find(|field| field.starts_with("/Volumes/"))
-            .map(str::to_string)
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::codex_new_thread_url;
     use super::find_existing_codex_app_path;
     use super::open_codex_app;
-    use super::parse_hdiutil_attach_mount_point;
     use super::verify_codex_app_bundle;
     use pretty_assertions::assert_eq;
     use std::fs;
@@ -469,45 +449,6 @@ mod tests {
             err.to_string()
                 .contains("failed OpenAI signature verification"),
             "unexpected launch error: {err}"
-        );
-    }
-
-    #[test]
-    fn parses_mount_point_from_tab_separated_hdiutil_output() {
-        let output = "/dev/disk2s1\tApple_HFS\tCodex\t/Volumes/Codex\n";
-        assert_eq!(
-            parse_hdiutil_attach_mount_point(output).as_deref(),
-            Some("/Volumes/Codex")
-        );
-    }
-
-    #[test]
-    fn parses_mount_point_with_spaces() {
-        let output = "/dev/disk2s1\tApple_HFS\tCodex Installer\t/Volumes/Codex Installer\n";
-        assert_eq!(
-            parse_hdiutil_attach_mount_point(output).as_deref(),
-            Some("/Volumes/Codex Installer")
-        );
-    }
-
-    #[test]
-    fn codex_new_thread_url_encodes_workspace_path() {
-        let url = url::Url::parse(&codex_new_thread_url(Path::new("/tmp/codex workspace/#1")))
-            .expect("deep link should parse");
-
-        assert_eq!(
-            (
-                url.scheme().to_string(),
-                url.host_str().map(str::to_string),
-                url.path().to_string(),
-                url.query_pairs().into_owned().collect::<Vec<_>>(),
-            ),
-            (
-                "codex".to_string(),
-                Some("threads".to_string()),
-                "/new".to_string(),
-                vec![("path".to_string(), "/tmp/codex workspace/#1".to_string())],
-            )
         );
     }
 }

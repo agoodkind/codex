@@ -4,7 +4,6 @@
 
 use super::super::App;
 use super::super::agents_overview::AgentsOverviewState;
-use super::super::agents_overview_discovery::matches_query;
 use super::AgentsOverviewProjectGroup;
 use super::AgentsOverviewRow;
 use super::AgentsOverviewView;
@@ -152,57 +151,13 @@ impl AgentsOverviewView {
 
     pub(in crate::app) fn visible_indices(&self) -> Vec<usize> {
         let state = self.state();
-        let search = state.search.to_lowercase();
-        let (mut pinned, mut visible): (Vec<_>, Vec<_>) = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| {
-                (state.rename_target == Some(row.thread_id)
-                    || (state.includes_row(row)
-                        && (search.is_empty() || matches_query(&row.thread, &search))
-                        && state.includes_status(row.group)))
-                .then_some(index)
-            })
-            .partition(|index| self.is_pinned(*index));
-        pinned.sort_by_key(|index| self.pinned_thread_ranks[&self.rows[*index].thread_id]);
-        let sort = if state.searching {
-            state.effective_search_sort()
-        } else {
-            super::HistorySort::Updated
-        };
-        let order_key = |index: usize| sort.order_key(&self.rows[index].thread, &search);
-        match state.grouping {
-            AgentsOverviewGrouping::Project => visible
-                .sort_by_cached_key(|index| (&self.project_groups[*index].key, order_key(*index))),
-            AgentsOverviewGrouping::Directory => visible.sort_by_cached_key(|index| {
-                (&self.directory_group_keys[*index], order_key(*index))
-            }),
-            AgentsOverviewGrouping::Status => {
-                if state.searching {
-                    visible.sort_by_cached_key(|index| order_key(*index));
-                }
-                pinned.extend(visible);
-                // Stable grouping preserves pin order, then the supplied newest-first order.
-                pinned.sort_by_key(|&index| {
-                    let row = &self.rows[index];
-                    (
-                        row.archived,
-                        row.archived && !self.is_pinned(index),
-                        row.group,
-                    )
-                });
-                return pinned;
-            }
-            AgentsOverviewGrouping::Model => visible.sort_by_cached_key(|index| {
-                (model_name(&self.rows[*index].thread), order_key(*index))
-            }),
+        super::ordering::Rows {
+            rows: &self.rows,
+            project_groups: &self.project_groups,
+            directory_group_keys: &self.directory_group_keys,
+            pinned_thread_ranks: &self.pinned_thread_ranks,
         }
-        pinned.extend(visible);
-        if state.searching {
-            pinned.sort_by_key(|&index| self.rows[index].archived);
-        }
-        pinned
+        .visible_indices(&state)
     }
 
     pub(super) fn same_group(

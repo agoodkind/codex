@@ -1,5 +1,7 @@
 //! [ag] Decide when to send input or preserve it during a server update.
 
+pub mod queue_keys;
+pub mod receipts;
 pub mod recovery;
 pub mod submission;
 #[cfg(test)]
@@ -90,4 +92,78 @@ pub fn can_dispatch(queue: &dyn Queue) -> bool {
         return !queue.is_user_turn_pending_or_running() || queue.can_retry_update_steer();
     }
     queue.transfer().is_some_and(Transfer::allowed)
+}
+
+pub enum ComposerShortcut {
+    VimSearch,
+    HistorySearch,
+    Stash,
+    Normal,
+}
+
+pub fn composer_shortcut(
+    history_search_active: bool,
+    vim_search: impl FnOnce() -> bool,
+    stash: impl FnOnce() -> bool,
+) -> ComposerShortcut {
+    if history_search_active {
+        ComposerShortcut::HistorySearch
+    } else if vim_search() {
+        ComposerShortcut::VimSearch
+    } else if stash() {
+        ComposerShortcut::Stash
+    } else {
+        ComposerShortcut::Normal
+    }
+}
+
+pub enum WorkspaceCommand {
+    Local,
+    VerifyWorkspace,
+    VerifyWorkspaceWithoutArguments,
+}
+
+impl WorkspaceCommand {
+    pub fn blocked(self, pending: bool, has_args: bool) -> bool {
+        pending
+            && match self {
+                Self::Local => false,
+                Self::VerifyWorkspace => true,
+                Self::VerifyWorkspaceWithoutArguments => !has_args,
+            }
+    }
+}
+
+pub struct QueueReadiness {
+    pub disconnected: bool,
+    pub cloud_pending: bool,
+    pub session_configured: bool,
+    pub forking: bool,
+    pub waiting_for_picker: bool,
+    pub policy_violation: bool,
+    pub submissions_paused: bool,
+    pub model_refresh_pending: bool,
+    pub rate_limit_recovery: bool,
+    pub restoring_queue: bool,
+    pub restoring_answers: bool,
+    pub unconfirmed_messages: bool,
+    pub blocked_input: bool,
+}
+
+impl QueueReadiness {
+    pub fn can_drain(&self) -> bool {
+        self.session_configured
+            && !self.disconnected
+            && !self.cloud_pending
+            && !self.forking
+            && !self.waiting_for_picker
+            && !self.policy_violation
+            && !self.submissions_paused
+            && !self.model_refresh_pending
+            && !self.rate_limit_recovery
+            && !self.restoring_queue
+            && !self.restoring_answers
+            && !self.unconfirmed_messages
+            && !self.blocked_input
+    }
 }

@@ -5,29 +5,11 @@ import { expect, it, jest } from "@jest/globals";
 import type { JsonValue } from "../../../codex-rs/app-server-protocol/schema/typescript/serde_json/JsonValue";
 import type { ConfigReadResponse } from "../../../codex-rs/app-server-protocol/schema/typescript/v2/ConfigReadResponse";
 import {
-  appServerApiKey,
   authenticateAppServer,
   configuredProvider,
   needsEnvironmentLogin,
   providerNeedsEnvironmentKey,
 } from "../src/appServerAuth";
-
-it("prefers the constructor key and respects explicit environment isolation", () => {
-  const inherited = jest.replaceProperty(process, "env", {
-    ...process.env,
-    CODEX_API_KEY: "inherited-key",
-  });
-  try {
-    const env = { CODEX_API_KEY: "environment-key" };
-    expect(appServerApiKey({ apiKey: "explicit-key", env })).toBe("explicit-key");
-    expect(appServerApiKey({ env })).toBe("environment-key");
-    expect(appServerApiKey({})).toBe("inherited-key");
-    expect(appServerApiKey({ env: {} })).toBeUndefined();
-    expect(appServerApiKey({ env: { CODEX_API_KEY: "  " } })).toBeUndefined();
-  } finally {
-    inherited.restore();
-  }
-});
 
 it("gives provider helpers only a matching key already in the environment", async () => {
   const command = { command: "get-key" };

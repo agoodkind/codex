@@ -10,6 +10,8 @@ use crate::exec_cell::ExecCell;
 use crate::thread_transcript::join_computer_groups;
 use crate::thread_transcript::join_exploration_groups;
 
+mod reasoning; // [ag]
+
 /// Locate an unfinished call and preserve its neighbors and transcript details.
 pub(super) fn pending_command_group(
     cells: &[Arc<dyn HistoryCell>],
@@ -44,12 +46,7 @@ impl ThreadView {
         position: uuid::Uuid,
         cell: Box<dyn HistoryCell>,
     ) {
-        let Some(index) = self.transcript_cells.iter().rposition(|entry| {
-            entry
-                .as_any()
-                .downcast_ref::<history_cell::InlineReasoning>()
-                .is_some_and(|summary| summary.position == Some(position))
-        }) else {
+        let Some(index) = reasoning::reserved_index(&self.transcript_cells, position) else {
             return;
         };
         let replacement: Arc<dyn HistoryCell> = cell.into();

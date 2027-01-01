@@ -52,3 +52,39 @@ impl<S> SnapshotSource<S> {
         })
     }
 }
+
+pub fn allows_snapshot(
+    enabled: bool,
+    cwd_matches_selection: bool,
+    broker_enabled: bool,
+    command: &[String],
+) -> bool {
+    enabled
+        && (cwd_matches_selection || broker_enabled)
+        && command.len() >= 3
+        && (command[1] == "-lc" || (broker_enabled && command[1] == "-c"))
+}
+
+pub fn snapshot_matches(
+    shell_policy_matches: bool,
+    broker_enabled: bool,
+    broker_matches: impl FnOnce() -> bool,
+) -> bool {
+    shell_policy_matches && (!broker_enabled || broker_matches())
+}
+
+pub fn replace_shell_metadata(
+    exports: &mut HashMap<String, String>,
+    key: &str,
+    value: Option<String>,
+    case_insensitive: bool,
+) {
+    if case_insensitive {
+        exports.retain(|existing, _| !existing.eq_ignore_ascii_case(key));
+    } else {
+        exports.remove(key);
+    }
+    if let Some(value) = value {
+        exports.insert(key.to_string(), value);
+    }
+}

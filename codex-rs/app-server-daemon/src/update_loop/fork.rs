@@ -15,6 +15,8 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use codex_app_server_transport::daemon_recovery;
+use codex_daemon_cutover::Installation;
+use codex_daemon_cutover::UpdateReservation;
 pub(super) use codex_daemon_updates::handoff::Source;
 use codex_daemon_updates::handoff::install;
 pub(super) use codex_daemon_updates::handoff::supports_pair;
@@ -183,11 +185,9 @@ pub(super) async fn download(
 
 fn check_selection(daemon: &Daemon, root: &Path, previous: &Path) -> Result<()> {
     let (current_root, current, _) = selected_release(daemon)?;
-    ensure!(
-        current_root == root && current == previous && daemon.is_stable_standalone_release()?,
-        "The daemon package changed during the update"
-    );
-    Ok(())
+    install::revalidate_selection((root, previous), (&current_root, &current), || {
+        daemon.is_stable_standalone_release()
+    })
 }
 
 pub(super) async fn install(
@@ -364,7 +364,7 @@ pub(super) async fn apply_download(
         "The target daemon release already exists"
     );
 
-    let permit = if backend.is_starting_or_running().await? {
+    let reservation = if backend.is_starting_or_running().await? {
         ensure!(
             backend.running_executable_identity().await?.as_ref() == Some(&identity),
             "The running daemon differs from the selected release"
@@ -381,7 +381,14 @@ pub(super) async fn apply_download(
                 }
             },
         };
-        let Some(permit) = prepared else {
+        UpdateReservation::running(prepared)
+    } else {
+        UpdateReservation::Stopped
+    };
+    let permit = match reservation {
+        UpdateReservation::Idle(permit) => Some(permit),
+        UpdateReservation::Stopped => None,
+        UpdateReservation::Successor => {
             return rolling::Handoff {
                 daemon,
                 root,
@@ -395,10 +402,7 @@ pub(super) async fn apply_download(
             }
             .run(cancellation)
             .await;
-        };
-        Some(permit)
-    } else {
-        None
+        }
     };
 
     // [ag] The server allows ten seconds to confirm once work finishes.
@@ -507,7 +511,7 @@ where
     Launch: Future<Output = Result<()>> + Send,
 {
     let release = root.join("releases").join(name);
-    let mut snapshot = None;
+    let mut installation = Installation::Previous;
     let update = async {
         let saved = daemon_recovery::read_snapshot(recovery)?;
         fs::copy(
@@ -515,7 +519,7 @@ where
             stage.join("previous-version"),
         )?;
         publish(root, previous, stage, name)?;
-        snapshot = Some(saved);
+        installation = Installation::Replacement(saved);
         launch(release.join(fork_release::ENTRYPOINT)).await
     }
     .await;
@@ -524,7 +528,7 @@ where
     };
     let started = std::time::Instant::now();
     let rollback = async {
-        if let Some(snapshot) = snapshot {
+        if let Installation::Replacement(snapshot) = installation {
             stop_failed.await?;
             #[cfg(target_os = "macos")]
             crate::fork_release::stable::restore(root, &release, previous)?;

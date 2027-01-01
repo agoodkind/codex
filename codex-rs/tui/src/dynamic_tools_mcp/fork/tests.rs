@@ -33,29 +33,3 @@ fn ag_cli_restart_preserves_only_confirmed_task_callers() {
     assert!(first_config == resumed);
     assert!(second_config != resumed);
 }
-
-#[test]
-fn ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread() {
-    let chat_tools = [
-        "list_threads",
-        "list_archived_threads",
-        "read_thread",
-        "wait_threads",
-        "send_message_to_thread",
-        "create_thread",
-        "fork_thread",
-        "set_thread_title",
-        "set_thread_archived",
-    ];
-    for tool in chat_tools {
-        assert!(should_include_chat_tool(tool, false, false));
-        assert!(!should_include_chat_tool(tool, true, false));
-    }
-    assert!(should_include_chat_tool("read_thread", true, true));
-    assert!(!should_include_chat_tool(
-        "send_message_to_thread",
-        true,
-        true
-    ));
-    assert!(!should_include_chat_tool("list_threads", true, true));
-}

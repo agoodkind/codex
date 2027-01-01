@@ -68,19 +68,8 @@ impl InterruptionNotice {
         } = &mut self.1
         {
             *version = Some(codex_build_info::runtime_version().to_owned());
-            if let Some(start) = started.filter(|start| *start <= end) {
-                let cli = end - start;
-                *elapsed_ms = match (*start_ms, *elapsed_ms) {
-                    (Some(server), Some(duration)) => {
-                        let server_end = server.saturating_add(duration);
-                        let overlap = end.min(server_end).saturating_sub(start.max(server));
-                        Some(duration.saturating_add(cli - overlap))
-                    }
-                    // Older servers did not record when the pause began.
-                    (None, Some(duration)) => Some(duration),
-                    (_, None) => Some(cli),
-                };
-            }
+            *elapsed_ms =
+                codex_restart_policy::interruption_duration(started, end, *start_ms, *elapsed_ms);
         }
         self
     }

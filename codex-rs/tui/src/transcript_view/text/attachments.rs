@@ -9,7 +9,6 @@ use crate::transcript_image::attachments::Action;
 use crate::transcript_image::attachments::Attachment;
 use crate::transcript_image::attachments::Corners;
 use crate::transcript_image::attachments::Hit;
-use crate::transcript_image::attachments::Layout;
 use crate::transcript_image::attachments::Owner;
 use crate::transcript_view::EntryKey;
 use crate::transcript_view::Position;
@@ -328,15 +327,16 @@ impl TextLayout {
         let mut pending = false;
         let cell_id = Arc::as_ptr(cell).cast::<()>() as usize;
         for (slot, (index, source)) in attachments.iter().enumerate() {
-            let expanded = cache.previews.expanded.iter().any(|(owner, selected)| {
-                owner.cell == Some(cell_id) && owner.slot == slot && source == selected
-            });
-            let layout = Layout::new(
+            let owner = Owner {
+                cell: Some(cell_id),
+                slot,
+            };
+            let layout = owner.layout(
                 width,
-                viewport / 2,
-                1,
+                viewport,
                 preferred_rows,
-                expanded.then_some(0),
+                &cache.previews.expanded,
+                |selected| source == selected,
             );
             let request = Request {
                 tile: None,

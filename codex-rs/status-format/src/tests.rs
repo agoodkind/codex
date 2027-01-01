@@ -54,3 +54,24 @@ fn ag_older_reading_cannot_replace_a_newer_provider_limit() {
     assert_eq!(readings.rows("work", 3)[1].1.remaining, Some(4.0));
     assert_eq!(readings.rows("work", 5_000)[1].1.text, "Expired");
 }
+
+#[test]
+fn ag_footer_yields_spacing_to_questions_and_approvals() {
+    let layout = crate::FooterLayout::resolve(true, true, true, true, true, None, false);
+    assert!(layout.activity_before_previews);
+    assert!(layout.approvals_before_input);
+    assert!(!layout.activity_before_composer);
+    assert!(layout.move_command_popup_above_composer);
+    assert_eq!(layout.separator_flex, 1);
+    assert_eq!(layout.content_flex, 0);
+}
+
+#[test]
+fn ag_weekly_provider_limits_prefer_the_first_matching_window() {
+    use super::providers::weekly_window;
+    let duration = |id: &u8| (*id > 0).then(|| "weekly".to_owned());
+    assert_eq!(weekly_window(false, Some(1), Some(2), duration), None);
+    assert_eq!(weekly_window(true, Some(1), Some(2), duration), Some(1));
+    assert_eq!(weekly_window(true, Some(0), Some(2), duration), Some(2));
+    assert_eq!(weekly_window(true, None, Some(0), duration), None);
+}

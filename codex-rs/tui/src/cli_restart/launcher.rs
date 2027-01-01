@@ -227,7 +227,8 @@ pub(crate) fn take_voice(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let session = session.as_mut()?;
-    if session.home != home || session.root() != root {
+    if !codex_restart_policy::owns_session(session.home.as_path(), home, session.root(), Some(root))
+    {
         return None;
     }
     Some(std::mem::take(&mut session.voice))
@@ -266,7 +267,7 @@ fn launch(
 ) -> Result<(Child, Channel)> {
     let alias = codex_app_server_client::app_server_control_socket_path(&restart.home)?;
     retry_after_socket_change(alias.as_path(), || {
-        if restart.keep_screen && !screen.get() {
+        if codex_restart_policy::clear_inherited_screen(restart.keep_screen, screen.get()) {
             // A previous startup attempt already returned to the shell.
             let mut session: Session = serde_json::from_str(&restart.input)?;
             session.keep_screen = false;
@@ -574,9 +575,10 @@ fn supervise(first: Restart) -> Result<()> {
                 version = release;
                 tracing::warn!(%error, "The replacement CLI failed to start. Reopened the previous CLI.");
                 // A project configuration can reject a valid release. Leave it selected elsewhere.
-                if !restored.get()
-                    && rejected_config(&next.candidate, &next).is_none()
-                    && let Err(rollback) = crate::fork_update::rollback(&previous, &next.candidate)
+                if codex_cli_replacement::should_roll_back(restored.get(), || {
+                    rejected_config(&next.candidate, &next).is_some()
+                }) && let Err(rollback) =
+                    crate::fork_update::rollback(&previous, &next.candidate)
                 {
                     tracing::error!(%rollback, "Could not select the previous CLI for future launches");
                 }

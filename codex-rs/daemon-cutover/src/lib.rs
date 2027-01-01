@@ -103,3 +103,27 @@ impl Phase {
         }
     }
 }
+
+pub enum UpdateReservation<T> {
+    Stopped,
+    Idle(T),
+    Successor,
+}
+
+impl<T> UpdateReservation<T> {
+    pub fn running(permit: Option<T>) -> Self {
+        match permit {
+            Some(permit) => Self::Idle(permit),
+            None => Self::Successor,
+        }
+    }
+}
+
+pub enum Installation<T> {
+    Previous,
+    Replacement(T),
+}
+
+pub fn exited_writer(key: Option<&str>, exited_ms: Option<u64>) -> Option<(&str, u64)> {
+    Some((key?, exited_ms.filter(|time| *time > 0)?))
+}

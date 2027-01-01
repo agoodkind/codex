@@ -1,5 +1,6 @@
 //! [ag] Support queueing retained cross-chat delegations in the thread turn queue.
 
+use super::payload::delegated_payload;
 use super::*;
 use codex_protocol::items::FunctionCallOutputKind;
 use codex_protocol::models::ResponseItem;
@@ -41,49 +42,6 @@ pub(super) fn apply_request_overrides(
     } else {
         request
     }
-}
-
-pub(super) fn delegated_payload(
-    input: &TurnInput,
-    model: Option<&str>,
-    daybreak: Option<&QueuedDaybreak>,
-) -> Result<String, QueueServiceError> {
-    if model.is_none() && daybreak.is_none() {
-        return Ok(serde_json::to_string(input)?);
-    }
-    let mut payload = serde_json::to_value(input)?;
-    if let Some(object) = payload
-        .get_mut("AnnotatedResponseItem")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        if let Some(model) = model {
-            object.insert("model".to_string(), model.into());
-        }
-        if let Some(daybreak) = daybreak {
-            object.insert("daybreak".to_string(), serde_json::to_value(daybreak)?);
-        }
-    }
-    Ok(serde_json::to_string(&payload)?)
-}
-
-pub(super) fn extract_delegated_fields(
-    payload: &mut serde_json::Value,
-) -> Result<(QueuedItemFork, Option<QueuedDaybreak>), QueueServiceError> {
-    let Some(object) = payload
-        .get_mut("AnnotatedResponseItem")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return Ok((QueuedItemFork::default(), None));
-    };
-    let model = object
-        .remove("model")
-        .map(serde_json::from_value)
-        .transpose()?;
-    let daybreak = object
-        .remove("daybreak")
-        .map(serde_json::from_value)
-        .transpose()?;
-    Ok((QueuedItemFork { model }, daybreak))
 }
 
 impl QueuedItemService {

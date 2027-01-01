@@ -13,28 +13,26 @@ impl App {
                 .add_error_message("Wait for the turn to start before switching models.".into());
             return None;
         };
-        if settings.permissions.is_some()
-            || settings.approval_policy.is_some()
-            || settings.approvals_reviewer.is_some()
-        {
-            self.chat_widget.add_error_message(
-                "This model requires a permission change. Select it after the turn finishes."
-                    .into(),
-            );
-            return None;
-        }
-        let changed = settings.model_provider.is_some()
-            || settings
-                .model
-                .as_deref()
-                .is_some_and(|model| model != self.chat_widget.current_model())
-            || settings.effort.as_ref().is_some_and(|effort| {
-                Some(effort) != self.chat_widget.current_reasoning_effort().as_ref()
-            })
-            || settings
-                .service_tier
-                .as_ref()
-                .is_some_and(|speed| speed.as_deref() != self.chat_widget.current_service_tier());
+        let request = codex_settings::provider::ActiveSwitch {
+            provider: settings.model_provider.as_deref(),
+            model: settings.model.as_deref(),
+            effort: settings.effort.as_ref(),
+            tier: settings.service_tier.as_ref().map(|tier| tier.as_deref()),
+            permissions: settings.permissions.is_some(),
+            approval_policy: settings.approval_policy.is_some(),
+            approvals_reviewer: settings.approvals_reviewer.is_some(),
+        };
+        let changed = match request.changes_reply(
+            self.chat_widget.current_model(),
+            self.chat_widget.current_reasoning_effort().as_ref(),
+            self.chat_widget.current_service_tier(),
+        ) {
+            Ok(changed) => changed,
+            Err(reason) => {
+                self.chat_widget.add_error_message(reason.into());
+                return None;
+            }
+        };
         let settings = codex_app_server_protocol::TurnModelSwitchSettings {
             collaboration_mode: settings.collaboration_mode.filter(|m| {
                 m.mode.is_delegation() || self.chat_widget.active_mode_kind().is_delegation()
@@ -122,14 +120,9 @@ impl App {
         let catalog = self.chat_widget.model_catalog();
         let changed = catalog.provider() != Some(provider.as_str());
         let listed = changed.then(|| catalog.catalogs.models(&Some(provider.clone())));
-        if !listed
-            .as_deref()
-            .unwrap_or_else(|| catalog.models())
-            .iter()
-            .any(|preset| preset.show_in_picker && preset.model == model)
-        {
-            self.chat_widget
-                .add_error_message("The model list changed. Reopen /model.".into());
+        let models = listed.as_deref().unwrap_or_else(|| catalog.models());
+        if let Err(reason) = codex_settings::provider::validate_model(models, &model) {
+            self.chat_widget.add_error_message(reason.into());
             return;
         }
         if let Some(message) = self

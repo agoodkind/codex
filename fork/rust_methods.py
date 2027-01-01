@@ -18,16 +18,15 @@ from rust_conflicts import (
     TYPE_FIELD,
     WORD_BOUNDARY,
     appears_once,
-    capture_group,
     contains_name,
     enclosing,
-    parse_candidate,
 )
+from rust_syntax import capture_group, parse_candidate
 
 if TYPE_CHECKING:
     from tree_sitter import Node
 
-    from rust_conflicts import Conflict
+    from rust_syntax import Conflict
 
 HEADER = re.compile(rb"[ \t]*fn (\w+)\(&mut self, [^{}\n#/]+\) \{\n")
 CALL = re.compile(rb"(?:[ \t]*// \[ag\] [^\n]*\n)?[ \t]*(self\.\w+\.)(\w+)\(\);\n")

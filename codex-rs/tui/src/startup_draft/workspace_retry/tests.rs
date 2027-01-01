@@ -13,6 +13,7 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_config::LoaderOverrides;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::time::Duration;
 use tokio::time::timeout;
 
 fn verified(user: &str, workspace: &str) -> serde_json::Value {
@@ -158,5 +159,23 @@ async fn ag_workspace_verification_rejects_changed_identity_and_invalid_delays()
         assert_eq!(watch.borrow().user, "user");
         assert!(commands.is_empty());
     }
+    Ok(())
+}
+
+#[test]
+fn ag_saved_workspace_must_match_the_cached_user_and_allowed_workspaces() -> color_eyre::Result<()>
+{
+    let saved: AccountSessionsResponse = serde_json::from_value(json!({
+        "activeSessionId":"login",
+        "sessions":[{"sessionId":"login","isActive":true,"userId":"user","selectedWorkspaceAccountId":"workspace","lastUsedAt":0,"workspaces":[]}],
+    }))?;
+    let cached = serde_json::from_value(verified("user", "workspace"))?;
+    let other = serde_json::from_value(verified("other", "workspace"))?;
+    assert!(policy::verify_saved(saved.clone(), &other, None, None).is_err());
+    assert!(policy::verify_saved(saved.clone(), &cached, Some(&["other".into()]), None).is_err());
+    assert!(matches!(
+        policy::verify_saved(saved, &cached, Some(&["workspace".into()]), None)?,
+        policy::Verification::Start(_)
+    ));
     Ok(())
 }

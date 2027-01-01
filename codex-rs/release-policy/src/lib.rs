@@ -194,3 +194,54 @@ impl Health {
         }
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Installation {
+    SelectedIsNewer,
+    AlreadyInstalled,
+    Install,
+}
+
+pub fn qualifies_for_installation(
+    mode: Mode,
+    target: &(Version, u64),
+    running: &(Version, u64),
+) -> bool {
+    mode != Mode::Inspect && target >= running
+}
+
+pub fn installation(
+    target: &(Version, u64),
+    selected: Option<&(Version, u64)>,
+    executable_exists: impl FnOnce() -> bool,
+) -> Installation {
+    if selected.is_some_and(|version| version > target) {
+        Installation::SelectedIsNewer
+    } else if selected == Some(target) && executable_exists() {
+        Installation::AlreadyInstalled
+    } else {
+        Installation::Install
+    }
+}
+
+impl Mode {
+    pub fn startup(selected_executable: bool, version_matches: bool) -> Self {
+        if selected_executable && version_matches {
+            Self::Startup
+        } else {
+            Self::Inspect
+        }
+    }
+}
+
+pub fn fresh(checked: DateTime<Utc>, now: DateTime<Utc>, interval: Duration) -> bool {
+    checked <= now && now - checked < interval
+}
+
+pub fn obsolete_package(
+    selected_path: bool,
+    package: &(Version, u64),
+    running: &(Version, u64),
+) -> bool {
+    !selected_path && package < running
+}

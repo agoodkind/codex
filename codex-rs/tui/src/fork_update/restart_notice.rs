@@ -53,7 +53,12 @@ pub(crate) fn server_notice(
 ) -> Option<InterruptionNotice> {
     access(|state| {
         let Some(restart) = state.restart.as_mut().filter(|restart| {
-            Some(restart.thread) == thread && restart.turn.is_some() && restart.turn == notice.0
+            codex_restart_policy::matches_receipt(
+                restart.thread,
+                thread,
+                restart.turn.as_deref(),
+                notice.0.as_deref(),
+            )
         }) else {
             return Some(notice);
         };
@@ -141,12 +146,14 @@ pub(crate) fn activity(frames: &FrameRequester) -> Option<Line<'static>> {
     access(|state| {
         let (deadline, line) = state.activity.as_ref()?;
         let now = Instant::now();
-        if *deadline <= now {
+        let Some(remaining) =
+            codex_release_status::remaining_notice_time(deadline.into_std(), now.into_std())
+        else {
             state.activity = None;
             return None;
-        }
+        };
         // Earlier redraws can replace the pending frame, so request expiry on each draw.
-        frames.schedule_frame_in(*deadline - now);
+        frames.schedule_frame_in(remaining);
         Some(line.clone())
     })
 }

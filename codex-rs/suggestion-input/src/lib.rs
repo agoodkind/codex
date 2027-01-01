@@ -101,3 +101,31 @@ pub fn mobile_block_owner(session: &serde_json::Value, block: &str) -> bool {
                 && matches!(client["info"]["platform"].as_str(), Some("ios" | "android"))
         })
 }
+
+pub struct Visibility {
+    pub focused: bool,
+    pub terminal_focused: bool,
+    pub input_enabled: bool,
+    pub bash_mode: bool,
+    pub blocked: bool,
+    pub empty: bool,
+    pub popup_active: bool,
+    pub paste_active: bool,
+}
+
+impl Visibility {
+    pub fn visible(&self) -> bool {
+        self.focused
+            && self.terminal_focused
+            && self.input_enabled
+            && !self.bash_mode
+            && !self.blocked
+            && self.empty
+            && !self.popup_active
+            && !self.paste_active
+    }
+}
+
+pub fn hide_automatic(running: bool, starting_mcp_only: bool, queueing: bool) -> bool {
+    (running && !starting_mcp_only) || queueing
+}

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+pub mod lifecycle;
 pub mod reaction;
 pub mod step;
 
@@ -137,4 +138,14 @@ impl Completion {
     pub fn can_publish_reaction(self, response_completed: bool, mailbox_preempted: bool) -> bool {
         self == Self::Complete && response_completed && !mailbox_preempted
     }
+}
+
+/// A replaced response can resume only while its enclosing turn still runs.
+pub fn resume_after_replacement(response_replaced: bool, turn_cancelled: bool) -> bool {
+    response_replaced && !turn_cancelled
+}
+
+/// Keep the accounting channel open while streaming or until settlement begins.
+pub fn await_accounting_only(streaming: bool, settlement_started: impl FnOnce() -> bool) -> bool {
+    streaming || !settlement_started()
 }

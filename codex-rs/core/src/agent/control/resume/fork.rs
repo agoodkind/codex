@@ -41,10 +41,13 @@ impl LocalAgentControl {
         };
         let version = meta.multi_agent_version.ok_or_else(invalid)?;
         if !root.config_snapshot().await.ephemeral
-            || meta.id != child_id
-            || meta.session_id != root.session.session_id()
-            || meta.parent_thread_id != Some(parent_thread_id)
-            || root.multi_agent_version() != Some(version)
+            || !codex_child_policy::recovery::matches_temporary_child(
+                meta,
+                child_id,
+                parent_thread_id,
+                root.session.session_id(),
+                root.multi_agent_version(),
+            )
             || state.get_thread(child_id).await.is_ok()
         {
             return Err(invalid());
@@ -68,11 +71,7 @@ impl LocalAgentControl {
         let settings = initial_history
             .resumed_thread_settings()
             .ok_or_else(invalid)?;
-        if parent_settings.cwd != settings.cwd
-            || parent_settings.permission_profile != settings.permission_profile
-            || parent_settings.approval_policy != settings.approval_policy
-            || parent_settings.approvals_reviewer != settings.approvals_reviewer
-        {
+        if !codex_child_policy::recovery::inherits_authority(&parent_settings, settings) {
             return Err(invalid());
         }
         crate::agent::child_config::fork::select_account(&mut config, &settings.model_provider_id)

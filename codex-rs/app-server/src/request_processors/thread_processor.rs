@@ -8,16 +8,28 @@ pub(super) use daemon_snapshot::TemporaryRestart;
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
+mod history_pagination; // [ag]
 // [ag] Apply local history checks before opening or saving offline chats.
 mod offline_history;
+use history_pagination::THREAD_TURNS_MAX_LIMIT;
+use history_pagination::paginate_thread_turns;
+use history_pagination::thread_backwards_cursor_for_sort_key;
+pub(super) use history_pagination::thread_turns_page_size;
 // [ag] Daemon-internal thread helpers for the in-process `codex_threads` MCP server.
 mod daemon_tools;
+mod dynamic_tool_validation; // [ag]
+use dynamic_tool_validation::validate_dynamic_tools;
+mod output_projection; // [ag]
+use output_projection::defer_item_output;
 mod pending_recovery; // [ag]
 mod recovery; // [ag] Resume private chats and restrict local tools.
 mod resume_permit;
+mod resume_policy; // [ag]
 mod session_fork; // [ag] Read live side chat history.
 mod workspace_switching;
 use resume_permit::ResumePermit;
+use resume_policy::collect_resume_override_mismatches;
+use resume_policy::native_runtime_workspace_roots;
 
 #[path = "thread_resume_account.rs"]
 mod thread_resume_account;
@@ -42,7 +54,6 @@ use codex_app_server_protocol::ThreadHistoryMode as ApiThreadHistoryMode;
 use codex_app_server_protocol::ThreadImageReadParams;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemOutputDeferral;
-use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemRows;
 use codex_app_server_protocol::ThreadItemsListAnchor;
 use codex_app_server_protocol::ThreadItemsListCursor;
@@ -71,7 +82,6 @@ use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::items::TurnItem;
 use codex_protocol::mcp::ClientMcpExtensions;
-use codex_protocol::mcp::plain_output_text;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::ImageHydration;
@@ -187,173 +197,22 @@ struct ThreadRevertRuntimeSnapshot {
     client_mcp_extensions: ClientMcpExtensions,
 }
 
-fn native_runtime_workspace_roots(
-    roots: Vec<LegacyAppPathString>,
-) -> Result<Vec<AbsolutePathBuf>, JSONRPCErrorError> {
-    let roots = roots
-        .into_iter()
-        .map(|root| {
-            if !root.as_path().is_absolute() {
-                return Err(invalid_request(format!(
-                    "invalid runtimeWorkspaceRoots: path is not absolute: {}",
-                    root.as_str(),
-                )));
-            }
-            AbsolutePathBuf::try_from(root)
-                .map_err(|err| invalid_request(format!("invalid runtimeWorkspaceRoots: {err}")))
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(resolve_runtime_workspace_roots(roots))
-}
-
-fn collect_resume_override_mismatches(
-    request: &ThreadResumeParams,
-    config_snapshot: &ThreadConfigSnapshot,
-    selected_service_tier: Option<&str>,
-) -> Result<Vec<String>, JSONRPCErrorError> {
-    let mut mismatch_details = Vec::new();
-
-    if let Some(requested_model) = request.model.as_deref()
-        && requested_model != config_snapshot.model
-    {
-        mismatch_details.push(format!(
-            "model requested={requested_model} active={}",
-            config_snapshot.model
-        ));
-    }
-    if let Some(requested_provider) = request.model_provider.as_deref()
-        && requested_provider != config_snapshot.model_provider_id
-    {
-        mismatch_details.push(format!(
-            "model_provider requested={requested_provider} active={}",
-            config_snapshot.model_provider_id
-        ));
-    }
-    if let Some(requested_service_tier) = request.service_tier.as_ref()
-        && Some(requested_service_tier.as_deref().unwrap_or("default")) != selected_service_tier
-    {
-        mismatch_details.push(format!(
-            "service_tier requested={requested_service_tier:?} active={:?}",
-            config_snapshot.service_tier
-        ));
-    }
-    if let Some(requested_cwd) = request.cwd.as_deref() {
-        let requested_cwd_path = std::path::PathBuf::from(requested_cwd);
-        if requested_cwd_path != config_snapshot.cwd().as_path() {
-            mismatch_details.push(format!(
-                "cwd requested={} active={}",
-                requested_cwd_path.display(),
-                config_snapshot.cwd().display()
-            ));
-        }
-    }
-    if let Some(requested_runtime_workspace_roots) = request.runtime_workspace_roots.as_ref() {
-        let requested_runtime_workspace_roots =
-            native_runtime_workspace_roots(requested_runtime_workspace_roots.to_vec())?;
-        if requested_runtime_workspace_roots != config_snapshot.workspace_roots {
-            mismatch_details.push(format!(
-                "runtime_workspace_roots requested={requested_runtime_workspace_roots:?} active={:?}",
-                config_snapshot.workspace_roots
-            ));
-        }
-    }
-    if let Some(requested_approval) = request.approval_policy.as_ref() {
-        let active_approval: AskForApproval = config_snapshot.approval_policy.into();
-        if requested_approval != &active_approval {
-            mismatch_details.push(format!(
-                "approval_policy requested={requested_approval:?} active={active_approval:?}"
-            ));
-        }
-    }
-    if let Some(requested_review_policy) = request.approvals_reviewer.as_ref() {
-        let active_review_policy: codex_app_server_protocol::ApprovalsReviewer =
-            config_snapshot.approvals_reviewer.into();
-        if requested_review_policy != &active_review_policy {
-            mismatch_details.push(format!(
-                "approvals_reviewer requested={requested_review_policy:?} active={active_review_policy:?}"
-            ));
-        }
-    }
-    if let Some(requested_sandbox) = request.sandbox.as_ref() {
-        let active_sandbox_label = config_snapshot
-            .permission_profile
-            .legacy_sandbox_policy_label(config_snapshot.cwd().as_path());
-        let sandbox_matches = match requested_sandbox {
-            SandboxMode::ReadOnly => active_sandbox_label == "read-only",
-            SandboxMode::WorkspaceWrite => active_sandbox_label == "workspace-write",
-            SandboxMode::DangerFullAccess => {
-                matches!(
-                    active_sandbox_label,
-                    "danger-full-access" | "external-sandbox"
-                )
-            }
-        };
-        if !sandbox_matches {
-            mismatch_details.push(format!(
-                "sandbox requested={requested_sandbox:?} active={active_sandbox_label}"
-            ));
-        }
-    }
-    if request.permissions.is_some() {
-        mismatch_details.push(format!(
-            "permissions override was provided and ignored while running; active={:?}",
-            config_snapshot.active_permission_profile
-        ));
-    }
-    if let Some(requested_personality) = request.personality.as_ref()
-        && config_snapshot.personality.as_ref() != Some(requested_personality)
-    {
-        mismatch_details.push(format!(
-            "personality requested={requested_personality:?} active={:?}",
-            config_snapshot.personality
-        ));
-    }
-
-    if request.config.is_some() {
-        mismatch_details
-            .push("config overrides were provided and ignored while running".to_string());
-    }
-    if request.base_instructions.is_some() {
-        mismatch_details
-            .push("baseInstructions override was provided and ignored while running".to_string());
-    }
-    if request.developer_instructions.is_some() {
-        mismatch_details.push(
-            "developerInstructions override was provided and ignored while running".to_string(),
-        );
-    }
-    Ok(mismatch_details)
-}
-
 fn merge_persisted_resume_metadata(
     request_overrides: &mut Option<HashMap<String, serde_json::Value>>,
     typesafe_overrides: &mut ConfigOverrides,
     persisted_metadata: &ThreadMetadata,
 ) {
-    let has_model_override =
-        has_model_resume_override(request_overrides.as_ref(), typesafe_overrides);
-
-    // Model and reasoning overrides do not imply a provider change.
-    if typesafe_overrides.model_provider.is_none()
-        && !request_overrides
+    codex_provider_config::resume::restore(
+        request_overrides,
+        &mut typesafe_overrides.model,
+        &mut typesafe_overrides.model_provider,
+        persisted_metadata.model.as_deref(),
+        &persisted_metadata.model_provider,
+        persisted_metadata
+            .reasoning_effort
             .as_ref()
-            .is_some_and(|overrides| overrides.contains_key("model_provider"))
-    {
-        typesafe_overrides.model_provider = Some(persisted_metadata.model_provider.clone());
-    }
-
-    if has_model_override {
-        return;
-    }
-
-    typesafe_overrides.model = persisted_metadata.model.clone();
-
-    if let Some(reasoning_effort) = persisted_metadata.reasoning_effort.as_ref() {
-        request_overrides.get_or_insert_with(HashMap::new).insert(
-            "model_reasoning_effort".to_string(),
-            serde_json::Value::String(reasoning_effort.to_string()),
-        );
-    }
+            .map(ToString::to_string),
+    );
 }
 
 fn normalize_thread_list_cwd_filters(
@@ -378,19 +237,6 @@ fn normalize_thread_list_cwd_filters(
     }
 
     Ok(Some(normalized_cwds))
-}
-
-fn has_model_resume_override(
-    request_overrides: Option<&HashMap<String, serde_json::Value>>,
-    typesafe_overrides: &ConfigOverrides,
-) -> bool {
-    typesafe_overrides.model.is_some()
-        || typesafe_overrides.model_provider.is_some()
-        || request_overrides.is_some_and(|overrides| {
-            overrides.contains_key("model") || overrides.contains_key("model_provider")
-        })
-        || request_overrides
-            .is_some_and(|overrides| overrides.contains_key("model_reasoning_effort"))
 }
 
 fn has_permission_override(
@@ -426,153 +272,6 @@ fn apply_persisted_permission_profile(
             .persisted_permission_profile
             .clone_from(&settings.unnamed_permission_profile);
     }
-}
-
-fn validate_dynamic_tools(tools: &[DynamicToolSpec]) -> Result<(), String> {
-    const DYNAMIC_TOOL_NAME_MAX_LEN: usize = 128;
-    const DYNAMIC_TOOL_NAMESPACE_MAX_LEN: usize = 64;
-    const DYNAMIC_TOOL_NAMESPACE_DESCRIPTION_MAX_LEN: usize = 1024;
-    const DYNAMIC_TOOL_IDENTIFIER_PATTERN: &str = "^[a-zA-Z0-9_-]+$";
-    const RESERVED_RESPONSES_NAMESPACES: &[&str] = &[
-        "api_tool",
-        "browser",
-        "computer",
-        "container",
-        "file_search",
-        "functions",
-        "image_gen",
-        "multi_tool_use",
-        "python",
-        "python_user_visible",
-        "submodel_delegator",
-        "terminal",
-        "tool_search",
-        "web",
-    ];
-
-    fn escape_identifier_for_error(value: &str) -> String {
-        value.escape_default().to_string()
-    }
-
-    fn validate_dynamic_tool_identifier(
-        value: &str,
-        label: &str,
-        max_len: usize,
-    ) -> Result<(), String> {
-        if !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
-            return Err(format!(
-                "{label} must match {DYNAMIC_TOOL_IDENTIFIER_PATTERN} to match Responses API: {}",
-                escape_identifier_for_error(value),
-            ));
-        }
-        if value.chars().count() > max_len {
-            return Err(format!(
-                "{label} must be at most {max_len} characters to match Responses API: {}",
-                escape_identifier_for_error(value),
-            ));
-        }
-        Ok(())
-    }
-
-    fn validate_dynamic_tool<'a>(
-        tool: &'a DynamicToolFunctionSpec,
-        namespace: Option<&str>,
-        seen: &mut HashSet<&'a str>,
-    ) -> Result<(), String> {
-        let name = tool.name.trim();
-        if name.is_empty() {
-            return Err("dynamic tool name must not be empty".to_string());
-        }
-        if name != tool.name {
-            return Err(format!(
-                "dynamic tool name has leading/trailing whitespace: {}",
-                escape_identifier_for_error(&tool.name),
-            ));
-        }
-        validate_dynamic_tool_identifier(name, "dynamic tool name", DYNAMIC_TOOL_NAME_MAX_LEN)?;
-        if name == "mcp" || name.starts_with("mcp__") {
-            return Err(format!("dynamic tool name is reserved: {name}"));
-        }
-        if !seen.insert(name) {
-            if let Some(namespace) = namespace {
-                return Err(format!(
-                    "duplicate dynamic tool name in namespace {namespace}: {name}"
-                ));
-            }
-            return Err(format!("duplicate dynamic tool name: {name}"));
-        }
-        if tool.defer_loading && namespace.is_none() {
-            return Err(format!(
-                "deferred dynamic tool must include a namespace: {name}"
-            ));
-        }
-
-        if let Err(err) = codex_tools::parse_tool_input_schema(&tool.input_schema) {
-            return Err(format!(
-                "dynamic tool input schema is not supported for {name}: {err}"
-            ));
-        }
-        Ok(())
-    }
-
-    let mut seen_tools = HashSet::new();
-    let mut seen_namespaces = HashSet::new();
-    for spec in tools {
-        match spec {
-            DynamicToolSpec::Function(tool) => {
-                validate_dynamic_tool(tool, /*namespace*/ None, &mut seen_tools)?;
-            }
-            DynamicToolSpec::Namespace(namespace) => {
-                let name = namespace.name.trim();
-                if name.is_empty() {
-                    return Err("dynamic tool namespace must not be empty".to_string());
-                }
-                if name != namespace.name {
-                    return Err(format!(
-                        "dynamic tool namespace has leading/trailing whitespace: {}",
-                        escape_identifier_for_error(&namespace.name),
-                    ));
-                }
-                validate_dynamic_tool_identifier(
-                    name,
-                    "dynamic tool namespace",
-                    DYNAMIC_TOOL_NAMESPACE_MAX_LEN,
-                )?;
-                if namespace.description.chars().count()
-                    > DYNAMIC_TOOL_NAMESPACE_DESCRIPTION_MAX_LEN
-                {
-                    return Err(format!(
-                        "dynamic tool namespace description must be at most {DYNAMIC_TOOL_NAMESPACE_DESCRIPTION_MAX_LEN} characters"
-                    ));
-                }
-                if name == "mcp" || name.starts_with("mcp__") {
-                    return Err(format!("dynamic tool namespace is reserved: {name}"));
-                }
-                if RESERVED_RESPONSES_NAMESPACES.contains(&name) {
-                    return Err(format!(
-                        "dynamic tool namespace collides with a reserved Responses API namespace: {name}",
-                    ));
-                }
-                if !seen_namespaces.insert(name) {
-                    return Err(format!("duplicate dynamic tool namespace: {name}"));
-                }
-                if namespace.tools.is_empty() {
-                    return Err(format!(
-                        "dynamic tool namespace must contain at least one tool: {name}"
-                    ));
-                }
-                let mut seen_namespace_tools = HashSet::new();
-                for tool in &namespace.tools {
-                    let DynamicToolNamespaceTool::Function(tool) = tool;
-                    validate_dynamic_tool(tool, Some(name), &mut seen_namespace_tools)?;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone)]
@@ -4691,8 +4390,11 @@ impl ThreadRequestProcessor {
             })?;
             typesafe_overrides.approval_policy = Some(approval_policy);
         }
-        let has_explicit_model_resume_override =
-            has_model_resume_override(request_overrides.as_ref(), &typesafe_overrides);
+        let has_explicit_model_resume_override = codex_provider_config::resume::has_override(
+            request_overrides.as_ref(),
+            typesafe_overrides.model.as_deref(),
+            typesafe_overrides.model_provider.as_deref(),
+        );
         let persisted_model_settings = latest_persisted_model_settings(&thread_history);
         let has_override = |key| {
             request_overrides
@@ -5161,9 +4863,9 @@ impl ThreadRequestProcessor {
                 let extensions = existing_thread.thread_extension_data();
                 if !codex_turn_recovery::can_reattach(
                     params.path.is_some(),
-                    extensions
-                        .get::<TemporaryRestart>()
-                        .and_then(|lease| lease.active_ticket()),
+                    extensions.get::<TemporaryRestart>().and_then(|lease| {
+                        lease.active_ticket(tokio::time::Instant::now().into_std())
+                    }),
                     ticket,
                 ) {
                     return Err(invalid_request(
@@ -5845,7 +5547,7 @@ impl ThreadRequestProcessor {
 
     async fn thread_fork_inner(
         &self,
-        admission: &crate::turn_admission::TurnAdmission,
+        _admission: &crate::turn_admission::TurnAdmission,
         request_id: ConnectionRequestId,
         params: ThreadForkParams,
         app_server_client_name: Option<String>,
@@ -6091,35 +5793,40 @@ impl ThreadRequestProcessor {
             None
         };
         // [ag] Prefer live side chat history for prompt suggestions.
-        let source_history_items = if let Some(history) = live_history {
-            Arc::new(history)
-        } else if let Some(prepared_fork) = prepared_fork.as_ref() {
-            Arc::clone(&prepared_fork.model_context)
-        } else {
-            let mut source_thread = self
-                .read_stored_thread_for_resume(
-                    &thread_id,
-                    path.as_ref(),
-                    /*include_history*/ true,
+        use codex_session_fork_policy::source::History;
+        let source_history_items = match History::select(live_history.map(Arc::new), || {
+            prepared_fork
+                .as_ref()
+                .map(|fork| Arc::clone(&fork.model_context))
+        }) {
+            History::Live(history) | History::Prepared(history) => history,
+            History::Stored => {
+                let mut source_thread = self
+                    .read_stored_thread_for_resume(
+                        &thread_id,
+                        path.as_ref(),
+                        /*include_history*/ true,
+                    )
+                    .await?;
+                Arc::new(
+                    source_thread
+                        .history
+                        .take()
+                        .map(|history| history.items)
+                        .ok_or_else(|| {
+                            internal_error(format!(
+                                "thread {source_thread_id} did not include persisted history"
+                            ))
+                        })?,
                 )
-                .await?;
-            Arc::new(
-                source_thread
-                    .history
-                    .take()
-                    .map(|history| history.items)
-                    .ok_or_else(|| {
-                        internal_error(format!(
-                            "thread {source_thread_id} did not include persisted history"
-                        ))
-                    })?,
-            )
+            }
         };
         let source_selection =
             session_fork::parent_model(loaded_parent.as_deref(), source_thread.as_ref()).await;
         // [ag] Use the saved working directory only when available.
-        let history_cwd =
-            side_cwd.or_else(|| source_thread.as_ref().map(|source| source.cwd.clone()));
+        let history_cwd = codex_session_fork_policy::source::working_directory(side_cwd, || {
+            source_thread.as_ref().map(|source| source.cwd.clone())
+        });
 
         // Persist Windows sandbox mode.
         let mut cli_overrides = cli_overrides.unwrap_or_default();
@@ -6313,23 +6020,20 @@ impl ThreadRequestProcessor {
         }
 
         // [ag] Reuse the preview only for saved threads.
-        let inherited_preview = if paginated_source
-            && last_turn_id.is_none()
-            && before_turn_id.is_none()
-            && let Some(source) = &source_thread
-            && !source.preview.is_empty()
-        {
-            source.preview.clone()
-        } else if let Some(preview) = prepared_fork
-            .as_mut()
-            .and_then(|fork| fork.preview_before_compaction.take())
-        {
-            preview
-        } else if paginated_source || ephemeral {
-            preview_from_rollout_items(&history_items)
-        } else {
-            String::new()
-        };
+        let inherited_preview = codex_session_fork_policy::source::Preview {
+            saved: source_thread.as_ref().map(|source| source.preview.as_str()),
+            has_cutoff: last_turn_id.is_some() || before_turn_id.is_some(),
+            paginated: paginated_source,
+            ephemeral,
+        }
+        .inherit(
+            || {
+                prepared_fork
+                    .as_mut()
+                    .and_then(|fork| fork.preview_before_compaction.take())
+            },
+            || preview_from_rollout_items(&history_items),
+        );
         let ephemeral_turns = if ephemeral && include_turns {
             build_legacy_api_turns_from_rollout_items(&history_items)
         } else {
@@ -6826,154 +6530,10 @@ fn parse_thread_list_ids<C: FromIterator<ThreadId>>(
         .map_err(|err| invalid_params(format!("invalid {kind} thread id: {err}")))
 }
 
-const THREAD_TURNS_DEFAULT_LIMIT: usize = 25;
-const THREAD_TURNS_MAX_LIMIT: usize = 100;
 const THREAD_ITEMS_DEFAULT_LIMIT: usize = 25;
 pub(super) const THREAD_ITEMS_MAX_LIMIT: usize = 100;
 const THREAD_SEARCH_OCCURRENCES_DEFAULT_LIMIT: usize = 50;
 const THREAD_SEARCH_OCCURRENCES_MAX_LIMIT: usize = 250;
-
-pub(super) fn thread_turns_page_size(limit: Option<u32>) -> usize {
-    limit
-        .map(|value| value as usize)
-        .unwrap_or(THREAD_TURNS_DEFAULT_LIMIT)
-        .clamp(1, THREAD_TURNS_MAX_LIMIT)
-}
-
-fn thread_backwards_cursor_for_sort_key(
-    thread: &StoredThread,
-    sort_key: StoreThreadSortKey,
-    sort_direction: SortDirection,
-) -> Option<String> {
-    if sort_key == StoreThreadSortKey::SectionPosition {
-        let position = match sort_direction {
-            SortDirection::Asc => thread.section_position?.checked_add(1)?,
-            SortDirection::Desc => thread.section_position?.checked_sub(1)?,
-        };
-        return Some(format!("{position}|{}", thread.thread_id));
-    }
-
-    let timestamp = match sort_key {
-        StoreThreadSortKey::CreatedAt => thread.created_at,
-        StoreThreadSortKey::UpdatedAt => thread.updated_at,
-        StoreThreadSortKey::RecencyAt => thread.recency_at,
-        StoreThreadSortKey::SectionPosition => unreachable!("section positions use rank cursors"),
-    };
-    // The state DB stores unique millisecond timestamps. Offset the reverse cursor by one
-    // millisecond so the opposite-direction query includes the page anchor.
-    let timestamp = match sort_direction {
-        SortDirection::Asc => timestamp.checked_add_signed(ChronoDuration::milliseconds(1))?,
-        SortDirection::Desc => timestamp.checked_sub_signed(ChronoDuration::milliseconds(1))?,
-    };
-    Some(timestamp.to_rfc3339_opts(SecondsFormat::Millis, true))
-}
-
-struct ThreadTurnsPage {
-    pub(super) turns: Vec<Turn>,
-    pub(super) next_cursor: Option<String>,
-    pub(super) backwards_cursor: Option<String>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ThreadTurnsCursor {
-    turn_id: String,
-    include_anchor: bool,
-}
-
-fn paginate_thread_turns(
-    turns: Vec<Turn>,
-    cursor: Option<&str>,
-    limit: Option<u32>,
-    sort_direction: SortDirection,
-) -> Result<ThreadTurnsPage, JSONRPCErrorError> {
-    if turns.is_empty() {
-        return Ok(ThreadTurnsPage {
-            turns: Vec::new(),
-            next_cursor: None,
-            backwards_cursor: None,
-        });
-    }
-
-    let anchor = cursor.map(parse_thread_turns_cursor).transpose()?;
-    let page_size = limit
-        .map(|value| value as usize)
-        .unwrap_or(THREAD_TURNS_DEFAULT_LIMIT)
-        .clamp(1, THREAD_TURNS_MAX_LIMIT);
-
-    let anchor_index = anchor
-        .as_ref()
-        .and_then(|anchor| turns.iter().position(|turn| turn.id == anchor.turn_id));
-    if anchor.is_some() && anchor_index.is_none() {
-        return Err(invalid_request(
-            "invalid cursor: anchor turn is no longer present",
-        ));
-    }
-
-    let mut keyed_turns: Vec<_> = turns.into_iter().enumerate().collect();
-    match sort_direction {
-        SortDirection::Asc => {
-            if let (Some(anchor), Some(anchor_index)) = (anchor.as_ref(), anchor_index) {
-                keyed_turns.retain(|(index, _)| {
-                    if anchor.include_anchor {
-                        *index >= anchor_index
-                    } else {
-                        *index > anchor_index
-                    }
-                });
-            }
-        }
-        SortDirection::Desc => {
-            keyed_turns.reverse();
-            if let (Some(anchor), Some(anchor_index)) = (anchor.as_ref(), anchor_index) {
-                keyed_turns.retain(|(index, _)| {
-                    if anchor.include_anchor {
-                        *index <= anchor_index
-                    } else {
-                        *index < anchor_index
-                    }
-                });
-            }
-        }
-    }
-
-    let more_turns_available = keyed_turns.len() > page_size;
-    keyed_turns.truncate(page_size);
-    let backwards_cursor = keyed_turns
-        .first()
-        .map(|(_, turn)| serialize_thread_turns_cursor(&turn.id, /*include_anchor*/ true))
-        .transpose()?;
-    let next_cursor = if more_turns_available {
-        keyed_turns
-            .last()
-            .map(|(_, turn)| serialize_thread_turns_cursor(&turn.id, /*include_anchor*/ false))
-            .transpose()?
-    } else {
-        None
-    };
-    let turns = keyed_turns.into_iter().map(|(_, turn)| turn).collect();
-
-    Ok(ThreadTurnsPage {
-        turns,
-        next_cursor,
-        backwards_cursor,
-    })
-}
-
-fn serialize_thread_turns_cursor(
-    turn_id: &str,
-    include_anchor: bool,
-) -> Result<String, JSONRPCErrorError> {
-    serde_json::to_string(&ThreadTurnsCursor {
-        turn_id: turn_id.to_string(),
-        include_anchor,
-    })
-    .map_err(|err| internal_error(format!("failed to serialize cursor: {err}")))
-}
-
-fn parse_thread_turns_cursor(cursor: &str) -> Result<ThreadTurnsCursor, JSONRPCErrorError> {
-    serde_json::from_str(cursor).map_err(|_| invalid_request(format!("invalid cursor: {cursor}")))
-}
 
 struct ThreadTurnsPageOptions<'a> {
     cursor: Option<&'a str>,
@@ -7103,57 +6663,6 @@ fn paginated_history_list_error(err: ThreadStoreError) -> JSONRPCErrorError {
 
 fn stored_thread_item_to_api_item(stored: codex_thread_store::StoredThreadItem) -> ThreadItem {
     ThreadItem::new(stored.payload, stored.started_at_ms, stored.completed_at_ms)
-}
-
-fn defer_item_output(item: &mut ThreadItemPayload, options: &ThreadItemOutputDeferral) -> bool {
-    match item {
-        ThreadItemPayload::CommandExecution {
-            status: codex_app_server_protocol::CommandExecutionStatus::Completed,
-            exit_code: Some(0),
-            aggregated_output,
-            ..
-        } if options.command_execution
-            && aggregated_output
-                .as_ref()
-                .is_some_and(|output| !output.is_empty()) =>
-        {
-            *aggregated_output = None;
-        }
-        ThreadItemPayload::McpToolCall {
-            server,
-            status: codex_app_server_protocol::McpToolCallStatus::Completed,
-            result: Some(result),
-            error: None,
-            app_context,
-            mcp_app_resource_uri: None,
-            mcp_app_ui: None,
-            ..
-        } if options.mcp_tool_call
-            && server != "codex_app"
-            && app_context
-                .as_ref()
-                .is_none_or(|ctx| ctx.resource_uri.is_none())
-            && is_deferrable_mcp_result(result) =>
-        {
-            result.content.clear();
-        }
-        _ => return false,
-    }
-    true
-}
-
-fn is_deferrable_mcp_result(result: &codex_app_server_protocol::McpToolCallResult) -> bool {
-    if result.structured_content.is_some() || result.meta.is_some() {
-        return false;
-    }
-    let mut has_text = false;
-    for block in &result.content {
-        let Some(text) = plain_output_text(block) else {
-            return false;
-        };
-        has_text |= !text.is_empty();
-    }
-    has_text
 }
 
 fn stored_thread_items_to_entries(

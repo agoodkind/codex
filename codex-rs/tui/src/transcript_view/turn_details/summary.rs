@@ -1,7 +1,5 @@
 //! [ag] Render tool headings with the terminal's link destinations.
 use super::ToolGroup;
-use super::command_results::Kind;
-use super::command_results::Part;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use codex_transcript_format::tools::Header;
 use codex_transcript_format::tools::HeaderLine;
@@ -50,23 +48,11 @@ impl ToolGroup {
 
     // [ag] Keep review links clickable when the full result would wrap.
     fn short_reviews(&self, arrow: &str) -> Option<Box<HyperlinkLine>> {
-        let mut results = self.summary.outcomes.iter().rev().flatten();
-        let first = results.next()?;
-        let verb = match first.kind {
-            Kind::NewReview if first.verb == "created" => "Created",
-            Kind::Review if first.verb.starts_with("updated ") => "Updated",
-            _ => return None,
-        };
+        let (verb, links) = self.heading().short_review_links()?;
         let mut line = HyperlinkLine::from(format!("{arrow} {verb}"));
-        for op in std::iter::once(first).chain(results).take(2) {
-            if op.kind != first.kind || op.verb != first.verb {
-                return None;
-            }
-            let [Part::Text("PR "), Part::Link(label, url), ..] = op.parts.as_slice() else {
-                return None;
-            };
+        for (label, url) in links {
             line.push_span(" ".into(), None);
-            line.push_span(Span::raw(label.clone()).bold().underlined(), Some(url));
+            line.push_span(Span::raw(label.to_owned()).bold().underlined(), Some(url));
         }
         Some(Box::new(line))
     }

@@ -109,14 +109,22 @@ impl ChatWidget {
 
     // Only a new composer submission can consume the stash. Draining a queue cannot.
     fn finish_composer_send(&mut self, accepted: bool, preparing: bool) {
-        if !accepted || !self.bottom_pane.has_stashed_draft() {
-            return;
+        use codex_input_dispatch::submission::StashAfterSend;
+
+        match codex_input_dispatch::submission::stash_after_send(
+            accepted,
+            self.bottom_pane.has_stashed_draft(),
+            preparing,
+            self.pending_image_submission.is_some(),
+        ) {
+            StashAfterSend::Keep => {}
+            StashAfterSend::WaitForImages => {
+                if let Some(pending) = self.pending_image_submission.as_mut() {
+                    pending.restore_stash = true;
+                }
+            }
+            StashAfterSend::Restore => self.bottom_pane.restore_stash_after_send(),
         }
-        if !preparing && let Some(pending) = self.pending_image_submission.as_mut() {
-            pending.restore_stash = true;
-            return;
-        }
-        self.bottom_pane.restore_stash_after_send();
     }
 
     pub(super) fn clear_suggestion_on_input(&mut self, input: &InputResult) {

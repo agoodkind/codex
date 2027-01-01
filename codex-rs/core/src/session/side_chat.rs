@@ -3,7 +3,6 @@
 use super::ForkPersistence;
 use super::session::Session;
 use crate::CodexThread;
-use codex_context_fragments::SideConversationPolicy;
 use codex_history::RolloutItem;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -14,6 +13,8 @@ use codex_thread_store::ThreadStore;
 use codex_thread_store::ThreadStoreError;
 use codex_thread_store::ThreadStoreResult;
 use std::sync::Mutex;
+
+mod transfer; // [ag]
 
 /// The private daemon handoff includes the temporary transcript alongside the model checkpoint.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -99,21 +100,7 @@ impl CodexThread {
                 })?;
             copy_prefix(store, id, end).await?
         };
-        history.retain_mut(|item| match item {
-            RolloutItem::SessionMeta(_) => false,
-            RolloutItem::ResponseItem(response) => {
-                SideConversationPolicy::retain_for_main_chat(&mut response.item)
-            }
-            RolloutItem::Compacted(checkpoint) => {
-                if let Some(items) = &mut checkpoint.replacement_history {
-                    items.retain_mut(|response| {
-                        SideConversationPolicy::retain_for_main_chat(&mut response.item)
-                    });
-                }
-                true
-            }
-            _ => true,
-        });
+        transfer::sanitize_history(&mut history);
         Ok(history)
     }
 }

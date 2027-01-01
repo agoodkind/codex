@@ -53,17 +53,9 @@ static BUNDLED_MODELS: LazyLock<Vec<ModelInfo>> =
     LazyLock::new(|| load_remote_models_from_file().unwrap_or_default());
 
 // [ag] Resolve catalog metadata before applying the restrictions for an ID-only list.
-pub fn model_for_id(id: &str) -> ModelInfo {
-    BUNDLED_MODELS
-        .iter()
-        .find(|model| model.slug == id)
-        .cloned()
-        .unwrap_or_else(|| model_info::text_model_from_slug(id))
-}
-
-pub fn models_from_ids(ids: impl IntoIterator<Item = String>) -> ModelsResponse {
-    codex_provider_catalog::models_from_ids(ids, model_for_id)
-}
+mod catalog_lookup; // [ag]
+pub use catalog_lookup::model_for_id;
+pub use catalog_lookup::models_from_ids;
 
 /// Remote endpoint used by the OpenAI-compatible model manager.
 ///
@@ -450,62 +442,8 @@ impl CatalogSource {
     }
 }
 
-/// Cache policy and live feature state shared by catalogs with different request credentials.
-#[derive(Clone, Debug, Default)]
-pub struct ModelCatalogSettings {
-    cache: Option<Arc<dyn ModelsCache>>,
-    pub api_key_model_discovery_default: bool,
-    pub skip_bundled_seed: bool,
-    per_key_cache: bool,
-    // Before the host publishes a live change, each thread uses its configured default.
-    live_discovery: Arc<std::sync::Mutex<Option<bool>>>,
-}
-
-impl ModelCatalogSettings {
-    pub fn disk(codex_home: PathBuf) -> Self {
-        Self::with_cache(Arc::new(FileModelsCache::new(
-            codex_home.join(MODEL_CACHE_FILE),
-            DEFAULT_MODEL_CACHE_TTL,
-        )))
-    }
-
-    pub fn with_cache(cache: Arc<dyn ModelsCache>) -> Self {
-        Self {
-            cache: Some(cache),
-            ..Self::default()
-        }
-    }
-
-    pub fn for_api_key(mut self) -> Self {
-        self.per_key_cache = true;
-        self.skip_bundled_seed = true;
-        self
-    }
-
-    // [ag] A running provider can change keys after another terminal starts.
-    fn cache_for(&self, identity: &str) -> Option<Arc<dyn ModelsCache>> {
-        let cache = self.cache.as_ref()?;
-        if self.per_key_cache {
-            cache.for_api_key(identity)
-        } else {
-            Some(Arc::clone(cache))
-        }
-    }
-
-    pub fn set_api_key_model_discovery_enabled(&self, enabled: bool) {
-        *self
-            .live_discovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(enabled);
-    }
-
-    fn api_key_model_discovery_enabled(&self) -> bool {
-        self.live_discovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .unwrap_or(self.api_key_model_discovery_default)
-    }
-}
+mod cache_selection; // [ag]
+pub use cache_selection::ModelCatalogSettings;
 
 /// OpenAI-compatible model manager backed by bundled models, cache, and `/models`.
 #[derive(Debug)]

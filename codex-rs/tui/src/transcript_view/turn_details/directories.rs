@@ -9,6 +9,8 @@ use ratatui::style::Stylize;
 use ratatui::text::Span;
 use std::sync::Arc;
 
+mod labels; // [ag] Compare directory suffixes independently of terminal layout.
+
 pub(super) fn distinguish(rows: &mut [Entry]) {
     let mut directories = Vec::new();
     for row in rows {
@@ -32,21 +34,8 @@ pub(super) fn distinguish(rows: &mut [Entry]) {
         .map(|(path, branch, _)| (*path, branch.clone()))
         .collect();
     for (path, branch, label) in directories {
-        let trimmed = path.trim_end_matches(['/', '\\']);
-        for (offset, _) in trimmed.rmatch_indices(['/', '\\']) {
-            let suffix = &trimmed[offset + 1..];
-            if paths.iter().any(|(other, other_branch)| {
-                *other != path
-                    && (branch.is_none() || other_branch.is_none() || branch == *other_branch)
-                    && other
-                        .trim_end_matches(['/', '\\'])
-                        .strip_suffix(suffix)
-                        .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with(['/', '\\']))
-            }) {
-                continue;
-            }
+        if let Some(suffix) = labels::distinct_suffix(path, branch.as_deref(), &paths) {
             *label = suffix.to_owned();
-            break;
         }
     }
 }

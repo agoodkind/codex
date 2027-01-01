@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod controls;
+mod draft_layout;
+mod draft_navigation;
+pub mod heif; // [ag]
 mod sizing;
 #[cfg(test)]
 mod tests;
@@ -14,6 +17,9 @@ mod viewer;
 pub use controls::Corners;
 pub use controls::Lightbox;
 pub use controls::TRASH;
+pub use draft_layout::DraftLayout;
+pub use draft_navigation::DraftNavigation;
+pub use draft_navigation::draft_navigation;
 pub use sizing::Layout;
 pub use sizing::PreviewRows;
 pub use sizing::Surface;
@@ -82,6 +88,29 @@ pub struct Owner {
     // Live tool groups do not have a history cell yet.
     pub cell: Option<usize>,
     pub slot: usize,
+}
+
+impl Owner {
+    /// An expanded preview must still reference the attachment selected in this slot.
+    pub fn layout(
+        self,
+        width: u16,
+        viewport: u16,
+        preferred_rows: u16,
+        expanded: &[(Owner, Attachment)],
+        matches_attachment: impl Fn(&Attachment) -> bool,
+    ) -> Layout {
+        let selected = expanded
+            .iter()
+            .any(|(owner, source)| *owner == self && matches_attachment(source));
+        Layout::new(
+            width,
+            viewport / 2,
+            1,
+            preferred_rows,
+            selected.then_some(0),
+        )
+    }
 }
 
 #[derive(Clone, Debug)]

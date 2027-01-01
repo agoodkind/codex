@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use codex_app_server_protocol::FunctionCallOutputKind;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemEntry;
@@ -38,12 +37,7 @@ use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
 use codex_protocol::ThreadId;
-use codex_protocol::models::FunctionCallOutputBody;
-use codex_protocol::models::FunctionCallOutputPayload;
-use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::ThreadSettingsOverrides;
-use codex_protocol::turn_input::AnnotatedResponseItem;
-use codex_protocol::turn_input::ResponseItemAnnotations;
 use futures::future::FutureExt;
 use serde_json::Value;
 use serde_json::json;
@@ -542,21 +536,5 @@ async fn execute_inner(
 }
 
 pub(super) fn delegation_turn_input(tool_name: &str, prompt: String) -> TurnInput {
-    TurnInput::AnnotatedResponseItem(AnnotatedResponseItem {
-        item: ResponseItem::FunctionCallOutput {
-            id: None,
-            call_id: None,
-            name: Some(tool_name.to_string()),
-            namespace: Some(NAMESPACE.to_string()),
-            output: FunctionCallOutputPayload {
-                body: FunctionCallOutputBody::Text(prompt),
-                success: None,
-            },
-            internal_chat_message_metadata_passthrough: None,
-        },
-        annotations: ResponseItemAnnotations {
-            retain: true,
-            kind: Some(FunctionCallOutputKind::Delegation),
-        },
-    })
+    codex_chat_tools::delegation::input(NAMESPACE, tool_name, prompt)
 }

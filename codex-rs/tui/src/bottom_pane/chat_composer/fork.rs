@@ -167,6 +167,12 @@ impl ChatComposer {
         }
     }
 
+    pub(super) fn stash_key_matches(&self, key: KeyEvent) -> bool {
+        self.config.stash_enabled
+            && !(self.blocks_direct_input)
+            && self.keymap.composer.stash.is_pressed(key)
+    }
+
     pub(super) fn handle_stash_key(&mut self, key: KeyEvent) -> bool {
         if !self.config.stash_enabled
             || self.blocks_direct_input
@@ -220,22 +226,32 @@ impl ChatComposer {
         if self.guard_pending_image() {
             return;
         }
-        let draft = if self.is_empty() {
-            let Some(draft) = self.fork.stashed_draft.take() else {
+        use codex_input_dispatch::waiting::StashAction;
+
+        let draft = match codex_input_dispatch::waiting::stash_action(
+            self.is_empty(),
+            self.fork.stashed_draft.is_some(),
+        ) {
+            StashAction::Nothing => return,
+            StashAction::Restore => {
+                let Some(draft) = self.fork.stashed_draft.take() else {
+                    return;
+                };
+                draft
+            }
+            StashAction::KeepBoth => {
+                self.show_footer_flash(
+                    Line::from("Send or clear the current draft before restoring."),
+                    Duration::from_secs(3),
+                );
                 return;
-            };
-            draft
-        } else if self.fork.stashed_draft.is_some() {
-            self.show_footer_flash(
-                Line::from("Send or clear the current draft before restoring."),
-                Duration::from_secs(3),
-            );
-            return;
-        } else {
-            self.fork.stashed_draft = Some(self.snapshot_draft());
-            self.clear_prompt_suggestion();
-            self.fork.refresh_after_stash = true;
-            ComposerDraft::default()
+            }
+            StashAction::Stash => {
+                self.fork.stashed_draft = Some(self.snapshot_draft());
+                self.clear_prompt_suggestion();
+                self.fork.refresh_after_stash = true;
+                ComposerDraft::default()
+            }
         };
         self.history.reset_navigation();
         self.footer.mode = reset_mode_after_activity(self.footer.mode);

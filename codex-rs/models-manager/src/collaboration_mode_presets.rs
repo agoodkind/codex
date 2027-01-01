@@ -3,6 +3,8 @@ use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::openai_models::ReasoningEffort;
 
+mod delegation; // [ag]
+
 pub fn builtin_collaboration_mode_presets() -> Vec<CollaborationModeMask> {
     let messages = ResolvedModelMessages::bundled().collaboration_modes();
     let mut presets = vec![
@@ -21,16 +23,7 @@ pub fn builtin_collaboration_mode_presets() -> Vec<CollaborationModeMask> {
             developer_instructions: Some(Some(messages.default.text().to_string())),
         },
     ];
-    // [ag] Core selects the coordinator instructions for each model request.
-    presets.extend(
-        ModeKind::DELEGATION_MODES.map(|mode| CollaborationModeMask {
-            name: mode.display_name().to_string(),
-            mode: Some(mode),
-            model: None,
-            reasoning_effort: None,
-            developer_instructions: Some(None),
-        }),
-    );
+    presets.extend(delegation::presets());
     presets
 }
 

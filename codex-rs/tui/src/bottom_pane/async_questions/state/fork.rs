@@ -4,29 +4,32 @@ use super::*;
 use crate::history_cell::sanitize_user_text;
 use codex_context_fragments::AnsweredQuestion;
 use codex_context_fragments::ContextualUserFragment;
-use codex_utils_string::take_bytes_at_char_boundary;
-
-// Match the model-authored title budget used by AnsweredQuestion.
-const MAX_RECOVERED_QUESTION_TITLE_BYTES: usize = 512;
+use codex_question_policy::answers::Question;
 
 impl AsyncQuestions {
     pub(in crate::bottom_pane::async_questions) fn skip_current(&mut self) {
-        let Some(question) = self.current_answer() else {
+        let Some(skip) = answers::skip(
+            &self.state.pending,
+            self.state.current_idx,
+            |page| Question {
+                id: &page.question_id,
+                turn: &page.turn_id,
+                title: &page.question.title,
+            },
+            |id, title, answer| {
+                let Some(reply) = AnsweredQuestion::new(id, title, answer)
+                    .render()
+                    .into_text()
+                else {
+                    unreachable!("AnsweredQuestion always renders text");
+                };
+                reply
+            },
+        ) else {
             return;
         };
-        let Some(reply) = AnsweredQuestion::new(
-            &question.question_id,
-            &question.question.title,
-            "The user skipped this question without selecting an option.",
-        )
-        .render()
-        .into_text() else {
-            unreachable!("AnsweredQuestion always renders text");
-        };
-        let turn_id = question.turn_id.clone();
-        let question_id = question.question_id.clone();
-        self.resolve_answers(&[question_id]);
-        self.skipped = Some((turn_id, reply));
+        self.resolve_answers(&[skip.question_id]);
+        self.skipped = Some((skip.turn_id, skip.reply));
     }
 
     /// An older client can answer the whole batch at once. Keep any local drafts for
@@ -40,7 +43,7 @@ impl AsyncQuestions {
             .pending
             .iter()
             .filter(|question| {
-                ids.contains(&question.message_id) || ids.contains(&question.question_id)
+                answers::matches_receipt(ids, &question.question_id, &question.message_id)
             })
             .filter_map(PendingQuestion::recovered_draft)
             .collect()
@@ -49,19 +52,10 @@ impl AsyncQuestions {
 
 impl PendingQuestion {
     fn recovered_draft(&self) -> Option<String> {
-        let answer = self.draft.text_with_pending();
-        let answer = answer.trim();
-        if answer.is_empty() {
-            return None;
-        }
-
-        let title = &self.question.title;
-        let prefix = take_bytes_at_char_boundary(title, MAX_RECOVERED_QUESTION_TITLE_BYTES);
-        let sanitized = sanitize_user_text(prefix.into());
-        let mut quoted = codex_context_fragments::AnsweredQuestion::quoted_question(&sanitized);
-        if prefix.len() < title.len() {
-            quoted.push('…');
-        }
-        Some(format!("{quoted}\n\n{answer}"))
+        answers::recovered_draft(
+            &self.question.title,
+            &self.draft.text_with_pending(),
+            |title| AnsweredQuestion::quoted_question(&sanitize_user_text(title.into())),
+        )
     }
 }

@@ -326,19 +326,9 @@ async fn wait_for_stop_signal(stop_rx: &mut watch::Receiver<bool>) {
     let _ = stop_rx.wait_for(|stopped| *stopped).await;
 }
 
-fn foreground_app_server_exited_before_ready(
-    result: Result<std::io::Result<()>, tokio::task::JoinError>,
-) -> anyhow::Error {
-    match result {
-        Ok(Ok(())) => {
-            anyhow::anyhow!("foreground app-server exited before remote control became ready")
-        }
-        Ok(Err(error)) => anyhow::Error::new(error)
-            .context("foreground app-server exited before remote control became ready"),
-        Err(error) => anyhow::Error::new(error)
-            .context("foreground app-server task failed before remote control became ready"),
-    }
-}
+mod readiness; // [ag]
+use readiness::ensure_remote_control_startable;
+use readiness::foreground_app_server_exited_before_ready;
 
 async fn abort_foreground_app_server(app_server_task: JoinHandle<std::io::Result<()>>) {
     app_server_task.abort();
@@ -445,86 +435,16 @@ impl<'a> RemoteControlStartJsonOutput<'a> {
     }
 }
 
-fn remote_control_start_human_message(
-    output: &AppServerRemoteControlReadyStatus,
-) -> anyhow::Result<String> {
-    ensure_remote_control_startable(output)?;
-    match output.status {
-        RemoteControlConnectionStatus::Connected => Ok(format!(
-            "This machine is available for remote control as {}.",
-            output.server_name
-        )),
-        RemoteControlConnectionStatus::Connecting => Ok(format!(
-            "Remote control is enabled on {} and still connecting.",
-            output.server_name
-        )),
-        RemoteControlConnectionStatus::Errored | RemoteControlConnectionStatus::Disabled => {
-            unreachable!("errored and disabled statuses are rejected before formatting")
-        }
-    }
-}
-
-fn ensure_remote_control_startable(
-    output: &AppServerRemoteControlReadyStatus,
-) -> anyhow::Result<()> {
-    match output.status {
-        RemoteControlConnectionStatus::Connected | RemoteControlConnectionStatus::Connecting => {
-            Ok(())
-        }
-        RemoteControlConnectionStatus::Errored => {
-            anyhow::bail!(
-                "Remote control is enabled on {} but the connection is errored.",
-                output.server_name
-            );
-        }
-        RemoteControlConnectionStatus::Disabled => {
-            anyhow::bail!("Remote control is disabled on {}.", output.server_name);
-        }
-    }
-}
+mod presentation; // [ag]
+use presentation::daemon_app_server_human_lines;
+use presentation::format_remote_control_pairing_output;
+use presentation::remote_control_start_human_lines;
+use presentation::remote_control_stop_human_message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RemoteControlHumanOutputMode {
     Foreground,
     Daemon,
-}
-
-fn remote_control_start_human_lines(
-    summary: &AppServerRemoteControlReadyStatus,
-    mode: RemoteControlHumanOutputMode,
-) -> anyhow::Result<Vec<String>> {
-    let mut lines = vec![remote_control_start_human_message(summary)?];
-    match mode {
-        RemoteControlHumanOutputMode::Foreground => {
-            lines.push("Press Ctrl-C to stop.".to_string());
-        }
-        RemoteControlHumanOutputMode::Daemon => {}
-    }
-    Ok(lines)
-}
-
-fn daemon_app_server_human_lines(output: &AppServerRemoteControlStartOutput) -> Vec<String> {
-    let (managed_codex_path, managed_codex_version) = daemon_app_server_identity(output);
-    vec![
-        "Daemon used app-server:".to_string(),
-        format!("  path: {}", managed_codex_path.display()),
-        format!("  version: {}", managed_codex_version.unwrap_or("unknown")),
-    ]
-}
-
-fn daemon_app_server_identity(
-    output: &AppServerRemoteControlStartOutput,
-) -> (&std::path::Path, Option<&str>) {
-    match output {
-        AppServerRemoteControlStartOutput::Bootstrap(output) => (
-            &output.managed_codex_path,
-            output.managed_codex_version.as_deref(),
-        ),
-        AppServerRemoteControlStartOutput::Start(output) => (
-            &output.managed_codex_path,
-            output.managed_codex_version.as_deref(),
-        ),
-    }
 }
 
 fn print_remote_control_stop_output(
@@ -548,43 +468,13 @@ fn print_remote_control_pairing_output(
     Ok(())
 }
 
-fn format_remote_control_pairing_output(
-    output: &RemoteControlPairingStartResponse,
-    json: bool,
-) -> anyhow::Result<String> {
-    if json {
-        return Ok(serde_json::to_string(output)?);
-    }
-
-    let manual_pairing_code = output
-        .manual_pairing_code
-        .as_deref()
-        .context("remote-control pairing response did not include a manual pairing code")?;
-    Ok(format!("Pairing code: {manual_pairing_code}"))
-}
-
-fn remote_control_stop_human_message(output: &AppServerLifecycleOutput) -> String {
-    match output.status {
-        AppServerLifecycleStatus::Stopped => "Remote control stopped.".to_string(),
-        AppServerLifecycleStatus::NotRunning => "Remote control is not running.".to_string(),
-        AppServerLifecycleStatus::Started
-        | AppServerLifecycleStatus::Restarted
-        | AppServerLifecycleStatus::AlreadyRunning
-        | AppServerLifecycleStatus::Running => {
-            format!(
-                "Remote control stop completed with status {:?}.",
-                output.status
-            )
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::path::PathBuf;
 
+    use super::presentation::remote_control_start_human_message;
     use super::*;
 
     fn remote_control_status(

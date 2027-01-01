@@ -9,6 +9,9 @@ use crate::app_backtrack::SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE;
 use crate::keymap::KeyChordMatch;
 use crate::keymap::KeymapActionId;
 use crate::keymap::KeymapContextSet;
+use codex_pane_policy::input::ComposerEscape;
+use codex_pane_policy::input::Escape;
+use codex_pane_policy::input::TranscriptInput;
 
 // [ag] Queue shortcuts take priority over transcript navigation.
 mod fork;
@@ -185,16 +188,23 @@ impl App {
         let contexts = self.key_chord_contexts(tui);
         let selection_key = base_command_copy.selection_key(key_event);
         let select_mode_chord = self.select_mode_owns_chord(tui, selection_key);
-        if (self
-            .overlay
-            .as_ref()
-            .and_then(Overlay::input_transcript)
-            .is_some_and(|view| view.owns_interaction_key(selection_key))
-            || (tui.is_owned_screen()
-                && self.overlay.is_none()
-                && !self.focused_sidebar_chooser(tui)
-                && self.chat_widget.no_modal_or_popup_active()
-                && self.focused_document().map_or_else(
+        let input = TranscriptInput {
+            owned_screen: tui.is_owned_screen(),
+            overlay: self.overlay.is_some(),
+            sidebar_chooser: self.focused_sidebar_chooser(tui),
+            modal_or_popup: !self.chat_widget.no_modal_or_popup_active(),
+            selection_chord: select_mode_chord,
+            workspace_center: self.workspace_center_owns_input(),
+        };
+        if input.owns_key(
+            || {
+                self.overlay
+                    .as_ref()
+                    .and_then(Overlay::input_transcript)
+                    .is_some_and(|view| view.owns_interaction_key(selection_key))
+            },
+            || {
+                self.focused_document().map_or_else(
                     || {
                         self.transcript_view.owns_interaction_key(selection_key)
                             && (self.transcript_view.has_active_interaction()
@@ -208,10 +218,9 @@ impl App {
                                 || crate::transcript_view::JumpTarget::from_key(key_event)
                                     .is_none())
                     },
-                )))
-            && !select_mode_chord
-            && !self.workspace_center_owns_input()
-        {
+                )
+            },
+        ) {
             let close = tui.is_owned_screen()
                 && self.overlay.is_none()
                 && self.transcript_view.is_detailed()
@@ -830,30 +839,19 @@ impl App {
                 return KeyAction::Recover(thread_id);
             }
         }
-        // Some terminals, especially on macOS, encode Option+Left/Right as Option+b/f unless
-        // enhanced keyboard reporting is available. We only treat those word-motion fallbacks as
-        // agent-switch shortcuts when the composer is empty so we never steal the expected
-        // editing behavior for moving across words inside a draft.
-        let allow_agent_word_motion_fallback = !self.enhanced_keys_supported
-            && self.chat_widget.composer_text_with_pending().is_empty();
-        if self.overlay.is_none()
-            && self.chat_widget.no_modal_or_popup_active()
-            // Alt+Left/Right are also natural word-motion keys in the composer. Keep agent
-            // fast-switch available only once the draft is empty so editing behavior wins whenever
-            // there is text on screen.
-            && self.chat_widget.composer_text_with_pending().is_empty()
-            && previous_agent_shortcut_matches(key_event, allow_agent_word_motion_fallback)
-        {
-            return KeyAction::SelectAdjacent(AgentNavigationDirection::Previous);
-        }
-        if self.overlay.is_none()
-            && self.chat_widget.no_modal_or_popup_active()
-            // Mirror the previous-agent rule above: empty drafts may use these keys for thread
-            // switching, but non-empty drafts keep them for expected word-wise cursor motion.
-            && self.chat_widget.composer_text_with_pending().is_empty()
-            && next_agent_shortcut_matches(key_event, allow_agent_word_motion_fallback)
-        {
-            return KeyAction::SelectAdjacent(AgentNavigationDirection::Next);
+        // Alt+Left and Alt+Right move between words when a draft contains text.
+        if codex_pane_policy::input::agent_navigation(
+            self.overlay.is_some(),
+            !self.chat_widget.no_modal_or_popup_active(),
+            || self.chat_widget.composer_text_with_pending().is_empty(),
+        ) {
+            let legacy = !self.enhanced_keys_supported;
+            if previous_agent_shortcut_matches(key_event, legacy) {
+                return KeyAction::SelectAdjacent(AgentNavigationDirection::Previous);
+            }
+            if next_agent_shortcut_matches(key_event, legacy) {
+                return KeyAction::SelectAdjacent(AgentNavigationDirection::Next);
+            }
         }
         if side_return_shortcut_matches(key_event) {
             return KeyAction::Interrupt {
@@ -948,18 +946,20 @@ impl App {
             // with the composer focused and empty. In any other state, forward
             // Esc so the active UI (e.g. status indicator, modals, popups)
             // handles it.
-            if self.should_handle_backtrack_esc(key_event) {
-                self.chat_widget.prepare_composer_sparkle_key(key_event);
-                if key_event.kind == KeyEventKind::Press {
-                    self.handle_backtrack_esc_key(tui);
+            match self.composer_escape(key_event) {
+                Escape::Backtrack => {
+                    self.chat_widget.prepare_composer_sparkle_key(key_event);
+                    if key_event.kind == KeyEventKind::Press {
+                        self.handle_backtrack_esc_key(tui);
+                    }
                 }
-            } else if self.should_reject_side_backtrack_esc(key_event) {
-                self.reject_side_backtrack_esc();
-            } else {
-                let action = self
-                    .chat_widget
-                    .handle_key_event_with_activation_key(key_event, activation_key);
-                self.handle_widget_key_action(tui, action);
+                Escape::RejectSideChat => self.reject_side_backtrack_esc(),
+                Escape::Forward => {
+                    let action = self
+                        .chat_widget
+                        .handle_key_event_with_activation_key(key_event, activation_key);
+                    self.handle_widget_key_action(tui, action);
+                }
             }
             return KeyAction::Handled;
         }
@@ -1100,26 +1100,27 @@ impl App {
                 && matches!(key_event.code, KeyCode::Char('c' | 'd')))
     }
 
-    pub(crate) fn should_handle_backtrack_esc(&self, key_event: KeyEvent) -> bool {
-        self.chat_widget.locked_thread().is_none()
-            && !self.chat_widget.has_provider_error()
-            // [ag] Let Escape dismiss the suggestion before backtracking.
-            && !self.chat_widget.has_prompt_suggestion()
-            && !self.chat_widget.side_conversation_active()
-            && !self.chat_widget.shortcut_overlay_visible()
-            && self.chat_widget.is_normal_backtrack_mode()
-            && self.chat_widget.composer_is_empty()
-            && !self.chat_widget.should_handle_vim_insert_escape(key_event)
+    fn composer_escape(&self, key: KeyEvent) -> Escape {
+        let chat = &self.chat_widget;
+        ComposerEscape {
+            side_chat: chat.side_conversation_active(),
+            blocked: chat.locked_thread().is_some() || chat.has_provider_error(),
+            suggestion: chat.has_prompt_suggestion(),
+            shortcut_overlay: chat.shortcut_overlay_visible(),
+            normal_mode: chat.is_normal_backtrack_mode(),
+            empty: chat.composer_is_empty(),
+            vim_insert: chat.should_handle_vim_insert_escape(key),
+        }
+        .action()
     }
 
+    pub(crate) fn should_handle_backtrack_esc(&self, key_event: KeyEvent) -> bool {
+        self.composer_escape(key_event) == Escape::Backtrack
+    }
+
+    #[cfg(test)]
     pub(super) fn should_reject_side_backtrack_esc(&self, key_event: KeyEvent) -> bool {
-        self.chat_widget.side_conversation_active()
-            // [ag] Let Escape dismiss suggestions in side chats.
-            && !self.chat_widget.has_prompt_suggestion()
-            && !self.chat_widget.shortcut_overlay_visible()
-            && self.chat_widget.is_normal_backtrack_mode()
-            && self.chat_widget.composer_is_empty()
-            && !self.chat_widget.should_handle_vim_insert_escape(key_event)
+        self.composer_escape(key_event) == Escape::RejectSideChat
     }
 
     pub(super) fn reject_side_backtrack_esc(&mut self) {

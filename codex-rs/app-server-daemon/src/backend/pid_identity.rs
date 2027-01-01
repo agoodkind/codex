@@ -31,6 +31,28 @@ pub(super) enum ProcessIdentity {
     },
 }
 
+impl ProcessIdentity {
+    fn matches_identity(&self, actual: &Self) -> bool {
+        if let (
+            // Timestamp-only native records predate the cross-user identity check.
+            Self::MacOs {
+                start_seconds,
+                start_microseconds,
+            },
+            Self::MacOsUnique {
+                start_seconds: actual_seconds,
+                start_microseconds: actual_microseconds,
+                ..
+            },
+        ) = (self, actual)
+        {
+            start_seconds == actual_seconds && start_microseconds == actual_microseconds
+        } else {
+            self == actual
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl ProcessIdentity {
     pub(super) async fn matches_process(&self, pid: u32) -> Result<(bool, bool)> {
@@ -48,23 +70,7 @@ impl ProcessIdentity {
             return Ok((false, false));
         }
         let (is_zombie, actual) = read_process_details(pid).await?;
-        let matches = if let (
-            // Timestamp-only native records predate the cross-user identity check.
-            Self::MacOs {
-                start_seconds,
-                start_microseconds,
-            },
-            Self::MacOsUnique {
-                start_seconds: actual_seconds,
-                start_microseconds: actual_microseconds,
-                ..
-            },
-        ) = (self, &actual)
-        {
-            start_seconds == actual_seconds && start_microseconds == actual_microseconds
-        } else {
-            *self == actual
-        };
+        let matches = self.matches_identity(&actual);
         Ok((is_zombie, matches))
     }
 }
@@ -95,7 +101,10 @@ impl super::PidBackend {
         if before.0 || !super::process_matches_record(&record).await? {
             return Ok(());
         }
-        if read_process_details(record.pid).await? != before {
+        if !codex_daemon_lifecycle::same_process_observation(
+            &before,
+            &read_process_details(record.pid).await?,
+        ) {
             return Ok(());
         }
         record.process_identity = Some(before.1);

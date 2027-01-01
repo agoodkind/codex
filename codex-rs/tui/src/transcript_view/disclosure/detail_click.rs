@@ -1,7 +1,7 @@
 //! [ag] Let a second press select text before a single click closes the result.
 
 use super::*;
-use crate::text_selection::MULTI_CLICK_INTERVAL;
+use crate::transcript_view::input::click::detail_deadline;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -50,11 +50,10 @@ impl TranscriptView {
         let Some(mut click) = self.disclosure.detail_click.take() else {
             return;
         };
-        if point == click.point
-            && let Some((pressed, _, _, 1)) = self.last_click
-            && self.detail_target(point) == Some(&click.ids)
-        {
-            click.deadline = Some(pressed + MULTI_CLICK_INTERVAL);
+        click.deadline = detail_deadline(self.last_click, point == click.point, || {
+            self.detail_target(point) == Some(&click.ids)
+        });
+        if click.deadline.is_some() {
             self.disclosure.detail_click = Some(click);
         }
     }

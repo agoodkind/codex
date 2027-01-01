@@ -257,3 +257,27 @@ fn ag_a_local_command_proposal_requires_more_checks_than_launch() {
         assert!(invalid.launch.can_review());
     }
 }
+
+#[test]
+fn old_approval_requires_a_matching_local_policy_without_extra_authority() {
+    assert!(can_resume_review(false, || false, || false, || true));
+    assert!(!can_resume_review(false, || false, || false, || false));
+    assert!(!can_resume_review(
+        false,
+        || false,
+        || true,
+        || unreachable!()
+    ));
+    assert!(!can_resume_review(
+        false,
+        || true,
+        || unreachable!(),
+        || unreachable!()
+    ));
+    assert!(!can_resume_review(
+        true,
+        || unreachable!(),
+        || unreachable!(),
+        || unreachable!()
+    ));
+}

@@ -42,6 +42,9 @@ use tokio::sync::broadcast::error::TryRecvError;
 use uuid::Uuid;
 
 // [ag] Delegated cross-chat queueing helpers.
+mod payload; // [ag]
+use payload::queued_input_payload;
+
 mod fork;
 
 /// Input and caller options for adding a user message to the queue.
@@ -730,62 +733,6 @@ where
             if let Err(error) = self.dispatch_if_idle(thread_id).await {
                 tracing::warn!(%thread_id, %error, "failed to dispatch queued user input");
             }
-        })
-    }
-}
-
-fn queued_input_payload(
-    input: &TurnInput,
-    metadata: Option<&HashMap<String, String>>,
-    client_turn_id: Option<&str>,
-    daybreak: Option<&QueuedDaybreak>,
-) -> Result<String, QueueServiceError> {
-    if metadata.is_none() && client_turn_id.is_none() && daybreak.is_none() {
-        return Ok(serde_json::to_string(input)?);
-    }
-    let mut payload = serde_json::to_value(input)?;
-    // Keep TurnInput's wire shape so older readers can still execute the input.
-    if let Some(metadata) = metadata {
-        payload["UserInput"]["responsesapi_client_metadata"] = serde_json::to_value(metadata)?;
-    }
-    if let Some(client_turn_id) = client_turn_id {
-        payload["UserInput"]["client_turn_id"] = client_turn_id.into();
-    }
-    if let Some(daybreak) = daybreak {
-        payload["UserInput"]["daybreak"] = serde_json::to_value(daybreak)?;
-    }
-    Ok(serde_json::to_string(&payload)?)
-}
-
-impl TryFrom<QueuedUserSubmissionRecord> for QueuedItem {
-    type Error = QueueServiceError;
-
-    fn try_from(record: QueuedUserSubmissionRecord) -> Result<Self, Self::Error> {
-        let mut payload: serde_json::Value = serde_json::from_str(&record.payload)?;
-        let (metadata, client_turn_id, daybreak, fork) = if let Some(input) = payload
-            .get_mut("UserInput")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            (
-                input.remove("responsesapi_client_metadata"),
-                input.remove("client_turn_id"),
-                input
-                    .remove("daybreak")
-                    .map(serde_json::from_value)
-                    .transpose()?,
-                fork::QueuedItemFork::default(),
-            )
-        } else {
-            let (fork, daybreak) = fork::extract_delegated_fields(&mut payload)?;
-            (None, None, daybreak, fork)
-        };
-        Ok(QueuedItem {
-            id: record.id,
-            input: serde_json::from_value(payload)?,
-            responsesapi_client_metadata: metadata.map(serde_json::from_value).transpose()?,
-            client_turn_id: client_turn_id.map(serde_json::from_value).transpose()?,
-            daybreak,
-            fork,
         })
     }
 }

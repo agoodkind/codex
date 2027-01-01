@@ -107,10 +107,22 @@ def test_model_provider_responses_preserve_wire_fields_for_each_auth_mode() -> N
         "canChangeDefault": True,
     }
     response = ModelProviderListResponse.model_validate(wire)
-    assert response.model_dump(mode="json", by_alias=True) == wire
+    # Older servers omit discovery, grouping and provider switching fields.
+    assert response.model_dump(mode="json", by_alias=True, exclude_unset=True) == wire
+    defaults = {"account": None, "group": None, "models": None, "discoverModels": True}
+    assert response.model_dump(mode="json", by_alias=True) == {
+        **wire,
+        "supportsProviderSwitch": False,
+        "data": [{**defaults, **provider} for provider in wire["data"]],
+    }
     for provider in wire["data"]:
         saved = ModelProviderConfigWriteResponse.model_validate({"provider": provider})
-        assert saved.model_dump(mode="json", by_alias=True) == {"provider": provider}
+        assert saved.model_dump(mode="json", by_alias=True, exclude_unset=True) == {
+            "provider": provider
+        }
+        assert saved.model_dump(mode="json", by_alias=True) == {
+            "provider": {**defaults, **provider}
+        }
 
 
 @pytest.mark.parametrize(

@@ -51,6 +51,8 @@ const API_KEY_AUTHENTICATION_NOTICE: &str = "Authentication is checked when you 
 const DEFAULT_LOGIN_LOG_FILTER: &str =
     "codex_cli=info,codex_core=info,codex_login=info,codex_otel::auth_storage=warn";
 
+mod device; // [ag]
+
 /// Installs a small file-backed tracing layer for direct `codex login` flows.
 ///
 /// This deliberately duplicates a narrow slice of the TUI logging setup instead of reusing it
@@ -527,37 +529,22 @@ pub async fn run_login_with_device_code_fallback_to_browser(
     }
     opts.open_browser = false;
 
-    match run_device_code_login(opts.clone()).await {
-        Ok(()) => {
-            eprintln!("{LOGIN_SUCCESS_MESSAGE}");
-            std::process::exit(0);
-        }
-        Err(e) => {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                eprintln!("Device code login is not enabled; falling back to browser login.");
-                match run_login_server(opts) {
-                    Ok(server) => {
-                        print_login_server_start(server.actual_port, &server.auth_url);
-                        match server.block_until_done().await {
-                            Ok(()) => {
-                                eprintln!("{LOGIN_SUCCESS_MESSAGE}");
-                                std::process::exit(0);
-                            }
-                            Err(e) => {
-                                eprintln!("Error logging in: {e}");
-                                std::process::exit(1);
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("Error logging in: {e}");
-                        std::process::exit(1);
-                    }
+    match device::outcome(run_device_code_login(opts.clone()).await) {
+        device::Outcome::Complete => finish_login(Ok(())),
+        device::Outcome::Browser => {
+            eprintln!("Device code login is not enabled; falling back to browser login.");
+            let result = match run_login_server(opts) {
+                Ok(server) => {
+                    print_login_server_start(server.actual_port, &server.auth_url);
+                    server.block_until_done().await
                 }
-            } else {
-                eprintln!("Error logging in with device code: {e}");
-                std::process::exit(1);
-            }
+                Err(error) => Err(error),
+            };
+            finish_login(result)
+        }
+        device::Outcome::Failed(error) => {
+            eprintln!("Error logging in with device code: {error}");
+            std::process::exit(1);
         }
     }
 }

@@ -154,6 +154,35 @@ pub(super) fn same_origin(previous: &reqwest::Url, next: &reqwest::Url) -> bool 
         && previous.port_or_known_default() == next.port_or_known_default()
 }
 
+pub(super) fn prepare_next_hop(
+    request: &mut reqwest::Request,
+    current_url: &reqwest::Url,
+    redirects: usize,
+    same_origin_only: bool,
+    protect_sensitive_headers: impl FnOnce() -> bool,
+) -> Result<(), crate::RouteAwareRequestError> {
+    let next_url = request.url().clone();
+    if !matches!(next_url.scheme(), "http" | "https") {
+        return Err(crate::RouteAwareRequestError::UnsupportedRedirectScheme(
+            next_url.scheme().to_string(),
+        ));
+    }
+    if redirects >= MAX_REDIRECTS {
+        return Err(crate::RouteAwareRequestError::TooManyRedirects);
+    }
+    if same_origin_only && !same_origin(current_url, &next_url) {
+        return Err(crate::NetworkPolicyDenied::Destination.into());
+    }
+    remove_sensitive_headers(
+        request.headers_mut(),
+        current_url,
+        &next_url,
+        protect_sensitive_headers(),
+    );
+    insert_referer(request.headers_mut(), current_url, &next_url);
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "route_aware_redirect_tests.rs"]
 mod tests;

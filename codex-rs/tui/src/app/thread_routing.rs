@@ -15,20 +15,11 @@ use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadStartedNotification;
 use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
+use codex_message_history::recall::thread_entry_text;
 use codex_utils_path_uri::PathUri;
 
 // Leave time for side-thread cleanup and unsubscribe inside the two-second exit budget.
 const REALTIME_STOP_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 1);
-
-/// [ag] Returns the text of a history entry only if `thread_id` submitted it.
-fn thread_entry_text(
-    thread_id: ThreadId,
-    entry: Option<codex_message_history::HistoryEntry>,
-) -> Option<String> {
-    entry
-        .filter(|entry| entry.session_id == thread_id.to_string())
-        .map(|entry| entry.text)
-}
 
 impl App {
     fn channel_backend_id(&self, thread_id: ThreadId) -> Option<BackendId> {

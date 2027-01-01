@@ -19,9 +19,10 @@ use crate::policy::normalize_host;
 use crate::reasons::REASON_METHOD_NOT_ALLOWED;
 use crate::reasons::REASON_MITM_REQUIRED;
 use crate::reasons::REASON_PROXY_DISABLED;
+use crate::request_policy::SocksMitmMode;
+use crate::request_policy::SocksRequestPolicy;
 use crate::responses::PolicyDecisionDetails;
 use crate::responses::blocked_message_with_policy;
-use crate::runtime::HostMitmRequirement;
 use crate::state::BlockedRequest;
 use crate::state::BlockedRequestArgs;
 use crate::state::NetworkProxyState;
@@ -276,10 +277,8 @@ async fn handle_socks5_tcp(
             return Err(io::Error::other("proxy error").into());
         }
     };
-    // Otherwise retain the existing limited-mode restriction to the default HTTPS port.
-    let brokered_http = matches!(host_mitm_requirement, HostMitmRequirement::Credential(protocols) if protocols.http);
-    let socks5_tcp_target_is_https = port == 443;
-    if mode == NetworkMode::Limited && !socks5_tcp_target_is_https && !brokered_http {
+    let request_policy = SocksRequestPolicy::classify(mode, host_mitm_requirement, port);
+    if !request_policy.method_allowed {
         emit_socks_block_decision_audit_event(
             &app_state,
             NetworkDecisionSource::ModeGuard,
@@ -383,18 +382,9 @@ async fn handle_socks5_tcp(
             return Err(io::Error::other("proxy error").into());
         }
     };
-    let socks_mitm_mode = if mode == NetworkMode::Limited && !brokered_http {
-        SocksMitmMode::Enabled
-    } else {
-        match host_mitm_requirement {
-            HostMitmRequirement::None => SocksMitmMode::Disabled,
-            HostMitmRequirement::Credential(protocols) => SocksMitmMode::DetectProtocol(protocols),
-            HostMitmRequirement::Always => SocksMitmMode::Enabled,
-        }
-    };
-    let unsupported_hook_protocol =
-        host_mitm_requirement == HostMitmRequirement::Always && !socks5_tcp_target_is_https;
-    if unsupported_hook_protocol
+    let socks_mitm_mode = request_policy.mitm;
+    let socks5_tcp_target_is_https = request_policy.https_target;
+    if request_policy.unsupported_hook_protocol
         || (socks_mitm_mode != SocksMitmMode::Disabled && mitm_state.is_none())
     {
         emit_socks_block_decision_audit_event(
@@ -504,15 +494,6 @@ async fn connect_opaque_tcp(
         input,
         conn: Socks5TcpConnection::Direct(conn),
     })
-}
-
-/// Internal connector output for SOCKS5 TCP. MITM requests do not dial upstream before the
-/// inner HTTPS request is inspected, so they carry the target metadata instead of a socket.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SocksMitmMode {
-    Disabled,
-    Enabled,
-    DetectProtocol(crate::brokered_tunnel::BrokeredProtocols),
 }
 
 #[derive(Debug)]

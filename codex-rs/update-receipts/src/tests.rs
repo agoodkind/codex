@@ -90,3 +90,30 @@ fn ag_confirmed_queue_item_allows_progress_while_other_messages_wait() {
     assert!(receipts.confirmed.contains("queued"));
     assert!(!receipts.should_retry());
 }
+
+#[test]
+fn ag_receipts_require_distinct_pages_until_delivery_is_known() {
+    let pending = [("start".to_owned(), None)];
+    let mut queue = Queue::new(&pending);
+    let cursor = Some("next".to_owned());
+    assert_eq!(queue.next_page(cursor.clone()), Ok(cursor.clone()));
+    assert!(queue.next_page(cursor.clone()).is_err());
+    assert!(queue.next_page(Some(String::new())).is_err());
+
+    let mut history = queue.history(ThreadState::Idle);
+    assert_eq!(history.next_page(cursor.clone()), Ok(cursor.clone()));
+    assert!(history.next_page(cursor.clone()).is_err());
+    history.record(
+        Turn {
+            id: "old".into(),
+            root_turn_id: None,
+            client_turn_id: None,
+            state: TurnState::Other,
+        },
+        [Some("start".into())].into_iter(),
+    );
+    assert_eq!(history.next_page(cursor), Ok(None));
+    let receipts = history.finish();
+    assert!(receipts.confirmed.contains("start"));
+    assert!(receipts.missing.is_empty());
+}

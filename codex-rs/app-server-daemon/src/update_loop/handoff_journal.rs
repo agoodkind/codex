@@ -10,6 +10,7 @@ use crate::managed_install::ExecutableIdentity;
 use crate::settings::DaemonSettings;
 use anyhow::Context;
 use anyhow::Result;
+use codex_daemon_updates::handoff::diagnostics::Failures;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -47,10 +48,8 @@ pub(super) struct Journal {
     pub(super) interrupted: Option<usize>,
     #[serde(default)]
     pub(super) source_exited_ms: Option<u64>,
-    first_failure: Option<String>,
-    last_failure: Option<String>,
-    #[serde(default)]
-    repeated_failures: u64,
+    #[serde(flatten)]
+    failures: Failures,
 }
 
 pub(super) fn timestamp() -> u64 {
@@ -104,10 +103,9 @@ pub fn recovery_source(home: &Path) -> Result<Option<RecoverySource>> {
     ) {
         return Ok(None);
     }
-    let Some(key) = record.writer_key() else {
-        return Ok(None);
-    };
-    let Some(exited) = record.source_exited_ms.filter(|time| *time > 0) else {
+    let Some((key, exited)) =
+        codex_daemon_cutover::exited_writer(record.writer_key(), record.source_exited_ms)
+    else {
         return Ok(None);
     };
     let update = format!("{}-{}", record.source_pid, record.successor_pid);
@@ -119,18 +117,14 @@ pub(crate) fn replacement(home: &Path, selected: &str) -> Result<Option<String>>
     let Some(journal) = Journal::read_path(&journal_path(home))? else {
         return Ok(None);
     };
-    let suffix = format!("-{}", super::TARGET);
-    if !journal.phase.shows_replacement(journal.successor_pid)
-        || journal.original.strip_suffix(&suffix) != Some(selected)
-    {
-        return Ok(None);
-    }
-    let target = journal
-        .release
-        .strip_suffix(&suffix)
-        .context("Invalid daemon handoff target")?;
-    crate::managed_install::release_version(target).context("Invalid daemon handoff version")?;
-    Ok(Some(target.to_owned()))
+    codex_daemon_updates::handoff::install::visible_replacement(
+        journal.phase.shows_replacement(journal.successor_pid),
+        selected,
+        &journal.original,
+        &journal.release,
+        super::TARGET,
+    )
+    .map(|version| version.map(str::to_owned))
 }
 
 impl Journal {
@@ -165,9 +159,7 @@ impl Journal {
             forced: false,
             transferred: None,
             interrupted: None,
-            first_failure: None,
-            last_failure: None,
-            repeated_failures: 0,
+            failures: Failures::default(),
         })
     }
 
@@ -200,9 +192,9 @@ impl Journal {
             "forced": self.forced,
             "transferred": self.transferred,
             "interrupted": self.interrupted,
-            "firstFailure": self.first_failure,
-            "lastFailure": self.last_failure,
-            "repeatedFailures": self.repeated_failures,
+            "firstFailure": self.failures.first(),
+            "lastFailure": self.failures.last(),
+            "repeatedFailures": self.failures.repeated(),
         })
     }
 
@@ -239,22 +231,8 @@ impl Journal {
         operation: &str,
         error: &anyhow::Error,
     ) -> Result<()> {
-        // Only record a fixed operation and typed errors. A protocol error may include child output.
-        let kind = error
-            .downcast_ref::<std::io::Error>()
-            .map(|io| format!("{:?}", io.kind()));
-        let reason = match kind {
-            Some(kind) => format!("{operation} ({kind})"),
-            None => operation.to_owned(),
-        };
-        if self.last_failure.as_ref() == Some(&reason) {
-            // The next phase or final outcome includes the count. Avoid a duplicate fsync.
-            self.repeated_failures = self.repeated_failures.saturating_add(1);
+        if !self.failures.record(operation, error) {
             return Ok(());
-        }
-        self.last_failure = Some(reason);
-        if self.first_failure.is_none() {
-            self.first_failure.clone_from(&self.last_failure);
         }
         self.record("failed");
         self.persist(daemon)

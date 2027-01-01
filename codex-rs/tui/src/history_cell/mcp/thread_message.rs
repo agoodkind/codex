@@ -13,20 +13,17 @@ impl McpToolCallCell {
 
     pub(super) fn message_label(&self) -> Option<Message> {
         let inv = &self.invocation;
-        if !matches!(
-            inv.server.as_str(),
-            "codex_threads" | "codex_tui" | "codex_app"
-        ) || inv.tool != "send_message_to_thread"
-        {
-            return None;
-        }
-        let id = inv.arguments.as_ref()?.get("threadId")?.as_str()?;
-        let peer = super::super::thread_message::peer(id)?;
+        let request = codex_command_results::ThreadMessage::from_invocation(
+            &inv.server,
+            &inv.tool,
+            inv.arguments.as_ref()?,
+        )?;
+        let (id, peer) = super::super::thread_message::peer(request.target)?;
         let mut message = Message {
-            id: codex_protocol::ThreadId::from_string(id).ok()?,
+            id,
             action: "Sending message to",
             label: peer,
-            body: inv.arguments.as_ref()?.get("prompt")?.as_str()?.to_owned(),
+            body: request.prompt.to_owned(),
         };
         match self.success() {
             None => (),
@@ -47,7 +44,7 @@ impl McpToolCallCell {
                     text = serde_json::from_str::<Value>(result.content.first()?.text()?).ok()?;
                     &text
                 };
-                let queued = codex_command_results::thread_receipt(id, receipt)?;
+                let queued = codex_command_results::thread_receipt(request.target, receipt)?;
                 if let Some(role @ ("Main chat" | "Side chat" | "External chat")) =
                     receipt.get("targetChat").and_then(Value::as_str)
                 {
@@ -90,7 +87,7 @@ mod tests {
             )
         };
         let mut cell = make("codex_threads");
-        let peer = super::super::super::thread_message::peer(&id).unwrap();
+        let (_, peer) = super::super::super::thread_message::peer(&id).unwrap();
         assert_eq!(
             cell.tool_call_labels(),
             [format!("Sending message to {peer}")]

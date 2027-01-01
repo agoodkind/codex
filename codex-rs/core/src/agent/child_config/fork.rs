@@ -25,10 +25,12 @@ fn allowed(config: &Config, id: &str) -> bool {
 }
 
 fn eligible(config: &Config, id: &str) -> bool {
-    allowed(config, id)
-        && (id == config.model_provider_id
-            || id == OPENAI_PROVIDER_ID
-            || config.model_providers[id].env_key.is_some())
+    account::provider_eligible(
+        allowed(config, id),
+        id == config.model_provider_id,
+        id == OPENAI_PROVIDER_ID,
+        || config.model_providers[id].env_key.is_some(),
+    )
 }
 
 pub(crate) fn alternatives(config: &Config) -> Vec<&str> {
@@ -93,7 +95,7 @@ pub(crate) fn catalog(
     turn: &TurnContext,
     config: &Config,
 ) -> Result<SharedModelsManager, String> {
-    if config.model_provider_id == turn.config.model_provider_id {
+    if account::reuses_catalog(&config.model_provider_id, &turn.config.model_provider_id) {
         return Ok(Arc::clone(&turn.models_manager));
     }
     let state = session

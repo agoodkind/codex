@@ -54,3 +54,32 @@ impl Handoff {
         confirmation.map_err(|reason| self.launch_error.unwrap_or(reason))
     }
 }
+
+/// A saved session can confirm startup once its terminal accepts input.
+#[derive(Default)]
+pub struct Startup {
+    acknowledged: bool,
+}
+
+impl Startup {
+    pub fn acknowledged(&self) -> bool {
+        self.acknowledged
+    }
+
+    pub fn acknowledge<Id>(
+        &mut self,
+        thread: Option<Id>,
+        configured: bool,
+        read_only: bool,
+        blocked: bool,
+        disconnected: bool,
+        updating: bool,
+    ) -> Option<Id> {
+        let id = thread?;
+        if self.acknowledged || !configured || read_only || blocked || disconnected || updating {
+            return None;
+        }
+        self.acknowledged = true;
+        Some(id)
+    }
+}

@@ -103,3 +103,84 @@ impl HealthDisplay for Health {
         }
     }
 }
+
+pub enum CheckFailure {
+    Lookup(String),
+    Configuration(String),
+    Installation(String),
+}
+
+pub fn failure_banner(previous: &ForkStatus, failure: CheckFailure) -> ForkStatus {
+    let mut status = ForkStatus {
+        latest: previous.latest.clone(),
+        upstream: previous.upstream.clone(),
+        published: previous.published.clone(),
+        fork_published: previous.fork_published.clone(),
+        checked: previous.checked.clone(),
+        ..Default::default()
+    };
+    status.notice = match failure {
+        CheckFailure::Lookup(message) => ForkNotice::CheckFailed(message),
+        CheckFailure::Configuration(message) => ForkNotice::ConfigRejected(message),
+        CheckFailure::Installation(tag) => {
+            if status.latest.as_ref() != Some(&tag) {
+                status.fork_published = None;
+            }
+            status.upstream = tag
+                .strip_prefix('v')
+                .and_then(codex_daemon_updates::fork_version)
+                .map(|(base, _)| base.to_string());
+            if status.upstream != previous.upstream {
+                status.published = None;
+            }
+            status.latest = Some(tag.clone());
+            ForkNotice::InstallFailed(tag)
+        }
+    };
+    status
+}
+
+pub fn observations_outdated(
+    status: &ForkStatus,
+    versions: &codex_status_format::updates::Versions<'_>,
+) -> bool {
+    matches!(status.notice, ForkNotice::Outdated)
+        || release_outdated(
+            status.latest.as_deref(),
+            [
+                Some(versions.running),
+                versions.current_server,
+                versions.server,
+                versions.successor,
+                versions.cli,
+            ]
+            .into_iter()
+            .flatten(),
+        )
+}
+
+pub enum RecordedFailure<'a, Config> {
+    Installation(&'a str),
+    Configuration(&'a Config),
+    Lookup(&'a str),
+}
+
+impl<'a, Config> RecordedFailure<'a, Config> {
+    pub fn read(
+        install_failed: Option<&'a str>,
+        config_rejected: Option<&'a Config>,
+        failure: Option<&'a str>,
+    ) -> Option<Self> {
+        install_failed
+            .map(Self::Installation)
+            .or_else(|| config_rejected.map(Self::Configuration))
+            .or_else(|| failure.map(Self::Lookup))
+    }
+}
+
+pub fn remaining_notice_time(
+    deadline: std::time::Instant,
+    now: std::time::Instant,
+) -> Option<std::time::Duration> {
+    (deadline > now).then(|| deadline.duration_since(now))
+}

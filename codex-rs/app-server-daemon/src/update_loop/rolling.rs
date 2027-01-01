@@ -9,6 +9,7 @@ mod offline;
 #[path = "offline_live_tests.rs"]
 mod offline_live_tests;
 
+use codex_daemon_updates::verification::FileStamp;
 use journal::Journal;
 pub(crate) use journal::diagnostics;
 pub(crate) use journal::pending;
@@ -32,10 +33,7 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::path::PathBuf;
 use std::time::Duration;
 use tokio::time::Instant;
 use tokio::time::timeout;
@@ -63,47 +61,10 @@ pub(super) struct Handoff<'a> {
     pub(super) source: Source,
 }
 
-// [ag] Reuse a digest only within one attempt. Check the file and process again
-// after every acknowledgment, including when the updater still owns both locks.
-#[derive(PartialEq, Eq)]
-struct FileStamp {
-    path: PathBuf,
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    size: u64,
-    #[cfg(unix)]
-    modified: (i64, i64),
-    #[cfg(unix)]
-    changed: (i64, i64),
-    #[cfg(not(unix))]
-    modified: Option<std::time::SystemTime>,
-    #[cfg(not(unix))]
-    created: Option<std::time::SystemTime>,
-}
-
-impl FileStamp {
-    async fn read(path: &Path) -> Result<Self> {
-        let path = tokio::fs::canonicalize(path).await?;
-        let file = tokio::fs::metadata(&path).await?;
-        Ok(Self {
-            path,
-            #[cfg(unix)]
-            device: file.dev(),
-            #[cfg(unix)]
-            inode: file.ino(),
-            size: file.len(),
-            #[cfg(unix)]
-            modified: (file.mtime(), file.mtime_nsec()),
-            #[cfg(unix)]
-            changed: (file.ctime(), file.ctime_nsec()),
-            #[cfg(not(unix))]
-            modified: file.modified().ok(),
-            #[cfg(not(unix))]
-            created: file.created().ok(),
-        })
-    }
+async fn file_stamp(path: &Path) -> Result<FileStamp> {
+    let path = tokio::fs::canonicalize(path).await?;
+    let metadata = tokio::fs::metadata(&path).await?;
+    Ok(FileStamp::new(path, &metadata))
 }
 
 struct VerifiedExecutable {
@@ -113,21 +74,17 @@ struct VerifiedExecutable {
 
 impl VerifiedExecutable {
     async fn read(path: &Path, target: &ExecutableIdentity) -> Result<Self> {
-        let stamp = FileStamp::read(path).await?;
-        let identity = executable_identity(&stamp.path).await?;
+        let stamp = file_stamp(path).await?;
+        let identity = executable_identity(stamp.path()).await?;
         ensure!(
-            identity.same_contents(target) && FileStamp::read(path).await? == stamp,
+            identity.same_contents(target) && file_stamp(path).await? == stamp,
             "The executable changed during verification"
         );
         Ok(Self { identity, stamp })
     }
 
     async fn check_file(&self, path: &Path) -> Result<()> {
-        ensure!(
-            FileStamp::read(path).await? == self.stamp,
-            "The verified executable changed"
-        );
-        Ok(())
+        self.stamp.revalidate(&file_stamp(path).await?)
     }
 }
 
@@ -135,11 +92,7 @@ impl Handoff<'_> {
     async fn check_policy(&self) -> Result<()> {
         check_selection(self.daemon, self.root, self.previous)?;
         crate::update_policy::ensure_allowed(self.daemon).await?;
-        ensure!(
-            self.daemon.load_settings().await? == self.settings,
-            "Daemon settings changed during the handoff"
-        );
-        Ok(())
+        super::install::revalidate_settings(&self.settings, self.daemon.load_settings().await?)
     }
 
     async fn lock_and_verify(

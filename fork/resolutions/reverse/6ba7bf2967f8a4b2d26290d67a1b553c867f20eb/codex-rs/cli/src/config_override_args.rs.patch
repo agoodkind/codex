@@ -1,0 +1,37 @@
+Result: 1fb366487d6bad570f789fede85af728dc73c426
+100644 blob 364703982672550aa386f342f40d631c3f9ad184	codex-rs/cli/src/config_override_args.rs
+100644 blob c79507219a2251b82f7b5e4129aac1a2b98fa98a	codex-rs/cli/src/config_override_args/overrides.rs
+100644 blob 3529f55383cb163b0509d3e017a34067f32c274c	codex-rs/cli/src/config_override_args/retired.rs
+
+diff --git a/codex-rs/cli/src/config_override_args.rs b/codex-rs/cli/src/config_override_args.rs
+index 364703982672550aa386f342f40d631c3f9ad184..5e48364b7a7eb1d858a9543a4fb0c1c19b49eb5d 100644
+--- a/codex-rs/cli/src/config_override_args.rs
++++ b/codex-rs/cli/src/config_override_args.rs
+@@ -20,6 +19,0 @@ pub(super) fn try_parse_from(
+-    if supplied(&matches, "approvals_reviewer") && supplied(&matches, "auto_review") {
+-        return Err(command.error(
+-            clap::error::ErrorKind::ArgumentConflict,
+-            "--approvals-reviewer cannot be combined with --approve-for-me",
+-        ));
+-    }
+@@ -40 +33,0 @@ pub(super) use overrides::expand_flags;
+-use overrides::supplied;
+@@ -43 +35,0 @@ pub(super) use overrides::validate_server_overrides;
+-// Shared launch options can be supplied on either side of a subcommand.
+diff --git a/codex-rs/cli/src/config_override_args/overrides.rs b/codex-rs/cli/src/config_override_args/overrides.rs
+index c79507219a2251b82f7b5e4129aac1a2b98fa98a..7acf586a93ab86d9a126f5d5333eb776d91a93f3 100644
+--- a/codex-rs/cli/src/config_override_args/overrides.rs
++++ b/codex-rs/cli/src/config_override_args/overrides.rs
+@@ -28,8 +27,0 @@ pub(in super::super) fn validate_server_overrides(
+-pub(super) fn supplied(scope: &clap::ArgMatches, id: &str) -> bool {
+-    (scope.ids().any(|arg| arg.as_str() == id)
+-        && scope.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+-        || scope
+-            .subcommand()
+-            .is_some_and(|(_, child)| supplied(child, id))
+-}
+-
+@@ -42,3 +33,0 @@ pub(in super::super) fn expand_flags(cli: &mut MultitoolCli) -> anyhow::Result<(
+-    if let Some(Subcommand::Exec(exec)) = &mut cli.subcommand {
+-        exec.root_auto_review = cli.interactive.auto_review;
+-    }

@@ -52,20 +52,25 @@ impl ChatComposer {
     }
 
     fn visible_hint(&self) -> Option<ComposerHint<'_>> {
-        if !self.has_focus
-            || !self.sparkle.terminal_focused
-            || !self.draft.input_enabled
-            || self.draft.is_bash_mode
-            || self.blocks_direct_input
-            || !self.is_empty()
-            || self.popup_active()
-            || self.is_in_paste_burst()
-        {
+        let visibility = codex_suggestion_input::Visibility {
+            focused: self.has_focus,
+            terminal_focused: self.sparkle.terminal_focused,
+            input_enabled: self.draft.input_enabled,
+            bash_mode: self.draft.is_bash_mode,
+            blocked: self.blocks_direct_input,
+            empty: self.is_empty(),
+            popup_active: self.popup_active(),
+            paste_active: self.is_in_paste_burst(),
+        };
+        if !visibility.visible() {
             return None;
         }
 
-        let hide_automatic =
-            (self.is_task_running && !self.fork.mcp_startup_only) || self.queue_submissions;
+        let hide_automatic = codex_suggestion_input::hide_automatic(
+            self.is_task_running,
+            self.fork.mcp_startup_only,
+            self.queue_submissions,
+        );
         self.fork
             .suggestions
             .hint(self.fork.generating_title, hide_automatic)

@@ -2,6 +2,7 @@
 //! Message IDs survive removal so replay cannot reopen an answered or skipped question.
 
 use super::*;
+use codex_question_policy::answers;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PageAction {
@@ -204,14 +205,9 @@ impl AsyncQuestions {
     }
 
     pub(crate) fn is_answered(&self, id: &str) -> bool {
-        !id.is_empty()
-            && (self.state.answered_ids.contains(id)
-                || serde_json::from_str::<(String, String, usize)>(id).is_ok_and(
-                    |(tool, source, _)| {
-                        tool == "request_user_input_async"
-                            && self.state.answered_ids.contains(&source)
-                    },
-                ))
+        answers::handled(&self.state.answered_ids, id, |value| {
+            serde_json::from_str(value).ok()
+        })
     }
 
     /// Return whether resolving these answers changed the expanded question's input target.
@@ -235,8 +231,7 @@ impl AsyncQuestions {
     pub(crate) fn remove_questions(&mut self, question_ids: &[String]) -> bool {
         // Older desktop replies identify the whole source message instead of one question.
         let answered = |question: &PendingQuestion| {
-            question_ids.contains(&question.question_id)
-                || question_ids.contains(&question.message_id)
+            answers::matches_receipt(question_ids, &question.question_id, &question.message_id)
         };
         if !self.state.pending.iter().any(answered) {
             return false;
@@ -290,13 +285,13 @@ impl AsyncQuestions {
         let incoming = std::mem::replace(&mut self.state, saved);
         let mut answered_ids = incoming.answered_ids;
         answered_ids.extend(self.state.answered_ids.iter().cloned());
-        self.state.pending.extend(
-            incoming
-                .pending
-                .into_iter()
-                .filter(|question| !self.state.seen_ids.contains(&question.message_id)),
+        answers::merge_pending(
+            &mut self.state.pending,
+            &mut self.state.seen_ids,
+            incoming.pending,
+            incoming.seen_ids,
+            |page| &page.message_id,
         );
-        self.state.seen_ids.extend(incoming.seen_ids);
         self.expanded = self.state.expanded && !self.state.pending.is_empty();
         self.restore_current_draft();
         self.resolve_answers(&answered_ids.into_iter().collect::<Vec<_>>());

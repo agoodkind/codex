@@ -15,6 +15,7 @@ use super::QueuedInputAction;
 use super::QueuedUserMessage;
 use super::UserMessageHistoryRecord;
 use super::UserMessageSource;
+use codex_input_dispatch::queue_keys::QueueKeys;
 use codex_input_dispatch::recovery;
 use codex_input_dispatch::recovery::FollowUps;
 use codex_input_dispatch::waiting;
@@ -23,7 +24,6 @@ use codex_input_dispatch::waiting::SendRequest;
 use codex_input_dispatch::waiting::SteerRequest;
 use codex_input_dispatch::waiting::Waiting;
 use std::collections::HashSet;
-use std::collections::VecDeque;
 
 const FLASH_DURATION: Duration = Duration::from_secs(3);
 
@@ -66,19 +66,26 @@ impl ChatWidget {
         self.update_task_running_state();
     }
 
+    fn queue_keys(&self) -> QueueKeys {
+        QueueKeys {
+            blocked: self.blocks_direct_input,
+            in_room: self.dot_room.is_some(),
+            disconnected: self.thread_stream_disconnected,
+            overlay: self.shortcut_overlay_visible(),
+            modal_or_popup: !self.bottom_pane.no_modal_or_popup_active(),
+            cloud: self.thread_params_mode == crate::ThreadParamsMode::Cloud,
+            waiting: self.has_queued_follow_up_messages()
+                || !self.input_queue.pending_steers.is_empty(),
+        }
+    }
+
     pub(crate) fn queue_submission_key(&self, key: KeyEvent) -> bool {
         self.empty_queue_key(key)
-            || (!self.blocks_direct_input
-                && self.dot_room.is_none()
-                && !self.thread_stream_disconnected
-                && self.thread_params_mode != crate::ThreadParamsMode::Cloud
-                && !self.shortcut_overlay_visible()
-                && !self.is_user_turn_pending_or_running()
-                && (self.has_queued_follow_up_messages()
-                    || !self.input_queue.pending_steers.is_empty())
-                && self.bottom_pane.no_modal_or_popup_active()
-                && (self.chat_keymap.send_queued_now.is_pressed(key)
-                    || key_hint::plain(KeyCode::Enter).is_press(key)))
+            || self.queue_keys().submit_when_idle(
+                self.is_user_turn_pending_or_running(),
+                self.chat_keymap.send_queued_now.is_pressed(key)
+                    || key_hint::plain(KeyCode::Enter).is_press(key),
+            )
     }
 
     /// Reserve plain keys before transcript navigation can consume them.
@@ -86,28 +93,18 @@ impl ChatWidget {
         if !matches!(key.code, KeyCode::Esc | KeyCode::Enter)
             || key.kind != KeyEventKind::Press
             || !key.modifiers.is_empty()
-            || self.blocks_direct_input
-            || self.dot_room.is_some()
-            || self.thread_stream_disconnected
-            || !self.bottom_pane.no_modal_or_popup_active()
-            || self.shortcut_overlay_visible()
-            || !self.composer_is_empty()
         {
             return false;
         }
-        match key.code {
-            KeyCode::Esc => {
+        self.queue_keys().empty_composer(
+            key.code == KeyCode::Esc,
+            || self.composer_is_empty(),
+            || {
                 !self.should_handle_vim_insert_escape(key)
                     && !self.bottom_pane.has_manual_suggestion()
                     && self.can_edit_queued_follow_up()
-            }
-            KeyCode::Enter => {
-                self.thread_params_mode != crate::ThreadParamsMode::Cloud
-                    && (self.has_queued_follow_up_messages()
-                        || !self.input_queue.pending_steers.is_empty())
-            }
-            _ => false,
-        }
+            },
+        )
     }
 
     fn can_edit_queued_follow_up(&self) -> bool {
@@ -469,15 +466,16 @@ impl ChatWidget {
             .pending_steers
             .iter()
             .any(|steer| steer.source == UserMessageSource::QuestionAnswer);
-        if (include_pending && has_answers) || !self.input_queue.rejected_steers_queue.is_empty() {
-            return;
-        }
         let queue = &mut self.input_queue;
-        let count = queue
-            .queued_user_messages
-            .iter()
-            .take_while(|message| can_combine(message))
-            .count();
+        let Some(count) = waiting::combine_prefix(
+            queue.queued_user_messages.iter(),
+            |message| can_combine(message),
+            include_pending,
+            has_answers,
+            !queue.rejected_steers_queue.is_empty(),
+        ) else {
+            return;
+        };
         let pending_count = if include_pending {
             queue.pending_steers.len()
         } else {
@@ -520,19 +518,16 @@ impl ChatWidget {
     ) -> Vec<(QueuedUserMessage, UserMessageHistoryRecord)> {
         let queue = &mut self.input_queue;
         let messages = std::mem::take(&mut queue.queued_user_messages);
-        let mut records: VecDeque<_> =
-            std::mem::take(&mut queue.queued_user_message_history_records);
-        let mut kept = Vec::new();
-        for message in messages {
-            let record = records
-                .pop_front()
-                .unwrap_or(UserMessageHistoryRecord::UserMessageText);
-            if keep(&message) {
-                kept.push((message, record));
-            } else {
-                queue.queued_user_messages.push_back(message);
-                queue.queued_user_message_history_records.push_back(record);
-            }
+        let records = std::mem::take(&mut queue.queued_user_message_history_records);
+        let (kept, remaining) = waiting::partition_records(
+            messages,
+            records.into_iter(),
+            || UserMessageHistoryRecord::UserMessageText,
+            keep,
+        );
+        for (message, record) in remaining {
+            queue.queued_user_messages.push_back(message);
+            queue.queued_user_message_history_records.push_back(record);
         }
         kept
     }

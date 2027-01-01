@@ -11,6 +11,8 @@ use codex_config::ConfigLayerStack;
 use codex_core::ThreadManager;
 use codex_core::config::Config;
 use codex_features::Feature;
+
+pub(crate) mod policy; // [ag]
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::CatalogLookupPurpose;
 use codex_models_manager::ModelOrigin;
@@ -141,16 +143,7 @@ impl ModelCatalog {
                 config.features.enabled(Feature::ApiKeyModelDiscovery),
             );
             let config = Arc::new(config);
-            if config.model_provider_id != state.config.model_provider_id
-                || config.model_provider != state.config.model_provider
-                || config.model_catalog != state.config.model_catalog
-                || config.features.enabled(Feature::RuntimeAgentInstances)
-                    != state
-                        .config
-                        .features
-                        .enabled(Feature::RuntimeAgentInstances)
-                || config.runtime_auth_mode != state.config.runtime_auth_mode
-            {
+            if policy::requires_new_manager(&config, &state.config) {
                 state.models_manager = self.thread_manager.models_manager_for_config(&config);
                 if let Some(watch) = &state.list_watcher {
                     watch
@@ -206,9 +199,10 @@ impl ModelCatalog {
         models_manager: &SharedModelsManager,
         refresh_strategy: RefreshStrategy,
     ) -> std::io::Result<Vec<ModelPreset>> {
-        let catalog = if config.model_provider.env_key.is_some()
-            && refresh_strategy != RefreshStrategy::InMemory
-        {
+        let catalog = if policy::verifies_api_key(
+            config.model_provider.env_key.is_some(),
+            refresh_strategy,
+        ) {
             config
                 .model_provider
                 .api_key()
@@ -322,10 +316,12 @@ impl ModelListSource {
     ) {
         // A replacement manager can start with temporary bundled models. Wait
         // for its first result unless clients need to switch providers now.
-        if self.config.model_provider_id == previous.provider_id
-            && self.updates.as_ref().is_some_and(|ready| !*ready.borrow())
-            && self.manager.needs_initialization()
-        {
+        if policy::delay_notification(
+            &self.config.model_provider_id,
+            &previous.provider_id,
+            || self.updates.as_ref().is_some_and(|ready| !*ready.borrow()),
+            || self.manager.needs_initialization(),
+        ) {
             return;
         }
         // Reuse the picker's ordering and filters without fetching the catalog again.

@@ -22,3 +22,37 @@ fn ag_release_notice_becomes_stale_only_after_six_hours() -> Result<()> {
     assert_eq!(notice(deadline + Duration::seconds(1)), ForkNotice::Stale);
     Ok(())
 }
+
+#[test]
+fn ag_installation_preserves_a_newer_selected_cli() {
+    use crate::Installation;
+    use crate::Mode;
+
+    let running = (semver::Version::new(1, 0, 0), 1);
+    let target = (semver::Version::new(1, 0, 0), 2);
+    let selected = (semver::Version::new(1, 0, 0), 3);
+    assert!(!crate::qualifies_for_installation(
+        Mode::Inspect,
+        &target,
+        &running
+    ));
+    assert!(crate::qualifies_for_installation(
+        Mode::Startup,
+        &target,
+        &running
+    ));
+    assert_eq!(
+        crate::installation(&target, Some(&selected), || panic!(
+            "unexpected executable check"
+        )),
+        Installation::SelectedIsNewer
+    );
+    assert_eq!(
+        crate::installation(&target, Some(&target), || true),
+        Installation::AlreadyInstalled
+    );
+    assert_eq!(
+        crate::installation(&target, Some(&target), || false),
+        Installation::Install
+    );
+}

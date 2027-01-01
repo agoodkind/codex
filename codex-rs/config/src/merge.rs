@@ -1,3 +1,5 @@
+mod provider_models; // [ag]
+
 use crate::key_aliases::normalize_base_key_aliases;
 use crate::key_aliases::normalize_key_aliases;
 use codex_network_proxy::normalize_host;
@@ -96,22 +98,7 @@ fn merge_toml_values_at_path(base: &mut TomlValue, overlay: TomlValue, path: &mu
         *base = overlay;
         return;
     }
-    // [ag] Merge configured model details by ID without replacing sibling entries.
-    if matches!(path.as_slice(), [providers, _, models] if providers == "model_providers" && models == "models")
-        && let Some(base_models) = base.as_array_mut()
-        && let Some(rows) = overlay.as_array()
-    {
-        for row in rows {
-            let id = row.get("id").and_then(TomlValue::as_str);
-            if let Some(prior) = base_models
-                .iter_mut()
-                .find(|item| id.is_some() && item.get("id").and_then(TomlValue::as_str) == id)
-            {
-                merge_toml_values_at_path(prior, row.clone(), path);
-            } else {
-                base_models.push(row.clone());
-            }
-        }
+    if provider_models::merge(base, &overlay, path) {
         return;
     }
     replace_shell_environment_policy_filter_representation(base, &overlay, path);

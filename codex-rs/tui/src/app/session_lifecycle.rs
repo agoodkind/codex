@@ -30,6 +30,9 @@ use codex_app_server_protocol::ThreadPrepareApprovedPlanParams;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use std::collections::HashSet;
 
+// [ag] Keep draft inheritance separate from session adoption.
+mod stash;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResumeOrigin {
     Manual,
@@ -1514,12 +1517,8 @@ impl App {
                 } else {
                     ThreadAttachPresentation::Fresh
                 };
-                // [ag] Only /clear copies the stash. The original chat keeps its own draft.
-                let stash = if session_start_source == Some(ThreadStartSource::Clear) {
-                    self.chat_widget.stashed_draft()
-                } else {
-                    None
-                };
+                let stash =
+                    stash::inherited(session_start_source, || self.chat_widget.stashed_draft());
                 let attached = crate::boxed_future!(self.adopt_fresh_session(
                     tui,
                     app_server,

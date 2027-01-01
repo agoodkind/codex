@@ -98,21 +98,23 @@ impl App {
             return;
         };
         let cancellation = entry.insert(CancellationToken::new()).clone();
-        let model = if let Some(model) = target.model {
-            model
-        } else if (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
-            || self.chat_widget.config_ref().model_provider_id == "openai")
-            && self.chat_widget.has_chatgpt_account()
-            && self
-                .chat_widget
-                .model_catalog()
-                .try_list_models()
-                .is_ok_and(|models| models.iter().any(|model| model.model == THREAD_TITLE_MODEL))
-        {
-            THREAD_TITLE_MODEL.to_string()
-        } else {
-            self.chat_widget.current_model().to_string()
-        };
+        let model = codex_title_policy::default_model(
+            target.model,
+            || {
+                (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
+                    || self.chat_widget.config_ref().model_provider_id == "openai")
+                    && self.chat_widget.has_chatgpt_account()
+                    && self
+                        .chat_widget
+                        .model_catalog()
+                        .try_list_models()
+                        .is_ok_and(|models| {
+                            models.iter().any(|model| model.model == THREAD_TITLE_MODEL)
+                        })
+            },
+            THREAD_TITLE_MODEL,
+            self.chat_widget.current_model(),
+        );
         let effort = (model == THREAD_TITLE_MODEL).then_some(ReasoningEffort::Low);
         let backend_id = app_server.backend_id();
         let event_sender = self.backend_completion_sender(backend_id);
@@ -201,7 +203,9 @@ impl App {
         let options = TemporaryStructuredThreadOptions {
             kind: TemporaryThreadKind::Title,
             model,
-            model_provider: target.provider.unwrap_or_else(|| config.model_provider_id.clone()),
+            model_provider: target
+                .provider
+                .unwrap_or_else(|| config.model_provider_id.clone()),
             cwd: config.cwd.display().to_string(),
             active_permission_profile: config
                 .permissions

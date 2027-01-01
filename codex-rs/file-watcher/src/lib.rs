@@ -1,6 +1,11 @@
 //! Watches subscribed files or directories and routes coarse-grained change
 //! notifications to the subscribers that own matching watched paths.
 
+mod publication; // [ag]
+use publication::dedupe_watched_paths;
+use publication::event_excluded;
+use publication::is_mutating_event;
+
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,6 +18,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use notify::Event;
+#[cfg(test)]
 use notify::EventKind;
 use notify::RecommendedWatcher;
 use notify::RecursiveMode;
@@ -757,11 +763,7 @@ impl FileWatcher {
             for subscriber in state.subscribers.values_mut() {
                 let mut changed_paths = Vec::new();
                 for event_path in event_paths {
-                    if subscriber
-                        .excluded_event_roots
-                        .iter()
-                        .any(|root| event_path.starts_with(root))
-                    {
+                    if event_excluded(event_path, &subscriber.excluded_event_roots) {
                         continue;
                     }
                     for (subscriber_watch, subscriber_watch_state) in &mut subscriber.watched_paths
@@ -770,10 +772,7 @@ impl FileWatcher {
                             subscriber_watch,
                             subscriber_watch_state,
                             event_path,
-                        ) && !subscriber
-                            .excluded_roots
-                            .iter()
-                            .any(|root| path.starts_with(root))
+                        ) && !event_excluded(&path, &subscriber.excluded_roots)
                         {
                             changed_paths.push(path);
                         }
@@ -838,24 +837,6 @@ impl FileWatcher {
             .get(path)
             .map(|counts| (counts.non_recursive, counts.recursive))
     }
-}
-
-fn is_mutating_event(event: &Event) -> bool {
-    matches!(
-        event.kind,
-        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-    )
-}
-
-fn dedupe_watched_paths(mut watched_paths: Vec<WatchPath>) -> Vec<WatchPath> {
-    watched_paths.sort_unstable_by(|a, b| {
-        a.path
-            .as_os_str()
-            .cmp(b.path.as_os_str())
-            .then(a.recursive.cmp(&b.recursive))
-    });
-    watched_paths.dedup();
-    watched_paths
 }
 
 /// Returns the actual OS watch path and canonical match path for a request.

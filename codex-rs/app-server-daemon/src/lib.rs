@@ -809,16 +809,20 @@ impl Daemon {
         let exited = backend::wait_for_process_exit(&self.pid_file);
         tokio::pin!(exited);
         let deadline = tokio::time::Instant::now() + START_TIMEOUT;
-        let (err, exited_before_ready) = loop {
+        use codex_daemon_lifecycle::readiness::FailedProbe;
+        let (err, failure) = loop {
             match client::probe(&self.socket_path).await {
                 Ok(info) => return Ok(info),
-                Err(err) if tokio::time::Instant::now() < deadline => {
+                Err(err)
+                    if FailedProbe::classify(tokio::time::Instant::now() >= deadline, false)
+                        == FailedProbe::Retry =>
+                {
                     tokio::select! {
-                        () = &mut exited => break (err, true),
+                        () = &mut exited => break (err, FailedProbe::ChildExited),
                         () = sleep(START_POLL_INTERVAL) => {}
                     }
                 }
-                Err(err) => break (err, false),
+                Err(err) => break (err, FailedProbe::Deadline),
             }
         };
         let mut context = format!(
@@ -826,11 +830,11 @@ impl Daemon {
             self.socket_path.display()
         );
         self.append_daemon_app_server_context(&mut context).await;
-        let failure = backend::append_stderr_log_tail_context(&self.pid_file, &mut context).await;
-        Err(err).context(if exited_before_ready {
-            StartFailure::EarlyChildExit("readiness", failure, context)
-        } else {
-            StartFailure::ReadinessTimeout(context)
+        let log = backend::append_stderr_log_tail_context(&self.pid_file, &mut context).await;
+        Err(err).context(match failure {
+            FailedProbe::ChildExited => StartFailure::EarlyChildExit("readiness", log, context),
+            FailedProbe::Deadline => StartFailure::ReadinessTimeout(context),
+            FailedProbe::Retry => unreachable!("a failed terminal probe cannot retry"),
         })
     }
 
@@ -1107,18 +1111,12 @@ impl Daemon {
         if !self.is_stable_standalone_release()? {
             // An installer publishes current and the latest marker separately.
             // Keep its updater alive while that publication may be in progress.
-            if !self.has_latest_selection_marker() {
-                updater.stop().await?;
-            }
-            return Ok(false);
+            return self.handle_unready_updater(&updater).await;
         }
         let Ok(codex_bin) =
             managed_install::resolved_managed_codex_bin(&self.managed_codex_bin).await
         else {
-            if !self.has_latest_selection_marker() {
-                updater.stop().await?;
-            }
-            return Ok(false);
+            return self.handle_unready_updater(&updater).await;
         };
         if !managed_install::supports_daemon_update_loop(&codex_bin).await
             || !self.is_stable_standalone_release()?
@@ -1126,15 +1124,20 @@ impl Daemon {
                 .await
                 .is_ok_and(|selected| selected == codex_bin)
         {
-            if !self.has_latest_selection_marker() {
-                updater.stop().await?;
-            }
-            return Ok(false);
+            return self.handle_unready_updater(&updater).await;
         }
         backend::pid_update_loop_backend(self.backend_paths_with_bin(settings, &codex_bin))
             .start()
             .await?;
         Ok(true)
+    }
+
+    async fn handle_unready_updater(&self, updater: &backend::PidBackend) -> Result<bool> {
+        use codex_daemon_lifecycle::updater::UnreadyUpdater;
+        if UnreadyUpdater::decide(self.has_latest_selection_marker()) == UnreadyUpdater::Stop {
+            updater.stop().await?;
+        }
+        Ok(false)
     }
 
     fn is_stable_standalone_release(&self) -> Result<bool> {

@@ -16,7 +16,9 @@ from pydantic import BaseModel, Json, ValidationError
 import status
 import sync
 from git_test_support import HEAD, MAIN_BRANCH, GitTestCase, expect_error
+from integration_policy import SYNC_BOT, Check, PullRequest
 from releases import MARKER, WORKFLOWS, git, import_release, records_snapshot
+from status_policy import Status, StatusUpdate
 
 VERSION = "0.180.0"
 NEXT_VERSION = "0.181.0"
@@ -194,12 +196,12 @@ class ImportTests(GitTestCase):
 
 
 def check_response(bucket: str) -> str:
-    return sync.CHECKS.dump_json([sync.Check(bucket=bucket)]).decode(ENCODING)
+    return sync.CHECKS.dump_json([Check(bucket=bucket)]).decode(ENCODING)
 
 
 class MonitorTests(unittest.TestCase):
     def test_merge_only_checked_head(self) -> None:
-        pull = sync.PullRequest.model_validate(OPEN_PULL).model_dump_json(by_alias=True)
+        pull = PullRequest.model_validate(OPEN_PULL).model_dump_json(by_alias=True)
         self.enterContext(
             patch.dict(
                 os.environ,
@@ -208,7 +210,7 @@ class MonitorTests(unittest.TestCase):
                 GITHUB_REPOSITORY="owner/repo",
                 BRANCH=sync.REPAIR,
                 EXPECTED_HEAD=VERIFIED_HEAD,
-                PR_AUTHOR=sync.SYNC_BOT,
+                PR_AUTHOR=SYNC_BOT,
                 BLOCKED=READY,
             )
         )
@@ -239,12 +241,8 @@ class MonitorTests(unittest.TestCase):
 
 class StatusTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.previous = status.Status(
-            upstream=VERSION, state=INTEGRATING, updated_at=TIMESTAMP
-        )
-        self.update = status.StatusUpdate(
-            state=INTEGRATING, upstream=VERSION, commit=COMMIT
-        )
+        self.previous = Status(upstream=VERSION, state=INTEGRATING, updated_at=TIMESTAMP)
+        self.update = StatusUpdate(state=INTEGRATING, upstream=VERSION, commit=COMMIT)
 
     def test_invalid_branch_name_rejects_the_lookup(self) -> None:
         with (
@@ -272,7 +270,7 @@ class StatusTests(unittest.TestCase):
         ):
             status.main()
         content = base64.b64decode(workflow_output(output)["content"], validate=True)
-        report = status.Status.model_validate_json(content)
+        report = Status.model_validate_json(content)
         assert report.integration_pr == PULL_NUMBER
         assert report.run == RUN_ID
         assert report.state == INTEGRATING

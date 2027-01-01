@@ -48,6 +48,12 @@ pub(super) struct ListenerTaskContext {
 
 // The active listener watches retaining subscriptions. After shutdown the relay
 // watches all notification recipients, including passive observers.
+mod history; // [ag]
+mod unload_policy; // [ag]
+use history::merge_active_turn_into_page;
+pub(super) use history::merge_turn_history_with_active_turn;
+pub(super) use history::set_thread_status_and_interrupt_stale_turns;
+
 struct UnloadingState {
     delay: Duration,
     subscribers: watch::Receiver<(SubscriptionState, Instant)>,
@@ -84,13 +90,7 @@ impl UnloadingState {
             return None;
         }
         let (state, since) = *self.subscribers.borrow();
-        let policy = match state {
-            SubscriptionState::Owned => return None,
-            SubscriptionState::Observed if self.relay_only => return None,
-            SubscriptionState::Observed => ThreadEvictionPolicy::PreserveSessionState,
-            SubscriptionState::Unsubscribed => ThreadEvictionPolicy::Standard,
-        };
-        Some((since.max(self.is_active.1).checked_add(self.delay)?, policy))
+        unload_policy::target(state, self.relay_only, since, self.is_active.1, self.delay)
     }
 
     fn due_policy(&mut self) -> Option<ThreadEvictionPolicy> {
@@ -711,8 +711,8 @@ async fn start_listener(
                         // [ag] An updating CLI has disconnected but still needs this live session.
                         if let Some(until) = conversation.thread_extension_data()
                             .get::<super::thread_processor::TemporaryRestart>()
-                            .filter(|lease| lease.active())
-                            .map(|lease| lease.until)
+                            .filter(|lease| lease.active(tokio::time::Instant::now().into_std()))
+                            .map(|lease| tokio::time::Instant::from_std(lease.until()))
                         {
                             unloading_state.is_active.1 = until;
                             continue;
@@ -1654,42 +1654,4 @@ async fn read_evicted_items(
         defer_output: None,
     };
     ThreadRequestProcessor::read_thread_items(store, params).await
-}
-
-pub(super) fn merge_turn_history_with_active_turn(turns: &mut Vec<Turn>, active_turn: Turn) {
-    turns.retain(|turn| turn.id != active_turn.id);
-    turns.push(active_turn);
-}
-
-fn merge_active_turn_into_page(
-    page: &mut codex_app_server_protocol::TurnsPage,
-    mut active_turn: Turn,
-    params: &codex_app_server_protocol::ThreadResumeInitialTurnsPageParams,
-) {
-    super::thread_processor::apply_thread_turns_items_view(
-        std::slice::from_mut(&mut active_turn),
-        params.items_view.unwrap_or(TurnItemsView::Summary),
-    );
-    let sort_direction = params.sort_direction.unwrap_or(SortDirection::Desc);
-    page.data.retain(|turn| turn.id != active_turn.id);
-    match sort_direction {
-        SortDirection::Asc => page.data.push(active_turn),
-        SortDirection::Desc => page.data.insert(0, active_turn),
-    }
-}
-
-pub(super) fn set_thread_status_and_interrupt_stale_turns(
-    thread: &mut Thread,
-    loaded_status: ThreadStatus,
-    has_live_in_progress_turn: bool,
-) {
-    let status = resolve_thread_status(loaded_status, has_live_in_progress_turn);
-    if !matches!(status, ThreadStatus::Active { .. }) {
-        for turn in &mut thread.turns {
-            if matches!(turn.status, TurnStatus::InProgress) {
-                turn.status = TurnStatus::Interrupted;
-            }
-        }
-    }
-    thread.status = status;
 }

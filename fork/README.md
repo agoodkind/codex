@@ -871,9 +871,7 @@ The hourly sync does not write generated files because that step compiles upstre
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs persist per-target `sccache` LRU archives (capped at `2500M` per target) in Cloudflare R2, while ThinLTO caches, `cargo-home`, toolchain caches, and fork test `sccache` builds remain in GitHub Actions cache within the repository's 10 GB budget.
-
-The [test cache workflow](../.github/workflows/fork-test-cache.yml) checks that the completed run belongs to the main test workflow and succeeded. It keeps the two newest successful test snapshots per dependency lockfile. It skips snapshots when it cannot verify the test result. Pull requests can restore test caches but cannot delete them.
+Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs save a separate compiler cache for each target in Cloudflare R2. GitHub Actions stores ThinLTO, Cargo download and toolchain caches.
 
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
@@ -881,11 +879,13 @@ Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pi
 
 The setup caches the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
 
-On pull requests, **Fork Edit Count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
+On pull requests, **Fork Edit Count** reports how many upstream Rust files the fork edits and how many locations it changes. It also reverses the last upstream import and lists every file that conflicts. This job does not block merges.
 
-The [pull request workflow](../.github/workflows/fork-check.yml) skips drafts. A new push cancels earlier test runs for that pull request. The required **Fork Tests (x86-64)** job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
+[Reverse patches](resolutions/reverse/) record how to apply an older release change after code moves between files. Each patch lists the exact source and destination files and the expected Git tree. Fork Edit Count replays a patch in a temporary Git index only when the upstream snapshot and every listed file match. It reports verified results separately and keeps the original conflict count. Forward imports never apply these patches.
 
-All three test workflows restore Cargo downloads and compiler results before testing. The [main workflow](../.github/workflows/fork-check-main.yml) queues pushes to `main` and saves cache entries after successful tests. Pull requests and [manual runs](../.github/workflows/fork-check-manual.yml) only restore caches, even when a manual run selects `main`.
+The [pull request workflow](../.github/workflows/fork-check.yml) skips drafts. A new push cancels earlier test runs for that pull request. The required **Fork Tests (x86-64)** job runs Linux-compatible `ag_` unit tests in Rust libraries and the CLI binary. The [test selector](test_packages.py) reads Cargo metadata and scans library source directories for fork tests. The job also checks all six keyboard picker snapshots and runs the CLI, model provider and message board integration targets.
+
+Pull requests restore the compiler cache from Cloudflare R2 and save it after the tests pass. Pull requests and [manual runs](../.github/workflows/fork-check-manual.yml) restore Cargo downloads. Pushes to `main` start the release workflow without repeating the fork tests.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. All five packages and the update metadata use that version.
 
@@ -949,12 +949,17 @@ Each Linux cache records the keys that the last ten builds removed. When a build
 
 ## Rust test index
 
-Each row maps a fork behavior to the `ag_` Rust unit tests that verify it.
+Each row maps a fork behavior to the `ag_` Rust unit tests that verify it. Tests in the policy crates use in-memory inputs. Integration tests in the terminal and server check how those decisions affect live chat state.
 
 Fork Rust tests:
 
 | Behavior | Tests |
 | --- | --- |
+| Input recovery | `ag_recovery_retries_a_verified_message_once_and_keeps_ambiguous_input_for_review`, `ag_only_the_verified_active_continuation_accepts_a_retry`, `ag_receipts_require_distinct_pages_until_delivery_is_known` |
+| Question recovery | `ag_skip_replies_to_only_the_selected_question`, `ag_restore_keeps_saved_pages_and_legacy_receipts` |
+| Provider selection | `ag_provider_patch_preserves_omitted_fields_and_clears_explicit_empty_values`, `ag_model_picker_selection_requires_the_original_catalog_and_conversation` |
+| Overview refresh | `ag_incomplete_pages_leave_the_last_valid_cursor_and_rows_intact`, `ag_pinned_history_rejects_a_cursor_cycle_after_intervening_pages` |
+| Restart and handoff | `ag_restart_counts_overlapping_daemon_and_terminal_pauses_once`, `ag_public_snapshot_waits_for_admissions_unless_shutdown_is_forced` |
 | [Automation cards](../codex-rs/tui/src/chatwidget/tests/automation_cards_tests.rs) | The tests cover streaming, replay, schedule changes, missing results, resizing, raw transcripts and literal examples. |
 | [Tool output](../codex-rs/tool-output-json/src/tests.rs) | `ag_nested_tool_json_keeps_plain_lines_and_deduplicates_the_result` |
 | Reasoning duration | `ag_group_duration_waits_for_the_last_summary` |
@@ -1024,11 +1029,11 @@ Fork Rust tests:
 | Provider history and credentials | `ag_provider_update_preserves_running_turn_and_replaces_future_client`, `ag_provider_switch_preserves_text_and_tool_pairing_without_opaque_history`, `ag_provider_history_detects_a_switch_back_to_the_initial_provider`, `ag_missing_provider_key_does_not_expose_the_chatgpt_login` |
 | Provider model discovery | `ag_provider_models_require_unique_nonempty_ids`, `ag_explicit_models_override_discovery_and_the_session_catalog`, `ag_api_key_picker_uses_provider_ids_with_text_capabilities`, `ag_api_key_picker_keeps_native_catalog_metadata`, `ag_custom_catalog_keeps_capabilities_without_codex_metadata`, `ag_api_keys_keep_separate_catalogs_on_disk`, `ag_provider_list_distinguishes_access_denied_from_empty_catalog` |
 | [Keychain interaction on macOS](../codex-rs/keyring-store/src/macos_tests.rs) | `ag_silent_operations_restore_keychain_interaction`, `ag_detects_native_keychain_permission_errors` |
-| [Login storage and consent](../codex-rs/credential-policy/src/tests.rs) | The tests check storage selection, sharing choices and when the user can retry a request. |
+| [Login storage and consent](../codex-rs/credential-policy/src/tests.rs) | The tests check storage selection, sharing choices and when the user can retry a request. `ag_startup_requires_explicit_consent_for_keychain_access` checks the startup prompt. |
 | [MCP login storage](../codex-rs/rmcp-client/src/oauth/tests/keychain_tests.rs) | `ag_keychain_refresh_stays_with_the_original_login_and_logout_preserves_openai`, `ag_keychain_save_failure_never_writes_plaintext`, `ag_file_logout_skips_both_keychains`, `ag_logout_stops_existing_clients_from_renewing_file_credentials_in_auto_mode` |
 | [Enterprise login isolation](../codex-rs/rmcp-client/src/oauth/ema_identity_tests.rs) | `ag_independent_logout_preserves_openai_enterprise_grants` |
 | [Keychain reminders](../codex-rs/rmcp-client/src/keychain/tests.rs) | `ag_keychain_denial_stops_remaining_dialogs_until_manual_retry`, `ag_keychain_reminder_preferences_survive_restart`, `ag_keychain_overlapping_launches_share_one_question_and_keep_new_requests`, `ag_keychain_ignores_missing_or_already_accessible_items`, `ag_keychain_logout_blocks_shared_reuse_and_removes_pending_requests`, `ag_keychain_remembers_grants_until_they_need_renewal` |
-| [Startup question and retry](../codex-rs/tui/src/config_panel/keychain.rs) | `ag_startup_requires_explicit_consent_for_keychain_access`, `ag_keychain_picker_defaults_to_postponing_the_request` |
+| [Startup question and retry](../codex-rs/tui/src/config_panel/keychain.rs) | `ag_keychain_picker_defaults_to_postponing_the_request` |
 | [Keychain settings](../codex-rs/tui/src/config_panel/config_panel_tests.rs) | `ag_keychain_access_opens_from_configuration_search` |
 | [Question tool selection](../codex-rs/core/src/tools/spec_plan_tests.rs) | `ag_blocking_questions_only_register_the_direct_picker` |
 | [Question timeout](../codex-rs/tui/src/bottom_pane/request_user_input/tests/fork.rs) | `ag_blocking_picker_waits_past_the_answer_timeout`, `ag_restart_restores_only_the_pending_answer_without_submitting` |
@@ -1104,12 +1109,13 @@ Fork Rust tests:
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
 | [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_counts_only_time_spent_waiting`, `ag_update_interruption_replays_the_recorded_version`, `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_history_reload_and_overlapping_pages_do_not_repeat_update_notices`, `ag_restart_defers_only_the_reconnecting_turn_until_completion`, `ag_daemon_reconnect_keeps_the_open_chat_until_replay` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh/tests/fork.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
-| [Task tools after a CLI restart and daemon deduplication](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers`, `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
+| [Task tools after a CLI restart](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers` |
+| [Daemon tool selection](../codex-rs/mcp-routing/src/chat/tests.rs) | `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
 | [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_identical_chat_titles_insert_the_selected_thread`, `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
 | [Chat timestamps](../codex-rs/tui/src/bottom_pane/mentions_v2/render/fork/tests.rs) | `ag_chat_ages_align_before_titles_at_different_widths` |
 | [Chat search retry](../codex-rs/tui/src/task_mentions/fork/tests.rs) | `ag_chat_mentions_retry_until_readable` |
-| [In-process MCP transport](../codex-rs/codex-mcp/src/in_process_tests.rs) | `ag_in_process_transport_survives_materialization_for_matching_transport` |
+| [In-process MCP transport](../codex-rs/codex-mcp/src/catalog/materialize/tests.rs) | `ag_in_process_transport_survives_materialization_for_matching_transport` |
 | [Delegated turn queue](../codex-rs/ext/queue/src/service/fork_tests.rs) | `ag_delegated_turn_input_validation_and_payload_roundtrip` |
 | [Chat tool requests](../codex-rs/chat-tools/src/tests.rs) | The tests cover duplicate targets, cursor selection, response limits and approval replies. |
 | [Daemon chat tools eligibility and approval persistence](../codex-rs/app-server/src/daemon_threads/tests.rs) | `ag_daemon_threads_eligibility_checks_exclusions_and_promotion`, `ag_pending_chat_approval_extraction_and_decisions`, `ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once`, `ag_question_recovery_checks_the_writer_and_claims_the_original_turn_once` |
@@ -1136,7 +1142,7 @@ Fork Rust tests:
 | [Cancellations and updates in chat history](../codex-rs/tui/src/app/history_pagination_tests.rs) | `ag_resume_keeps_only_manual_interruptions_in_chat` |
 | [Last update](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_last_upgrade_preserves_unknown_counts_and_reports_forced_shutdown` |
 | [Updates tab](../codex-rs/tui/src/status/updates.rs) | `ag_updates_compares_upstream_versions_and_links_release_and_integration_fields`, `ag_updates_distinguishes_running_and_installed_versions` |
-| [Login shell](../codex-rs/app-server-daemon/src/login_environment.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
+| [Login shell](../codex-rs/app-server-daemon/src/login_environment/exports.rs) | `ag_login_environment_ignores_banners_and_preserves_exports`, `ag_login_environment_rejects_partial_output_without_logging_values` |
 | [Local socket](../codex-rs/app-server-transport/src/daemon_environment.rs) | `ag_only_managed_sockets_accept_terminal_exports`, `ag_unverified_socket_cannot_receive_terminal_exports`, `ag_legacy_daemon_receives_only_the_capability_request`, `ag_handoff_mirrors_launches_only_until_the_guard_drops`, `ag_resume_keeps_the_turn_environment_until_adoption`, `ag_handoff_rejects_an_unverified_successor`, `ag_live_snapshot_is_private_and_single_use` |
 | [Provider credentials](../codex-rs/model-provider/tests/provider_environment.rs) | `ag_provider_uses_launch_credentials_for_models_and_inference` |
 | [Turn isolation](../codex-rs/launch-environment/src/tests.rs) | `ag_active_tasks_keep_their_environment_across_launches`, `ag_launch_merges_exports_and_protects_only_credentials`, `ag_new_launch_replaces_exports_only_for_future_turns` |
@@ -1157,21 +1163,22 @@ Fork Rust tests:
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils/tests/fork.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
-| [Update package selection](../codex-rs/daemon-updates/src/tests.rs) | `ag_manifest_selects_only_the_requested_archive` |
-| [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures`, `ag_release_verification_preserves_failure_kinds` |
+| [Update package selection](../codex-rs/daemon-updates/src/manifest/tests.rs) | `ag_manifest_selects_only_the_requested_archive` |
+| [Notarization](../codex-rs/app-server-daemon/src/fork_release/macos_verification/tests.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures` |
+| [Verification failures](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_release_verification_preserves_failure_kinds` |
 | [Shared GitHub requests](../codex-rs/app-server-daemon/src/fork_release/shared/tests.rs) | `ag_terminals_and_daemon_share_one_manifest_per_minute`, `ag_failed_checks_share_retry_after_and_recover`, `ag_interrupted_check_releases_lock_but_preserves_attempt` |
 | [Release requests](../codex-rs/app-server-daemon/src/fork_release/request_failure.rs) | `ag_release_check_classifies_transport_errors`, `ag_release_check_honors_retry_after`, `ag_release_check_rejects_invalid_retry_after` |
 | [Release checks](../codex-rs/app-server-daemon/src/update_loop/check_tests.rs) | `ag_fork_schedule_respects_custom_intervals_and_disabled_updates`, `ag_manifest_timeout_backs_off_and_recovers_once`, `ag_only_transient_manifest_failures_schedule_early_checks`, `ag_release_rate_limit_survives_restart`, `ag_thousand_failed_checks_bound_state_and_log_volume`, `ag_release_retry_survives_restart_and_manual_failure` |
 | [Release metadata](../codex-rs/daemon-updates/src/check/metadata/tests.rs) | The tests check retry deadlines and when a manual request can refresh cached metadata. |
 | [Installer selection](../codex-rs/daemon-updates/src/handoff/install/tests.rs) | The tests check the selected release, update channel and automatic installation eligibility. |
-| [Daemon update policy](../codex-rs/daemon-updates/src/tests.rs) | The tests verify revision selection and manifest targets. |
+| [Daemon update policy](../codex-rs/daemon-updates/src/manifest/tests.rs) | The tests verify revision selection and manifest targets. |
 | [Daemon handoff phases](../codex-rs/daemon-cutover/src/tests.rs) | The tests check which process can recover a chat and when to retry or reverse a failed handoff. |
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
 | [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest`, `ag_handoff_rejects_a_retargeted_previous_path_before_confirmation` |
 | [Updater scheduling](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures`, `ag_manual_update_can_run_during_manifest_backoff`, `background_request_advances_first_check_and_coalesces_launches` |
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update`, `ag_offline_recovery_checks_writer_phase_and_owner` |
 | [Unresponsive daemon on Apple silicon](../codex-rs/app-server-daemon/src/update_loop/offline_live_tests.rs) | `ag_offline_live_update` runs the updater with two isolated packages and a separate client that controls the original daemon. |
-| [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
+| [CLI installation confirmation](../codex-rs/cli/src/daemon_install/confirmation/tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client/tests/fork.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_promote_sends_pid_to_successor_socket` |
 | [macOS daemon scheduling](../codex-rs/arg0/src/macos_qos/tests.rs) | `ag_macos_daemon_workers_run_interactively`, `ag_macos_other_commands_keep_their_priority` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice`, `ag_rollback_accepts_input_until_the_private_daemon_is_idle` |
@@ -1244,7 +1251,7 @@ Fork Rust tests:
 | [Tool image previews](../codex-rs/tui/src/transcript_view/image_requests/source_tests.rs) | The test checks that valid images stay with their call when a tool also returns invalid image data. |
 | [Blocked hook reports](../codex-rs/tui/src/transcript_view/blocked_hook_tests.rs) | `ag_blocked_hook_collapses_to_one_red_row_and_expands_in_place`, `ag_only_blocked_hooks_collapse_on_replay` |
 | [Executable version and app-server startup](../codex-rs/cli/tests/app_server.rs) | `ag_updater_reads_the_cli_version_from_the_executable`, `ag_cli_and_startup_oauth_report_the_executable_version` |
-| [Fork revision ordering](../codex-rs/build-info/src/build_info_tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |
+| [Fork revision ordering](../codex-rs/build-info/src/version/tests.rs) | `ag_fork_revisions_order_numerically_within_each_release` |
 
 The [enterprise login tests](../codex-rs/app-server/tests/suite/v2/account_enterprise_tests.rs) check that file mode on macOS skips both MCP Keychain services during status checks, sign-in and account logout.
 

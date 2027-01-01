@@ -122,23 +122,32 @@ pub fn prepare_validated_session_import_with_metadata_mode(
     else {
         return Ok(None);
     };
-    pending.target = match ledger::find_existing_session_import(codex_home, &pending.source_path)? {
-        ledger::SessionImportSourceMapping::None => SessionImportTarget::New,
+    let mapping = ledger::find_existing_session_import(codex_home, &pending.source_path)?;
+    let Some(target) = import_target(mapping, &pending.source_content_sha256) else {
+        return Ok(None);
+    };
+    pending.target = target;
+    Ok(Some(pending))
+}
+
+fn import_target(
+    mapping: ledger::SessionImportSourceMapping,
+    current_source_digest: &str,
+) -> Option<SessionImportTarget> {
+    match mapping {
+        ledger::SessionImportSourceMapping::None => Some(SessionImportTarget::New),
         ledger::SessionImportSourceMapping::Unique {
             source_content_sha256,
             imported_thread_id,
-        } => {
-            if source_content_sha256 == pending.source_content_sha256 {
-                return Ok(None);
-            }
-            SessionImportTarget::Existing {
+        } if source_content_sha256 != current_source_digest => {
+            Some(SessionImportTarget::Existing {
                 thread_id: imported_thread_id,
                 expected_source_content_sha256: source_content_sha256,
-            }
+            })
         }
-        ledger::SessionImportSourceMapping::Ambiguous => return Ok(None),
-    };
-    Ok(Some(pending))
+        ledger::SessionImportSourceMapping::Unique { .. }
+        | ledger::SessionImportSourceMapping::Ambiguous => None,
+    }
 }
 
 fn load_importable_session(

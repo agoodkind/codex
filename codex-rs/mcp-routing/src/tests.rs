@@ -106,3 +106,17 @@ fn ag_project_preferences_respect_locked_paths_and_plugin_ownership() {
     assert_eq!(selected[0].name, "docs");
     assert!(selected[0].enabled);
 }
+
+#[test]
+fn ag_task_tools_inherit_memory_and_only_read_disk_for_legacy_threads() {
+    let mut original = crate::TaskToolRegistrations::default();
+    assert!(original.register(1, false));
+    assert!(!original.register(1, false));
+    assert!(!original.register(2, true));
+    let mut current = original.for_attachment(2);
+    assert!(current.available(2, true, || panic!("unexpected capability read")));
+    assert!(!current.available(1, true, || panic!("unexpected capability read")));
+    current.inherit(&original);
+    assert!(current.available(1, false, || panic!("unexpected capability read")));
+    assert!(current.available(3, false, || true));
+}

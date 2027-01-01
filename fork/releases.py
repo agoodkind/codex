@@ -9,12 +9,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from keymap_snapshots import SNAPSHOTS, valid_snapshot
+from versions import IMPORT_PREFIX, VERSION_PATTERN, match_version
 
 if TYPE_CHECKING:
     from reviewed import FileResolution, Registry
 
 MARKER = "fork/upstream.txt"
 RESOLUTIONS = "fork/resolutions"
+REVERSE_ROOT = f"{RESOLUTIONS}/reverse"
+REVERSE_PATCH = re.compile(
+    rf"{REVERSE_ROOT}/(?P<snapshot>[0-9a-f]{{40}})/(?P<source>codex-rs/[\w./-]+\.rs)\.patch",
+    re.ASCII,
+)
 RESOLUTION_FILE = re.compile(
     rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.(?:rs|snap))\.(?:\d{{3,}}|file)\.json",
     re.ASCII,
@@ -34,9 +40,6 @@ WHOLE_FILE_SUFFIX = ".file.json"
 REGULAR_MODE = "100644"
 DIFF3 = "merge.conflictStyle=diff3"
 RUST_PATH = re.compile(r"[\w./-]+\.rs", re.ASCII)
-RELEASE_PREFIX = "rust-v"
-IMPORT_PREFIX = f"Import OpenAI Codex {RELEASE_PREFIX}"
-VERSION_PATTERN = r"(\d+\.\d+\.\d+)"
 BLOB_TYPE = b"blob"
 BLOB_HEADER_FIELDS = 3
 STAGE_BASE = 1
@@ -48,16 +51,16 @@ MERGE_OPTIONS = ("merge-tree", "--write-tree")
 UNMERGED_ENTRIES = ("ls-files", "--unmerged", "-z")
 LITERAL_PATHS = "--literal-pathspecs"
 
-Version = tuple[int, int, int]
 StageEntries = dict[str, dict[int, str]]
 FileContents = dict[str, bytes]
 MergeResult = tuple[str, FileContents, list[str]]
 
 
-def git(*args: str, stdin: str | None = None) -> str:
+def git(*args: str, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
     result = subprocess.run(
         ["git", *args],
         input=stdin,
+        env=env,
         stdout=subprocess.PIPE,
         encoding=GIT_ENCODING,
         errors="replace",
@@ -66,28 +69,9 @@ def git(*args: str, stdin: str | None = None) -> str:
     return result.stdout.rstrip()
 
 
-def version_key(version: str) -> Version:
-    major, minor, patch = version.split(".")
-    return int(major), int(minor), int(patch)
-
-
-def match_version(pattern: str, text: str) -> str:
-    match = re.fullmatch(pattern, text)
-    if match is None:
-        raise ValueError(f"Expected a stable Codex release, found {text!r}")
-    return match.group(1)
-
-
 def version_of(ref: str) -> str:
     subject = git("show", "-s", "--format=%s", ref)
     return match_version(IMPORT_PREFIX + VERSION_PATTERN, subject)
-
-
-def newer_release(tag: str, current: str) -> str | None:
-    version = match_version(RELEASE_PREFIX + VERSION_PATTERN, tag)
-    if version_key(version) > version_key(current):
-        return version
-    return None
 
 
 def import_release(previous: str, version: str, source: str) -> str:
@@ -168,6 +152,9 @@ def reviewed_records(main: str) -> Registry:
         if not entry:
             continue
         metadata, path = entry.split("\t", 1)
+        # Only the reverse comparison reads patches for older releases.
+        if metadata.startswith(f"{REGULAR_MODE} blob ") and REVERSE_PATCH.fullmatch(path):
+            continue
         match = RESOLUTION_FILE.fullmatch(path)
         if not metadata.startswith(f"{REGULAR_MODE} blob ") or not match:
             raise RuntimeError(f"Expected a regular resolution file at {path}.")
@@ -204,7 +191,7 @@ def complete_files(
     records: list[FileResolution], entries: StageEntries, eligible: set[str]
 ) -> FileContents:
     """Reuse edits beyond the markers only for the identical three file versions."""
-    from rust_conflicts import clean_source, valid_rust
+    from rust_syntax import clean_source, valid_rust
 
     matches: dict[str, list[FileResolution]] = defaultdict(list)
     for record in records:
@@ -287,7 +274,8 @@ def resolve_files(
     """Resolve the complete file or leave every conflict in it for review."""
     # The footprint job reads Git metadata without installing the Rust parser.
     from reviewed import Reviewed
-    from rust_conflicts import clean_source, resolve_rust
+    from rust_conflicts import resolve_rust
+    from rust_syntax import clean_source
 
     entries = parse_stages(stages)
     base = f"{snapshot}^"

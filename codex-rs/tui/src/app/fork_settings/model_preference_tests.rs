@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::test_support::make_test_app;
+use codex_settings::subagent::Edit;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
@@ -10,10 +11,13 @@ async fn ag_delegation_saves_pairs_and_access() -> color_eyre::Result<()> {
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     app.bind_test_backend(server.backend_id());
     let pairs = serde_json::json!([{"coordinator":{"provider":"work","model":"Neon"},"subagent":{"provider":"openai","model":"worker"}}]);
-    app.save_delegation(&mut server, "pairs", pairs.clone())
-        .await?;
+    app.save_delegation(
+        &mut server,
+        Edit::Pairs(serde_json::from_value(pairs.clone())?),
+    )
+    .await?;
     let access = codex_protocol::delegation::CoordinationLevel::Review.suggested();
-    app.save_delegation(&mut server, "access", serde_json::to_value(access)?)
+    app.save_delegation(&mut server, Edit::Access(access))
         .await?;
     let (reopened, _) = app.load_local_settings().await?;
     assert_eq!(serde_json::to_value(&reopened.delegation.pairs)?, pairs);

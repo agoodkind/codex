@@ -1,4 +1,5 @@
 // [ag] Reproduce a forced update while two saved chats wait for command output.
+import { checkInterruption, checkContinuation } from "./recovery-outcome.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -295,17 +296,11 @@ async function checkRecovery() {
     await client.rpc("thread/resume", { threadId: id });
     const turns = await client.turns(id);
     checkReceipts(prompt, dir);
-    assert.equal(turns[0].id, original);
-    assert.equal(turns[0].status, "interrupted");
-    assert.equal(turns.length, expectFailure ? 1 : 2);
+    checkInterruption(turns, original, {
+      expectFailure,
+      expectNotice: (!releases || forced) && !baseline,
+    });
     if (expectFailure) continue;
-    if ((!releases || forced) && !baseline)
-      assert.match(
-        turns[0].error?.message,
-        /^Codex interrupted this turn to update the background server\. Interruption duration: \d+ ms\.$/,
-      );
-    assert.equal(turns[1].status, "inProgress");
-    assert.notEqual(turns[1].id, original);
     continued.set(prompt, turns[1].id);
   }
   release.resolve();
@@ -313,17 +308,7 @@ async function checkRecovery() {
     await client.finish(turn);
     const { id, original, dir } = chats.get(prompt);
     const turns = await client.turns(id);
-    assert.equal(turns.length, 2);
-    assert.equal(turns[1].id, turn);
-    assert.equal(turns[1].status, "completed");
-    assert.deepEqual(
-      turns[1].items
-        .filter((item) => item.type === "agentMessage")
-        .map((item) => item.text),
-      ["resumed " + prompt],
-    );
-    assert(!turns[1].items.some((item) => item.type === "userMessage"));
-    assert(!JSON.stringify(turns).includes(hidden));
+    checkContinuation(turns, turn, prompt, hidden);
     checkReceipts(prompt, dir);
     trace("automatic continuation completed", {
       prompt,

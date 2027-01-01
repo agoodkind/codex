@@ -16,6 +16,7 @@ use codex_app_server_client::CloudRecoverySignInChanged;
 use codex_app_server_client::CloudRequestHandle;
 use codex_app_server_protocol::AccountUpdateReason;
 use codex_app_server_protocol::ThreadStatus::Idle;
+use codex_reconnect_policy::cloud;
 use std::task::Poll;
 use tokio::sync::OnceCell;
 
@@ -111,16 +112,21 @@ impl CloudRows {
     }
 
     fn check_access(&mut self, owner: BackendId) -> Result<(), &'static str> {
-        if self.login_revoked.is_cancelled() {
-            return Err("Cloud sign-in changed. Sign in again and reopen Codex.");
+        match cloud::access(self.login_revoked.is_cancelled(), || {
+            self.handle
+                .as_ref()
+                .is_some_and(CloudRequestHandle::model_catalog_is_current)
+        }) {
+            cloud::Access::SignInRequired => {
+                Err("Cloud sign-in changed. Sign in again and reopen Codex.")
+            }
+            cloud::Access::Current => Ok(()),
+            cloud::Access::Reset => {
+                self.reset();
+                self.owner = Some(owner);
+                Err("Cloud connection changed. Reopen Codex to continue.")
+            }
         }
-        let handle = self.handle.as_ref();
-        if handle.is_some_and(CloudRequestHandle::model_catalog_is_current) {
-            return Ok(());
-        }
-        self.reset();
-        self.owner = Some(owner);
-        Err("Cloud connection changed. Reopen Codex to continue.")
     }
 
     pub(super) fn contains(&self, key: ThreadKey) -> bool {
@@ -134,7 +140,11 @@ impl CloudRows {
     pub(super) fn needs_preview(&self, key: ThreadKey) -> bool {
         let row = self.rows.get(&key);
         row.is_some_and(|row| {
-            row.selection.is_none() && row.cache.is_none() && row.preview.is_none()
+            cloud::needs_preview(
+                row.selection.is_some(),
+                row.cache.is_some(),
+                row.preview.is_some(),
+            )
         })
     }
 
@@ -384,10 +394,11 @@ impl App {
         }
         // Don't reselect the parent between the fork shortcut and its queued handoff.
         // A saved login can also change in the external editor. Revoke even buffered success.
-        let selecting = editing.filter(|_| {
-            !self.chat_widget.fork_in_progress
-                && self.chat_widget.external_editor_state() == ExternalEditorState::Closed
-        });
+        let selecting = cloud::selection_target(
+            editing,
+            self.chat_widget.fork_in_progress,
+            self.chat_widget.external_editor_state() == ExternalEditorState::Closed,
+        );
         let rows = &mut self.agents_overview.cloud_rows;
         let mut loading = 0;
         for (key, row) in &mut rows.rows {
@@ -555,7 +566,10 @@ impl App {
             if self.agents_overview.cloud_rows.sign_in_required(owner) {
                 self.cancel_agents_overview_refresh(owner);
             }
-            if self.chat_widget.cloud_connection_pending() && self.selected_backend_id() == owner {
+            if cloud::cancel_submission(
+                self.chat_widget.cloud_connection_pending(),
+                self.selected_backend_id() == owner,
+            ) {
                 self.chat_widget.cancel_startup_submission();
                 self.chat_widget
                     .set_footer_hint_override(Some(vec![(reason.into(), String::new())]));
@@ -586,7 +600,7 @@ impl App {
                     Ok(Progress::Committed)
                 }));
             }
-            Ok(Progress::Selected) if editing && selecting => {
+            Ok(Progress::Selected) if cloud::confirm_selection(editing, selecting) => {
                 let Row { cache, rename, .. } = rows.rows.remove(&key).unwrap_or_default();
                 let fresh = cache.is_some();
                 let server = backends.session_at_mut(backends.registered_slot(owner));

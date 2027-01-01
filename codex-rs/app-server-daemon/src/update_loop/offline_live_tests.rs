@@ -4,6 +4,7 @@ use super::*;
 use std::env;
 use std::io::Write;
 use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 
 fn signal_client(label: &str, pid: u32, expected: &str) -> Result<()> {
     let mut output = std::io::stdout().lock();

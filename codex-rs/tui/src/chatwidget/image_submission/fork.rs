@@ -68,10 +68,12 @@ impl PendingImageSubmission {
         &self,
         current: Option<&ThreadServerChangedNotification>,
     ) -> bool {
-        let original = self.server_at_submission.as_ref();
-        self.expected_turn.is_some()
-            && (original.is_some_and(|server| server.retiring)
-                || current.is_some_and(|server| server.retiring)
-                || original.map(|server| &server.version) != current.map(|server| &server.version))
+        codex_input_dispatch::submission::is_handoff_steer(
+            self.expected_turn.is_some(),
+            self.server_at_submission
+                .as_ref()
+                .map(|server| (server.retiring, &server.version)),
+            current.map(|server| (server.retiring, &server.version)),
+        )
     }
 }

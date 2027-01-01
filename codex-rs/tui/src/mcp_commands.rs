@@ -1,56 +1,22 @@
 //! [ag] Match composer mentions against the active server catalog before loading instructions.
 
 use crate::bottom_pane::MentionBinding;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use codex_app_server_protocol::McpCommand;
 use codex_app_server_protocol::McpCommandResolveParams;
+pub(crate) use codex_mcp_commands::mentions::command_label;
+pub(crate) use codex_mcp_commands::mentions::mentions;
 use std::collections::HashMap;
 
 pub(crate) fn label(command: &McpCommand) -> String {
     command_label(&command.server, &command.name)
 }
 
-pub(crate) fn command_label(server: &str, name: &str) -> String {
-    let segment = |name: &str| {
-        name.chars()
-            .map(|ch| {
-                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
-                    ch
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-    };
-    format!("{}:{}", segment(server), segment(name))
-}
-
-// Preserve the exact target across history recall, even when two entries share a display name.
 pub(crate) fn binding(command: &McpCommand) -> String {
-    let encode = |value: &str| URL_SAFE_NO_PAD.encode(value);
-    format!(
-        "mcp-command://{}/{}/{}",
-        encode(&command.server),
-        encode(&command.name),
-        command.skill_uri.as_deref().map(encode).unwrap_or_default()
+    codex_mcp_commands::mentions::binding(
+        &command.server,
+        &command.name,
+        command.skill_uri.as_deref(),
     )
-}
-
-pub(crate) fn mentions(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.match_indices('$').filter_map(move |(index, _)| {
-        if index != 0
-            && text[..index].ends_with(|ch: char| ch.is_alphanumeric() || ch == '_' || ch == '\\')
-        {
-            return None;
-        }
-        let rest = &text[index + 1..];
-        let end = rest
-            .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '-' | ':'))
-            .unwrap_or(rest.len());
-        let name = &rest[..end];
-        name.contains(':').then_some((name, &rest[end..]))
-    })
 }
 
 pub(crate) fn requests(

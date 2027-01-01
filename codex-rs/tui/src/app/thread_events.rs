@@ -15,6 +15,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
+mod replay_policy; // [ag] Compare live events with the saved transcript.
+
 #[derive(Debug, Clone)]
 pub(super) struct ThreadEventSnapshot {
     pub(super) session: Option<ThreadSessionState>,
@@ -259,34 +261,7 @@ impl ThreadEventStore {
 
     /// Ignore overlapping lifecycle events and retain pending questions for replay.
     pub(super) fn repeats_cloud_history(&self, notification: &mut ServerNotification) -> bool {
-        let saved = |id: &str| self.turns.iter().rev().find(|turn| turn.id == id);
-        // Rollout can truncate results. Only a terminal item for the same call
-        // supersedes both the queued start and the live completion.
-        let settled_mcp = |turn: &Turn, item_id: &str| {
-            turn.item_payloads().any(|item| {
-                matches!(item, ThreadItemPayload::McpToolCall { id, status, .. }
-                    if id == item_id && *status != McpToolCallStatus::InProgress)
-            })
-        };
-        match notification {
-            ServerNotification::TurnStarted(n) => saved(&n.turn.id).is_some(),
-            ServerNotification::TurnCompleted(n) => saved(&n.turn.id).is_some_and(|turn| {
-                turn.status != TurnStatus::InProgress && turn.status == n.turn.status
-            }),
-            ServerNotification::ItemStarted(n)
-                if matches!(n.item.payload, ThreadItemPayload::McpToolCall { .. }) =>
-            {
-                saved(&n.turn_id).is_some_and(|turn| settled_mcp(turn, n.item.id()))
-            }
-            ServerNotification::ItemCompleted(n) => saved(&n.turn_id).is_some_and(|turn| {
-                if matches!(n.item.payload, ThreadItemPayload::McpToolCall { .. }) {
-                    return settled_mcp(turn, n.item.id());
-                }
-                matches!(n.item.payload, ThreadItemPayload::UserMessage { .. })
-                    && turn.items.iter().any(|item| item.id() == n.item.id())
-            }),
-            _ => false,
-        }
+        replay_policy::repeats_history(&self.turns, notification)
     }
 
     pub(super) fn set_session(&mut self, session: ThreadSessionState, turns: Vec<Turn>) {
@@ -696,7 +671,11 @@ impl ThreadEventStore {
     /// begin. A new history page may be ahead of or behind that boundary.
     pub(super) fn can_resume_parked_turn(&mut self, session: &ThreadSessionState) -> bool {
         self.poll_cloud_turn();
-        !session.read_only_history && !self.buffer_truncated && self.active_turn_id().is_some()
+        codex_pane_policy::can_resume_parked_turn(
+            session.read_only_history,
+            self.buffer_truncated,
+            self.active_turn_id().is_some(),
+        )
     }
 
     pub(super) fn resume_parked_turn(

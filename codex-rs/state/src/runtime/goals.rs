@@ -1,3 +1,6 @@
+mod policy; // [ag]
+use policy::status_after_budget_limit;
+
 use super::*;
 use crate::model::ThreadGoalRow;
 use crate::sqlite::SqlitePoolWriteExt;
@@ -618,20 +621,6 @@ RETURNING
 
 fn thread_goal_from_row(row: &sqlx::sqlite::SqliteRow) -> anyhow::Result<crate::ThreadGoal> {
     ThreadGoalRow::try_from_row(row).and_then(crate::ThreadGoal::try_from)
-}
-
-fn status_after_budget_limit(
-    status: crate::ThreadGoalStatus,
-    tokens_used: i64,
-    token_budget: Option<i64>,
-) -> crate::ThreadGoalStatus {
-    if status == crate::ThreadGoalStatus::Active
-        && token_budget.is_some_and(|budget| tokens_used >= budget)
-    {
-        crate::ThreadGoalStatus::BudgetLimited
-    } else {
-        status
-    }
 }
 
 #[cfg(test)]

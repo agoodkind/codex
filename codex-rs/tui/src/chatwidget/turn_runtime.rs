@@ -116,14 +116,16 @@ impl ChatWidget {
             self.turn_lifecycle.persistent_turn =
                 self.accepted_reasoning_effort() == Some(ReasoningEffortConfig::Persistent);
         }
-        let awaiting_start = self.input_queue.user_turn_pending_start
-            && !self.turn_lifecycle.is_running_or_admitted();
+        let pending_mode = codex_turn_stream::lifecycle::mode_at_start(
+            self.turn_lifecycle.fork.pending_mode,
+            self.input_queue.user_turn_pending_start,
+            self.turn_lifecycle.is_running_or_admitted(),
+        );
         self.input_queue.user_turn_pending_start = false;
         self.reset_safety_buffering_for_turn_start();
         self.turn_lifecycle.start(Instant::now());
         self.refresh_queue_hints(); // [ag] Follow-ups can steer the new turn.
-        if awaiting_start
-            && let Some(mode) = self.turn_lifecycle.fork.pending_mode
+        if let Some(mode) = pending_mode
             && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, mode)
         {
             self.set_collaboration_mask_from_user_action(mask);
@@ -179,11 +181,7 @@ impl ChatWidget {
         completion: Option<history_cell::FinalMessageSeparator>,
         from_replay: bool,
     ) {
-        if self.status_state.reasoning_resume_turn_id.is_some()
-            || self.transcript.reasoning.live().is_some()
-        {
-            self.on_agent_reasoning_final();
-        }
+        self.finish_pending_reasoning();
         self.input_queue.submit_pending_steers_after_interrupt = false;
         self.clear_interrupt_input(); // [ag] Completion can precede the interrupt.
         let sanitized_last_agent_message = last_agent_message.as_deref().map(|message| {
@@ -396,11 +394,7 @@ impl ChatWidget {
         self.flush_answer_and_plan_streams();
         self.flush_interrupt_activity();
         self.finish_pending_tools();
-        if self.status_state.reasoning_resume_turn_id.is_some()
-            || self.transcript.reasoning.live().is_some()
-        {
-            self.on_agent_reasoning_final();
-        }
+        self.finish_pending_reasoning();
         self.status_state.reasoning_item_id = None;
         self.status_state.reasoning_resume_turn_id = None;
         self.reasoning_header = None;

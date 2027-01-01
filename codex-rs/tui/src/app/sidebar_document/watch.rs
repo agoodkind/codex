@@ -25,6 +25,8 @@ use tokio::time::Instant;
 use tokio::time::timeout;
 use tokio::time::timeout_at;
 
+mod change; // [ag] Match changes to the watched file or symlink target.
+
 const FOLDER_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(in crate::app) struct Subscription {
@@ -59,14 +61,7 @@ impl Subscription {
         changed: &[codex_utils_absolute_path::AbsolutePathBuf],
     ) -> bool {
         let status = self.status.borrow();
-        let watched = match &*status {
-            Status::SymlinkTarget(id, target) if request == *id => target,
-            _ if request == self.request => path,
-            _ => return false,
-        };
-        changed
-            .iter()
-            .any(|p| watched.starts_with(&PathUri::from_abs_path(p)))
+        change::requires_refresh(&status, self.request, request, path, changed)
     }
 }
 

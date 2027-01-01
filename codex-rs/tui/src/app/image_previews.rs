@@ -20,8 +20,9 @@ use codex_image_preview::Effect;
 use codex_image_preview::Event;
 use codex_image_preview::Fullscreen;
 use codex_image_preview::Lightbox;
+use crossterm::event::KeyEventKind;
+use crossterm::event::MouseButton;
 use crossterm::event::MouseEventKind;
-use crossterm::event::{KeyCode, KeyEventKind, MouseButton};
 use ratatui::layout::Rect;
 use ratatui::widgets::Clear;
 use ratatui::widgets::Widget;
@@ -261,82 +262,39 @@ impl App {
         let position = tiles
             .iter()
             .position(|hit| viewer.draft_focus.as_ref() == Some(&hit.attachment));
-        let Some(index) = position else {
-            viewer.draft_focus = None;
-            if key.code == KeyCode::Up
-                && can_focus
-                && let Some(last) = tiles.last()
-            {
-                viewer.draft_focus = Some(last.attachment.clone());
-                return Some(Effect::Redraw);
+        use codex_image_preview::DraftNavigation;
+
+        match codex_image_preview::draft_navigation(&tiles, position, key.code, can_focus, |hit| {
+            viewer.state.is_expanded(hit)
+        }) {
+            DraftNavigation::Focus(next) => {
+                viewer.draft_focus = next.map(|index| tiles[index].attachment.clone());
+                Some(Effect::Redraw)
             }
-            return None;
-        };
-        let hit = &tiles[index];
-        let nearest_on_row = |up: bool| {
-            let row = if up {
-                tiles[..index]
-                    .iter()
-                    .rev()
-                    .find(|tile| tile.area.y < hit.area.y)
-            } else {
-                tiles[index + 1..]
-                    .iter()
-                    .find(|tile| tile.area.y > hit.area.y)
-            }?
-            .area
-            .y;
-            tiles
-                .iter()
-                .filter(|tile| tile.area.y == row)
-                .min_by_key(|tile| tile.area.x.abs_diff(hit.area.x))
-        };
-        let action = match key.code {
-            KeyCode::Left => {
-                viewer.draft_focus = Some(tiles[index.saturating_sub(1)].attachment.clone());
-                return Some(Effect::Redraw);
-            }
-            KeyCode::Right => {
-                viewer.draft_focus =
-                    Some(tiles[(index + 1).min(tiles.len() - 1)].attachment.clone());
-                return Some(Effect::Redraw);
-            }
-            KeyCode::Up | KeyCode::Down => {
-                let up = key.code == KeyCode::Up;
-                if let Some(next) = nearest_on_row(up) {
-                    viewer.draft_focus = Some(next.attachment.clone());
-                } else if !up {
+            DraftNavigation::Collapse(index) => {
+                if !viewer.state.collapse(&tiles[index]) {
                     viewer.draft_focus = None;
                 }
-                return Some(Effect::Redraw);
+                Some(Effect::Redraw)
             }
-            KeyCode::Esc => {
-                if !viewer.state.collapse(hit) {
-                    viewer.draft_focus = None;
+            DraftNavigation::Activate(index, action) => {
+                if key.kind == KeyEventKind::Press {
+                    Some(viewer.state.activate(
+                        Hit {
+                            action,
+                            ..tiles[index].clone()
+                        },
+                        None,
+                    ))
+                } else {
+                    Some(Effect::Consumed)
                 }
-                return Some(Effect::Redraw);
             }
-            KeyCode::Enter if viewer.state.is_expanded(hit) => Action::External,
-            KeyCode::Enter | KeyCode::Char('e') => Action::Toggle,
-            KeyCode::Char('f') => Action::Fullscreen,
-            KeyCode::Char('o') => Action::External,
-            KeyCode::Backspace | KeyCode::Delete | KeyCode::Char('r') => Action::Remove,
-            _ => {
+            DraftNavigation::Clear => {
                 viewer.draft_focus = None;
-                return None;
+                None
             }
-        };
-        Some(if key.kind == KeyEventKind::Press {
-            viewer.state.activate(
-                Hit {
-                    action,
-                    ..hit.clone()
-                },
-                None,
-            )
-        } else {
-            Effect::Consumed
-        })
+        }
     }
 
     pub(super) fn paint_attachment_controls(

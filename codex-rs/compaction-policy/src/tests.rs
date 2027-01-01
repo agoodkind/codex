@@ -158,3 +158,53 @@ fn ag_context_window_caps_retention_even_with_a_larger_total_limit() {
     );
     assert!(retention.fits(|| 100));
 }
+
+#[test]
+fn pending_input_waits_for_synchronous_admission() {
+    assert_eq!(
+        before_sampling(7, || true, false, || false),
+        CompactionFallback::BeforeInput(7),
+    );
+    assert_eq!(
+        before_sampling(7, || true, true, || true),
+        CompactionFallback::Foreground,
+    );
+    assert_eq!(
+        before_sampling(7, || true, false, || true),
+        CompactionFallback::Skip,
+    );
+}
+
+#[test]
+fn pending_input_after_compaction_still_obeys_the_full_window_limit() {
+    let policy = PendingInputPolicy::FullWindowAndScope { buffered_limit: 80 };
+    assert!(policy.reaches_limit(90, Some(200), 5, Some(70), 75, false));
+    assert!(!policy.reaches_limit(90, Some(200), 5, Some(70), 75, true));
+    assert!(policy.reaches_limit(125, Some(200), 5, Some(70), 75, true));
+}
+
+#[test]
+fn downshift_obeys_full_window_and_total_scope_boundaries() {
+    assert!(!requires_downshift(true, 200, 100, 75, Some(75)));
+    assert!(requires_downshift(true, 200, 100, 76, Some(75)));
+    assert!(!requires_downshift(true, 200, 100, 99, None));
+    assert!(requires_downshift(true, 200, 100, 100, None));
+    assert!(!requires_downshift(false, 200, 100, 100, None));
+    assert!(!requires_downshift(true, 100, 100, 100, None));
+}
+
+#[test]
+fn ag_window_limits_keep_buffered_and_full_thresholds_independent() {
+    let limits = WindowLimits::calculate(170, Some(200), 90, 45, Some(40), 10, 90);
+    assert_eq!(limits.full_context_window_limit, Some(180));
+    assert_eq!(limits.base_window_tokens_remaining, Some(0));
+    assert_eq!(limits.buffered_auto_compact_limit, Some(50));
+    assert!(!limits.token_limit_reached);
+    assert!(!limits.full_context_window_limit_reached);
+    assert!(limits.turn_end_compaction_threshold_reached);
+
+    let hard_limit = WindowLimits::calculate(180, Some(200), 90, 0, Some(40), 10, 0);
+    assert!(hard_limit.token_limit_reached);
+    assert!(hard_limit.full_context_window_limit_reached);
+    assert!(!hard_limit.turn_end_compaction_threshold_reached);
+}

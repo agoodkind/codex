@@ -105,14 +105,10 @@ pub(crate) struct McpThreadIdentity<'a> {
     pub(crate) disabled_plugin_ids: &'a [String],
 }
 
-enum OrderedMcpOverlay {
-    Set(Box<McpServerRegistration>),
-    Remove {
-        contributor_id: &'static str,
-        contribution_order: usize,
-        name: String,
-    },
-}
+mod preferences; // [ag]
+
+use preferences::OrderedMcpOverlay;
+use preferences::PluginPreference;
 
 #[derive(Clone)]
 pub struct McpManager {
@@ -379,26 +375,26 @@ impl McpManager {
                 mcp,
             } in contributor.selected_plugins(context, plugins_config).await
             {
-                let disabled_for_thread = enabled == PluginEnablement::DisabledForThread
-                    || legacy_thread_disables_plugin(context, plugins_config, &plugin_id);
-                let disabled_for_installation =
-                    enabled == PluginEnablement::DisabledForInstallation;
-                let excluded_by_plugin_id = explicitly_disabled_plugin_ids.contains(&plugin_id);
-                let excluded_by_caller = excluded_by_plugin_id
-                    || explicitly_disabled_plugin_ids
-                        .iter()
-                        .any(|id| id == identity.as_str());
+                let preference = PluginPreference::new(
+                    enabled,
+                    &plugin_id,
+                    identity.as_str(),
+                    explicitly_disabled_plugin_ids,
+                    || legacy_thread_disables_plugin(context, plugins_config, &plugin_id),
+                );
                 // Apps needs the connector mapping when the caller excludes this plugin ID.
-                if (disabled_for_thread || disabled_for_installation) && !excluded_by_plugin_id {
+                if preference.skip_registration() {
                     disabled_plugin_roots.push(selected_root_id);
-                    if disabled_for_thread && !thread_disabled_plugin_ids.contains(&plugin_id) {
+                    if preference.disabled_for_thread
+                        && !thread_disabled_plugin_ids.contains(&plugin_id)
+                    {
                         thread_disabled_plugin_ids.push(plugin_id);
                     }
                     continue;
                 }
                 let selection_order = plugin_selection_order;
                 plugin_selection_order += 1;
-                if !config.features.enabled(Feature::Plugins) || excluded_by_caller {
+                if !config.features.enabled(Feature::Plugins) || preference.excluded_by_caller {
                     disabled_plugin_roots.push(selected_root_id);
                     if !thread_disabled_plugin_ids.contains(&plugin_id) {
                         thread_disabled_plugin_ids.push(plugin_id.clone());
@@ -410,7 +406,7 @@ impl McpManager {
                     });
                 }
                 let contribution = mcp.await;
-                if !excluded_by_caller {
+                if !preference.excluded_by_caller {
                     for (name, server) in contribution.servers {
                         selected_plugin_registrations.push(
                             McpServerRegistration::from_selected_plugin(

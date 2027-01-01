@@ -71,7 +71,12 @@ impl ChatComposerHistory {
         entries: Option<Vec<(usize, String)>>,
         app_event_tx: &AppEventSender,
     ) -> HistoryEntryResponse {
-        if self.thread_id != Some(thread_id) || self.persistent_log_id != Some(log_id) {
+        if !codex_message_history::recall::current_thread(
+            self.thread_id,
+            thread_id,
+            self.persistent_log_id,
+            log_id,
+        ) {
             return HistoryEntryResponse::Ignored;
         }
         let direction = self.pending_recall.take();

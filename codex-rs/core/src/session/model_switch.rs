@@ -102,7 +102,8 @@ impl Session {
             },
         )
         .map_err(invalid)?;
-        let catalog = candidate.models_manager(self);
+        let owner = candidate.provider_owner(self);
+        let catalog = owner.catalog;
         let mut model_info = if model_changed {
             Arc::new(
                 selected
@@ -168,7 +169,7 @@ impl Session {
         );
         replacement.provider = Arc::clone(&candidate.provider);
         replacement.models_manager = Arc::clone(catalog);
-        replacement.model_client = Arc::new(candidate.model_client(self).clone());
+        replacement.model_client = Arc::new(owner.client.clone());
         Ok((replacement, restart))
     }
 
@@ -214,16 +215,18 @@ impl Session {
                 running.kind == TurnKind::Regular
                     && matches!(running.admission, TurnAdmission::Granted { .. })
             })
-            .filter(|running| Arc::ptr_eq(&running.turn_context, turn))
-            .filter(|_| !turn.generation.finishing.load(Ordering::Acquire))
+            .filter(|running| {
+                switching::validate_replacement_generation(
+                    Arc::ptr_eq(&running.turn_context, turn),
+                    turn.generation.finishing.load(Ordering::Acquire),
+                )
+            })
             .ok_or_else(|| invalid("This turn is no longer available for model changes."))?;
-        if !Arc::ptr_eq(current, &turn.next_step_settings())
-            || super::cyber_fallback::is_retrying(turn)
-        {
-            return Err(invalid(
-                "The turn settings changed. Select the model again.",
-            ));
-        }
+        switching::validate_replacement_settings(
+            Arc::ptr_eq(current, &turn.next_step_settings()),
+            || super::cyber_fallback::is_retrying(turn),
+        )
+        .map_err(invalid)?;
         let mut rejection = None;
         let commit = self
             .update_settings_if(updates, |_, updated| {

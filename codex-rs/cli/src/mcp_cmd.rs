@@ -625,6 +625,8 @@ async fn run_login(config: &Config, login_args: LoginArgs) -> Result<()> {
     Ok(())
 }
 
+mod logout; // [ag]
+
 async fn run_logout(config: &Config, logout_args: LogoutArgs) -> Result<()> {
     let mcp_manager = load_mcp_manager(config).await?;
     let mcp_servers = mcp_manager.configured_servers(config).await;
@@ -635,62 +637,54 @@ async fn run_logout(config: &Config, logout_args: LogoutArgs) -> Result<()> {
         .get(&name)
         .ok_or_else(|| anyhow!("No MCP server named '{name}' found in configuration."))?;
 
-    if config.mcp_oauth_credentials_store_mode == OAuthCredentialsStoreMode::Disabled {
-        println!(
-            "Skipped deleting OAuth credentials for '{name}' because local MCP OAuth storage is disabled."
-        );
-        return Ok(());
-    }
-
-    if matches!(server.auth, McpServerAuth::EmaAuth) {
-        #[cfg(target_os = "macos")]
-        if config.mcp_oauth_credentials_store_mode == OAuthCredentialsStoreMode::File {
-            bail!(
-                "Enterprise MCP logout requires Keychain. Set `mcp_oauth_credentials_store` to `keyring` or `auto`."
+    let url = match logout::target(server, config.mcp_oauth_credentials_store_mode)? {
+        logout::Target::Disabled => {
+            println!(
+                "Skipped deleting OAuth credentials for '{name}' because local MCP OAuth storage is disabled."
             );
+            return Ok(());
         }
-        let auth_manager =
-            AuthManager::shared_from_config(config, /*enable_codex_api_key_env*/ true).await?;
-        let auth = auth_manager.auth().await;
-        let scope = ema_auth_scope(auth.as_ref())
-            .context("Sign in to your Codex account before removing enterprise authorization")?;
-        // Cleanup must remain available even when this server is no longer eligible
-        // for EMA (for example, after disabling the feature or changing its transport).
-        let profile = config
-            .mcp_enterprise_managed_auth
-            .as_ref()
-            .context("EMA logout requires a trusted enterprise IdP profile")?;
-        let idp = &profile.idp;
-        let credential_name = idp.credential_name(&scope);
-        match delete_enterprise_oauth_tokens(
-            &credential_name,
-            &idp.issuer,
-            config.mcp_oauth_credentials_store_mode,
-            config.auth_keyring_backend_kind(),
-        )
-        .await
-        {
-            Ok(_) if cfg!(target_os = "macos") => {
-                println!("Signed out of enterprise MCP servers in agoodkind-codex.")
+        logout::Target::Enterprise => {
+            let auth_manager =
+                AuthManager::shared_from_config(config, /*enable_codex_api_key_env*/ true).await?;
+            let auth = auth_manager.auth().await;
+            let scope = ema_auth_scope(auth.as_ref()).context(
+                "Sign in to your Codex account before removing enterprise authorization",
+            )?;
+            // Cleanup must remain available even when this server is no longer eligible
+            // for EMA (for example, after disabling the feature or changing its transport).
+            let profile = config
+                .mcp_enterprise_managed_auth
+                .as_ref()
+                .context("EMA logout requires a trusted enterprise IdP profile")?;
+            let idp = &profile.idp;
+            let credential_name = idp.credential_name(&scope);
+            match delete_enterprise_oauth_tokens(
+                &credential_name,
+                &idp.issuer,
+                config.mcp_oauth_credentials_store_mode,
+                config.auth_keyring_backend_kind(),
+            )
+            .await
+            {
+                Ok(_) if cfg!(target_os = "macos") => {
+                    println!("Signed out of enterprise MCP servers in agoodkind-codex.")
+                }
+                Ok(true) => println!(
+                    "Removed the shared enterprise authorization used by EMA MCP servers (selected via '{name}')."
+                ),
+                Ok(false) => println!("No shared enterprise authorization is stored."),
+                Err(_) => return Err(anyhow!("failed to delete enterprise authorization")),
             }
-            Ok(true) => println!(
-                "Removed the shared enterprise authorization used by EMA MCP servers (selected via '{name}')."
-            ),
-            Ok(false) => println!("No shared enterprise authorization is stored."),
-            Err(_) => return Err(anyhow!("failed to delete enterprise authorization")),
+            return Ok(());
         }
-        return Ok(());
-    }
-
-    let url = match &server.transport {
-        McpServerTransportConfig::StreamableHttp { url, .. } => url.clone(),
-        _ => bail!("OAuth logout is only supported for streamable_http transports."),
+        logout::Target::Http(url) => url,
     };
     let credential_name = server.oauth_credential_name(&name);
 
     match delete_oauth_tokens(
         credential_name.as_ref(),
-        &url,
+        url,
         config.mcp_oauth_credentials_store_mode,
         config.auth_keyring_backend_kind(),
     )

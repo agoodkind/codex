@@ -953,15 +953,27 @@ impl App {
         let channel = self.ensure_thread_channel(thread_id);
         channel.mark_history_gap();
         if let Err(error) = result {
-            if matches!(
-                error.kind(),
-                io::ErrorKind::ConnectionAborted | io::ErrorKind::TimedOut
-            ) || matches!(
-                error.get_ref().and_then(|reason| reason.downcast_ref()),
-                Some(CloudHistoryCheck::PendingReply)
-            ) || (attempt.phase == ResumePhase::InstallInterruptedByNavigation
-                && error.kind() == io::ErrorKind::BrokenPipe)
-            {
+            use codex_reconnect_policy::CloudRecoveryFailure;
+
+            let failure = match error.kind() {
+                io::ErrorKind::ConnectionAborted | io::ErrorKind::TimedOut => {
+                    CloudRecoveryFailure::ConnectionInterrupted
+                }
+                io::ErrorKind::BrokenPipe
+                    if attempt.phase == ResumePhase::InstallInterruptedByNavigation =>
+                {
+                    CloudRecoveryFailure::InstallationInterrupted
+                }
+                _ if matches!(
+                    error.get_ref().and_then(|reason| reason.downcast_ref()),
+                    Some(CloudHistoryCheck::PendingReply)
+                ) =>
+                {
+                    CloudRecoveryFailure::ReplyPending
+                }
+                _ => CloudRecoveryFailure::Terminal,
+            };
+            if failure.can_retry() {
                 // The worker backs off before the next Attach. Keep the draft and queue paused.
                 self.start_cloud_resume(app_server);
             } else {
@@ -1115,12 +1127,13 @@ impl App {
         // A parked turn or an in-flight unsubscribe needs a live resume. A queued
         // release still has its subscription and may have no rollout to resume.
         let key = app_server.backend_id().thread(thread_id);
-        if !matches!(thread.status, codex_app_server_protocol::ThreadStatus::Idle)
-            || matches!(
+        if !codex_reconnect_policy::provisional::can_reuse(
+            matches!(thread.status, codex_app_server_protocol::ThreadStatus::Idle),
+            matches!(
                 self.threads.overview.pending_blank_releases.get(&key),
                 Some(agents_overview::BlankRelease::Unsubscribing(_))
-            )
-        {
+            ),
+        ) {
             return None;
         }
         if let Some(parked) = self.threads.parked_stores.get(&key)
@@ -1144,7 +1157,7 @@ impl App {
             let page =
                 app_server.thread_turns_page(thread_id, /*cursor*/ None, /*limit*/ 1);
             match self.wait_for_opening_task(tui, page).await {
-                Ok(page) => Some(page.data.is_empty() && page.next_cursor.is_none()),
+                Ok(page) => Some(codex_reconnect_policy::provisional::untouched_page(page.data.is_empty(), page.next_cursor.is_some())),
                 Err(error) if Self::can_fallback_from_include_turns_error(&error) => Some(true),
                 Err(error) if error.chain().any(|cause| matches!(
                     cause.downcast_ref::<TypedRequestError>(),

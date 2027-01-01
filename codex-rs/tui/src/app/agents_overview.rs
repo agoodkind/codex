@@ -122,18 +122,9 @@ pub(super) enum BlankRelease {
     Released,
 }
 
-pub(super) fn has_task_status(status: &Status) -> bool {
-    matches!(status, Status::Active { .. } | Status::SystemError)
-}
-
-pub(super) fn has_task_content(thread: &Thread) -> bool {
-    !thread.preview.trim().is_empty()
-        || !thread.name.as_deref().unwrap_or_default().trim().is_empty()
-        || !thread.turns.is_empty()
-        || thread.forked_from_id.is_some()
-        || thread.section.is_some()
-        || has_task_status(&thread.status)
-}
+mod visibility; // [ag]
+pub(super) use visibility::has_task_content;
+pub(super) use visibility::has_task_status;
 
 impl OverviewThreads {
     // Like CloudRows::next, keep the RPC across select! calls. Cancelling the entry
@@ -162,23 +153,6 @@ impl OverviewThreads {
             Poll::Pending
         })
         .await
-    }
-
-    // Loaded sessions also include other windows' empty editors.
-    pub(super) fn should_retain(&self, id: ThreadId, thread: &Thread) -> bool {
-        !is_overview_root(thread)
-            || has_task_content(thread)
-            || self.established_tasks.contains(&id)
-            || self.threads.contains_key(&id)
-            || self.blank_sessions.contains_key(&id)
-    }
-
-    pub(super) fn update_draft(&mut self, id: ThreadId, has_draft: bool) -> bool {
-        if has_draft && !self.established_tasks.contains(&id) {
-            self.draft_tasks.insert(id)
-        } else {
-            self.draft_tasks.remove(&id)
-        }
     }
 
     pub(super) fn listed(&self, id: ThreadId) -> Option<&Thread> {
@@ -1026,25 +1000,30 @@ impl App {
             };
             let overview = &self.threads.overview;
             let key = self.thread_view_key(thread_id);
-            let has_draft = if self.current_displayed_thread_id() == Some(thread_id) {
-                self.has_overview_draft()
+            let draft = if self.current_displayed_thread_id() == Some(thread_id) {
+                visibility::Draft::Current(self.has_overview_draft())
             } else {
                 let saved = self.threads.input_states.get(&key);
-                overview.draft_tasks.contains(&thread_id)
-                    || saved.is_some_and(ThreadInputState::has_unsent_input)
+                visibility::Draft::Saved(saved.is_some_and(ThreadInputState::has_unsent_input))
             };
-            let visible = has_task_content(root)
-                || overview.established_tasks.contains(&thread_id)
-                || pins
-                    .get(&key.backend_id)
-                    .is_some_and(|pins| pins.ids(self, key.backend_id).any(|id| *id == thread_id))
-                || has_draft
-                || voice_session == Some(&root.session_id)
-                || children.contains_key(&root.id)
-                || self.side_thread_for_parent(thread_id).is_some();
-            if !visible || overview.hidden_threads.contains(&thread_id) {
+            let has_voice = voice_session == Some(&root.session_id);
+            let Some(state) = overview.row_state(
+                thread_id,
+                root,
+                draft,
+                has_voice,
+                || {
+                    pins.get(&key.backend_id).is_some_and(|pins| {
+                        pins.ids(self, key.backend_id).any(|id| *id == thread_id)
+                    })
+                },
+                || {
+                    children.contains_key(&root.id)
+                        || self.side_thread_for_parent(thread_id).is_some()
+                },
+            ) else {
                 continue;
-            }
+            };
             let owner = self.backend_registry.owner(thread_id);
             let backend_id = owner.unwrap_or_else(|| self.selected_backend_id());
             rows.push(AgentsOverviewRow {
@@ -1057,25 +1036,15 @@ impl App {
                             && supports_pinning(root, self.backend_registry.is_cloud(*id))
                     })
                     .and_then(|id| pins.get(&id)?.target(thread_id)),
-                archived: self.threads.overview.archived_threads.contains(&thread_id)
-                    && self
-                        .threads
-                        .overview
-                        .search_matches
-                        .contains_key(&thread_id),
-                search_id: self
-                    .threads
-                    .overview
-                    .search_matches
-                    .contains_key(&thread_id)
-                    .then_some(self.agents_overview.search_id),
+                archived: state.archived,
+                search_id: state.search_match.then_some(self.agents_overview.search_id),
                 unread: self.threads.overview.unread.contains(&thread_id),
                 details: self.agents_overview_details(root, &children),
                 thread: root.clone(),
                 thread_id,
                 group,
                 is_current: self.root_thread_id() == Some(thread_id),
-                has_voice: voice_session == Some(&root.session_id),
+                has_voice,
             });
         }
 
@@ -1107,18 +1076,12 @@ impl App {
             }
             view.set_dot_rows(dots, self.overview_selected_index());
         }
-        for (rank, &id) in pins
-            .iter()
-            .flat_map(|(&owner, pins)| pins.ids(self, owner))
-            .enumerate()
-        {
-            view.pinned_thread_ranks.entry(id).or_insert(rank);
-        }
-        for (rank, id) in self.threads.overview.archived_pins.iter().enumerate() {
-            if self.threads.overview.archived_threads.contains(id) {
-                view.pinned_thread_ranks.insert(*id, rank);
-            }
-        }
+        view.pinned_thread_ranks = super::agents_overview_view::pin_ranks(
+            pins.iter()
+                .flat_map(|(&owner, pins)| pins.ids(self, owner).copied()),
+            &self.threads.overview.archived_pins,
+            &self.threads.overview.archived_threads,
+        );
         view.can_return_to_chat =
             self.pending_startup_thread_start || self.current_displayed_thread_id().is_some();
         view.can_return_to_chat &= !self.archive_blocks_chat();

@@ -11,6 +11,7 @@ use crate::update_loop::selected_release;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
+use codex_daemon_updates::handoff::install::SharedInstall;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
@@ -46,7 +47,8 @@ pub(crate) async fn delegate(
         return Ok(false);
     }
     let settings = daemon.load_settings().await?;
-    if manual || settings.auto_update_enabled {
+    let request = SharedInstall::request(manual, settings.auto_update_enabled);
+    if request.requires_running_daemon_or_updater() {
         let updater = crate::backend::pid_update_loop_backend(daemon.backend_paths(&settings));
         if daemon.running_backend(&settings).await?.is_none()
             && !updater.is_starting_or_running().await?
@@ -54,14 +56,14 @@ pub(crate) async fn delegate(
             return Ok(false);
         }
     }
-    if manual {
+    if request == SharedInstall::Manual {
         let output = manual_update::request(daemon).await?;
         ensure!(
             output.status != UpdateStatus::Unsupported,
             "{}",
             output.message
         );
-    } else if settings.auto_update_enabled
+    } else if request == SharedInstall::Scheduled
         && let Err(error) = notify(daemon, &settings).await
     {
         // The updater keeps its own schedule. The next terminal check asks again.

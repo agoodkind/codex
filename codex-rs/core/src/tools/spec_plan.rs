@@ -94,7 +94,6 @@ use codex_protocol::dynamic_tools::DynamicToolNamespaceTool;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
@@ -1040,30 +1039,25 @@ fn multi_agent_v2_enabled(turn_context: &TurnContext) -> bool {
 }
 
 fn model_allows_delegation(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {
-    turn_context.session_source.get_agent_path().is_none()
-        || model_info
-            .multi_agent_version
-            .is_some_and(MultiAgentVersion::uses_v2_runtime)
+    codex_tool_policy::delegation::model_allows_delegation(
+        turn_context.session_source.get_agent_path().is_some(),
+        model_info.multi_agent_version,
+    )
 }
 
 fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {
-    match turn_context.multi_agent_version {
-        MultiAgentVersion::Disabled => false,
-        MultiAgentVersion::V1 => !exceeds_thread_spawn_depth_limit(
-            next_thread_spawn_depth(&turn_context.session_source),
-            turn_context.config.agent_max_depth,
-        ),
-        MultiAgentVersion::V2 => {
-            !turn_context.config.multi_agent_v2.disable_native_tools
-                && model_allows_delegation(turn_context, model_info)
-        }
-        MultiAgentVersion::V3 => {
-            // Even workers without delegation support need to report results and stop themselves.
-            !turn_context.config.multi_agent_v2.disable_native_tools
-                && (turn_context.session_source.get_agent_path().is_none()
-                    || model_info.multi_agent_version != Some(MultiAgentVersion::Disabled))
-        }
-    }
+    codex_tool_policy::delegation::native_agent_tools(
+        turn_context.multi_agent_version,
+        turn_context.session_source.get_agent_path().is_some(),
+        model_info.multi_agent_version,
+        turn_context.config.multi_agent_v2.disable_native_tools,
+        || {
+            !exceeds_thread_spawn_depth_limit(
+                next_thread_spawn_depth(&turn_context.session_source),
+                turn_context.config.agent_max_depth,
+            )
+        },
+    )
 }
 
 pub(super) fn is_native_agent_tool(tool: &RegisteredTool, turn: &TurnContext) -> bool {
@@ -1255,10 +1249,11 @@ fn code_mode_tools<'a>(
 
         let tool_name = tool.runtime.tool_name();
         // Deferred third-party tools still need an exec route to be discoverable.
-        if is_excluded_from_code_mode(turn_context, &tool_name)
-            && !(code_mode_only_strict_3p_tools(turn_context, model_info)
-                && tool.runtime.is_third_party_tool())
-        {
+        if !codex_tool_policy::allows_nested_tool(
+            is_excluded_from_code_mode(turn_context, &tool_name),
+            || code_mode_only_strict_3p_tools(turn_context, model_info),
+            || tool.runtime.is_third_party_tool(),
+        ) {
             return None;
         }
 
@@ -1499,16 +1494,16 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
 
 // [ag] Apply the startup policy to both ordinary and coordinator tools.
 fn violates_sandbox_requirement(context: &CoreToolPlanContext<'_>) -> bool {
-    context.tool_policy.require_managed_sandbox
-        && (!matches!(
-            context.turn_context.permission_profile(),
-            PermissionProfile::Managed { .. }
-        ) || context.environments.turn_environments().any(|environment| {
-            !matches!(
-                environment.permission_profile(),
-                PermissionProfile::Managed { .. }
-            )
-        }))
+    codex_tool_policy::violates_sandbox_requirement(
+        context.tool_policy.require_managed_sandbox,
+        || context.turn_context.permission_profile(),
+        || {
+            context
+                .environments
+                .turn_environments()
+                .map(|environment| environment.permission_profile())
+        },
+    )
 }
 
 fn suppress_native_search(turn: &TurnContext, apps_enabled: bool) -> bool {

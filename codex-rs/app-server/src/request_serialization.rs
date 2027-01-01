@@ -17,6 +17,8 @@ use tracing::Instrument;
 use crate::connection_rpc_gate::ConnectionRpcGate;
 use crate::outgoing_message::ConnectionId;
 
+mod policy; // [ag]
+
 type BoxFutureUnit = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 static QUEUED_REQUESTS: Gauge = Gauge::new("app.requests.queued");
@@ -237,27 +239,11 @@ impl RequestSerializationQueues {
                 let Some(queue) = queues.get_mut(&key) else {
                     return;
                 };
-                match queue.requests.pop_front() {
-                    Some(request) => {
-                        let access = request.access;
-                        let mut requests = vec![request];
-                        if access == RequestSerializationAccess::SharedRead {
-                            while queue.requests.front().is_some_and(|request| {
-                                request.access == RequestSerializationAccess::SharedRead
-                            }) {
-                                let Some(request) = queue.requests.pop_front() else {
-                                    break;
-                                };
-                                requests.push(request);
-                            }
-                        }
-                        (requests, Arc::clone(&queue.changed))
-                    }
-                    None => {
-                        queues.remove(&key);
-                        return;
-                    }
-                }
+                let Some(requests) = policy::take_ready(&mut queue.requests) else {
+                    queues.remove(&key);
+                    return;
+                };
+                (requests, Arc::clone(&queue.changed))
             };
 
             if requests[0].access == RequestSerializationAccess::Exclusive {
@@ -286,14 +272,7 @@ impl RequestSerializationQueues {
                                 return;
                             };
                             let mut requests = Vec::new();
-                            while queue.requests.front().is_some_and(|request| {
-                                request.access == RequestSerializationAccess::SharedRead
-                            }) {
-                                let Some(request) = queue.requests.pop_front() else {
-                                    break;
-                                };
-                                requests.push(request);
-                            }
+                            policy::take_shared_reads(&mut queue.requests, &mut requests);
                             requests
                         };
 

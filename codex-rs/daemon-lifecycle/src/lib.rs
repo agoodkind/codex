@@ -1,5 +1,9 @@
 //! [ag] Decide which server owns the public socket and how an update ends.
 
+pub mod readiness; // [ag]
+pub mod shutdown; // [ag]
+pub mod updater; // [ag]
+
 #[cfg(test)]
 mod tests;
 
@@ -42,8 +46,20 @@ impl Role {
         Self::Public
     }
 
+    pub fn owns_public_socket(self) -> bool {
+        self == Self::Public
+    }
+
+    pub fn starts_remote_control(self) -> bool {
+        self != Self::Standby
+    }
+
+    pub fn manages_updates(self) -> bool {
+        self != Self::Unmanaged
+    }
+
     pub fn command(self, command: &str) -> Command {
-        if self == Self::Unmanaged {
+        if !self.manages_updates() {
             return Command::Ignore;
         }
         if command.starts_with("promote:") {
@@ -82,4 +98,8 @@ impl Completion {
         }
         Self::Resume
     }
+}
+
+pub fn same_process_observation<T: Eq>(before: &(bool, T), after: &(bool, T)) -> bool {
+    before == after
 }

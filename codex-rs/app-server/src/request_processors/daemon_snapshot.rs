@@ -16,22 +16,7 @@ use serde_json::json;
 pub(super) mod evidence;
 use tracing::warn;
 
-// [ag] A same-user control request reserves only this temporary session.
-// Keep it in memory long enough for launch and one rollback.
-pub(crate) struct TemporaryRestart {
-    ticket: uuid::Uuid,
-    pub(crate) until: tokio::time::Instant,
-}
-
-impl TemporaryRestart {
-    pub(crate) fn active(&self) -> bool {
-        tokio::time::Instant::now() < self.until
-    }
-
-    pub(super) fn active_ticket(&self) -> Option<uuid::Uuid> {
-        self.active().then_some(self.ticket)
-    }
-}
+pub(crate) type TemporaryRestart = codex_turn_recovery::snapshot::TemporaryRestart<uuid::Uuid>; // [ag]
 
 impl ThreadRequestProcessor {
     // [ag] A CLI restart cannot resume an unsaved chat after the last subscriber leaves.
@@ -60,10 +45,12 @@ impl ThreadRequestProcessor {
             if pending.contains_key(&id) {
                 return false;
             }
-            thread.thread_extension_data().insert(TemporaryRestart {
-                ticket,
-                until: tokio::time::Instant::now() + std::time::Duration::from_secs(300),
-            });
+            thread
+                .thread_extension_data()
+                .insert(TemporaryRestart::reserve(
+                    ticket,
+                    tokio::time::Instant::now().into_std(),
+                ));
             return true;
         }
         if let Err(error) = self
@@ -128,28 +115,25 @@ impl ThreadRequestProcessor {
             .persist_thread(id, PersistContext::Standard)
             .await?;
         drop(pending_unloads);
-        snapshot.loaded.insert(id.to_string());
         let upgrade = if let Some(update_id) = update_id {
             Some(self.upgrade_context(update_id, id, &thread, &config).await)
         } else {
             None
         };
-        if let Some((turn_id, options, environment)) = interrupted {
-            snapshot.interrupted.insert(
-                id.to_string(),
-                InterruptedTurn {
-                    turn_id,
-                    client_turn_id: options.client_turn_id,
-                    output_schema: options.final_output_json_schema,
-                    service_tier: options.service_tier,
-                    cyber_access_program: options.cyber_access_program,
-                    local_environment: Some((&environment).into()),
-                    upgrade,
-                },
-            );
-        } else if let Some(review) = upgrade {
-            snapshot.reviews.insert(id.to_string(), review);
-        }
+        codex_turn_recovery::snapshot::record(
+            snapshot,
+            id,
+            interrupted.map(|(turn_id, options, environment)| InterruptedTurn {
+                turn_id,
+                client_turn_id: options.client_turn_id,
+                output_schema: options.final_output_json_schema,
+                service_tier: options.service_tier,
+                cyber_access_program: options.cyber_access_program,
+                local_environment: Some((&environment).into()),
+                upgrade: None,
+            }),
+            upgrade,
+        );
         Ok(Some(thread.agent_tree_id()))
     }
 

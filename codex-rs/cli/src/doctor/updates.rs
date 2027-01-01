@@ -151,12 +151,10 @@ async fn fork_updates_check(config: &Config) -> DoctorCheck {
     DoctorCheck::new("updates.status", "updates", status, "fork release check").details(details)
 }
 
+mod versions; // [ag]
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn fork_update_status(latest: &str, running: &str) -> Option<bool> {
-    let target = codex_build_info::fork_version(latest)?;
-    let current = codex_build_info::release_version(running)?;
-    Some(target > current)
-}
+use versions::fork_update_status;
+use versions::is_newer;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) async fn append_desktop_update(
@@ -535,21 +533,6 @@ where
     .map_err(|_| "version request timed out".to_string())?
 }
 
-fn is_newer(latest: &str, current: &str) -> Option<bool> {
-    match (parse_version(latest), parse_version(current)) {
-        (Some(latest), Some(current)) => Some(latest > current),
-        (Some(_), None) | (None, Some(_)) | (None, None) => None,
-    }
-}
-
-fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = value.trim().split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    Some((major, minor, patch))
-}
-
 #[derive(Deserialize)]
 struct VersionInfo {
     latest_version: String,
@@ -741,14 +724,6 @@ mod tests {
         )
         .expect("staged app metadata should be created");
     }
-
-    #[test]
-    fn is_newer_compares_plain_semver() {
-        assert_eq!(is_newer("1.2.4", "1.2.3"), Some(true));
-        assert_eq!(is_newer("1.2.3", "1.2.4"), Some(false));
-        assert_eq!(is_newer("1.2.3-beta.1", "1.2.2"), None);
-    }
-
     #[test]
     fn update_action_labels_install_contexts() {
         assert_eq!(

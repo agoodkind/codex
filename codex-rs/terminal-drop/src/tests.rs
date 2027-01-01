@@ -111,17 +111,3 @@ fn ag_terminal_read_failures_discard_the_transfer_without_acknowledgement() -> i
     assert!(out.is_empty());
     Ok(())
 }
-
-#[test]
-fn ag_local_file_lists_reject_remote_paths_and_charge_the_larger_copy() -> anyhow::Result<()> {
-    let files = local_files("# ignored\r\nhttps://example.org/a\r\nfile://example.org/b")
-        .collect::<Vec<_>>();
-    assert_eq!(files.len(), 2);
-    assert!(files.iter().all(Result::is_err));
-    let mut budget = FileBudget::new(10);
-    budget.record(2, 6)?;
-    assert!(budget.check(5).is_err());
-    budget.record(4, 2)?;
-    assert!(budget.record(0, 1).is_err());
-    Ok(())
-}

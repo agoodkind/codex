@@ -140,3 +140,95 @@ impl ForkStatus {
         emit(Span::styled(remaining.to_owned(), message.style), None);
     }
 }
+
+pub struct FooterLayout {
+    pub activity_before_previews: bool,
+    pub approvals_before_input: bool,
+    pub activity_before_composer: bool,
+    pub move_command_popup_above_composer: bool,
+    pub separator_flex: i32,
+    pub content_flex: i32,
+}
+
+impl FooterLayout {
+    pub fn resolve(
+        activity: bool,
+        approvals: bool,
+        outgoing: bool,
+        question_preview: bool,
+        question_editor: bool,
+        composer_gap_needs_separator: Option<bool>,
+        inline_banner: bool,
+    ) -> Self {
+        let pending_input =
+            outgoing || (question_preview && composer_gap_needs_separator.is_none());
+        let inline_previews = approvals || outgoing || question_preview;
+        Self {
+            activity_before_previews: activity && (approvals || pending_input),
+            approvals_before_input: approvals && pending_input,
+            activity_before_composer: !inline_previews
+                && activity
+                && composer_gap_needs_separator.unwrap_or(true)
+                && !question_editor,
+            move_command_popup_above_composer: activity || inline_previews || inline_banner,
+            separator_flex: i32::from(question_preview),
+            content_flex: i32::from(!question_preview),
+        }
+    }
+}
+
+pub mod usage;
+
+pub fn tab_titles(updates: bool, providers: bool) -> Vec<&'static str> {
+    let mut titles = vec!["Overview", "Configuration", "Session"];
+    if updates {
+        titles.push("Updates");
+    }
+    if providers {
+        titles.push("Providers");
+    }
+    titles
+}
+
+pub fn account_label(email: Option<&str>, plan: Option<&str>) -> String {
+    match (email, plan) {
+        (Some(email), Some(plan)) => format!("{email} ({plan})"),
+        (Some(label), None) | (None, Some(label)) => label.to_owned(),
+        (None, None) => "ChatGPT".to_owned(),
+    }
+}
+
+pub fn session_header_indent(width: usize) -> &'static str {
+    if width > 5 { "     " } else { "" }
+}
+
+pub enum SessionHeaderUpdate {
+    Hidden,
+    Restart,
+    Release,
+}
+
+pub fn session_header_update(
+    server_updating: bool,
+    restart_notice: bool,
+    release_status_available: bool,
+) -> SessionHeaderUpdate {
+    if server_updating || !release_status_available {
+        SessionHeaderUpdate::Hidden
+    } else if restart_notice {
+        SessionHeaderUpdate::Restart
+    } else {
+        SessionHeaderUpdate::Release
+    }
+}
+
+pub fn connected_server_version(
+    connection_present: bool,
+    active_version: Option<&str>,
+) -> Option<String> {
+    if connection_present {
+        active_version.map(|version| format!("v{version}"))
+    } else {
+        None
+    }
+}

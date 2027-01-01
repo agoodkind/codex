@@ -182,55 +182,15 @@ fn verify_config(cli: &Path, version: &str) -> Result<()> {
     check_config(cli, version, home.as_path(), home.as_path())
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod macos_verification; // [ag]
+
 pub fn executable_version(path: &Path) -> Result<String> {
     codex_daemon_updates::executable_version(path, crate::FORK_TARGET)
 }
 
-// [ag] A file can fail to meet its signing requirement if macOS has not
-// cached its notarization ticket.
-#[cfg(any(target_os = "macos", test))]
-fn verify_with_ticket(
-    mut meets_requirement: impl FnMut() -> Result<bool>,
-    lookup: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    if !meets_requirement()? {
-        lookup()?;
-        ensure!(
-            meets_requirement()?,
-            "macOS rejected the signing requirement after the notarization check"
-        );
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn check_notarization(path: &Path) -> Result<()> {
-    let output = std::process::Command::new("/usr/bin/codesign")
-        .args([
-            "--verify",
-            "--strict",
-            "--all-architectures",
-            "--check-notarization",
-        ])
-        .arg(path)
-        .output()
-        .context("Cannot run /usr/bin/codesign")?;
-    ensure!(
-        output.status.success(),
-        "codesign could not verify notarization ({}): {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 pub fn verify(check: Check<'_>) -> Result<()> {
-    use core_foundation::url::CFURL;
-    use security_framework::os::macos::code_signing::Flags;
-    use security_framework::os::macos::code_signing::SecRequirement;
-    use security_framework::os::macos::code_signing::SecStaticCode;
-
     match check {
         Check::DiskImage(image, copy) => disk_image::assess_and_mount(image, copy)?,
         Check::Version(cli, expected) => {
@@ -240,32 +200,7 @@ pub fn verify(check: Check<'_>) -> Result<()> {
             );
         }
         Check::Config(cli, version) => verify_config(cli, version)?,
-        Check::Signature(path, signer) => {
-            let url = CFURL::from_path(path, false).context("Invalid code path")?;
-            let requirement = signer
-                .requirement(option_env!("CODEX_FORK_TEAM_ID"))?
-                .parse::<SecRequirement>()?;
-            let flags = Flags::STRICT_VALIDATE | Flags::CHECK_ALL_ARCHITECTURES;
-            verify_with_ticket(
-                || {
-                    // Apple's CSCommon.h defines errSecCSReqFailed.
-                    const ERR_SEC_CS_REQ_FAILED: i32 = -67050;
-                    let code = SecStaticCode::from_path(&url, Flags::NONE)?;
-                    match code.check_validity(flags, &requirement) {
-                        Ok(()) => Ok(true),
-                        Err(error) if error.code() == ERR_SEC_CS_REQ_FAILED => Ok(false),
-                        Err(error) => Err(error.into()),
-                    }
-                },
-                || check_notarization(path),
-            )
-            .with_context(|| {
-                format!(
-                    "Signature or notarization check failed for {}",
-                    path.display()
-                )
-            })?;
-        }
+        Check::Signature(path, signer) => macos_verification::verify(path, signer)?,
     }
     Ok(())
 }
@@ -547,46 +482,5 @@ mod tests {
                 .contains("Missing bin/codex-exec-server")
         );
         Ok(())
-    }
-
-    #[test]
-    fn ag_verifies_uncached_notarization_once() -> Result<()> {
-        let mut checks = 0;
-        let mut lookups = 0;
-        verify_with_ticket(
-            || {
-                checks += 1;
-                Ok(checks == 2)
-            },
-            || {
-                lookups += 1;
-                Ok(())
-            },
-        )?;
-        assert_eq!((checks, lookups), (2, 1));
-        verify_with_ticket(|| Ok(true), || panic!("Ticket already available"))?;
-        Ok(())
-    }
-
-    #[test]
-    fn ag_rejects_failed_notarization_and_invalid_signatures() {
-        let mut checks = 0;
-        let result = verify_with_ticket(
-            || {
-                checks += 1;
-                Ok(false)
-            },
-            || anyhow::bail!("Ticket lookup failed"),
-        );
-        assert!(result.is_err());
-        assert_eq!(checks, 1);
-        assert!(verify_with_ticket(|| Ok(false), || Ok(())).is_err());
-        assert!(
-            verify_with_ticket(
-                || anyhow::bail!("Damaged signature"),
-                || panic!("Cannot repair a damaged signature with a ticket"),
-            )
-            .is_err()
-        );
     }
 }

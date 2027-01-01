@@ -44,3 +44,50 @@ fn ag_missing_provider_requires_repair_without_selecting_another_account() {
     };
     assert!(matches!(action.as_ref(),Action::Apply(_,pair) if pair==&second));
 }
+
+#[test]
+fn ag_permission_edits_preserve_pairs_and_invalid_edits_leave_the_list_intact()
+-> color_eyre::Result<()> {
+    let target = Target {
+        provider: "work".into(),
+        model: "main".into(),
+    };
+    let mut draft = Draft {
+        index: None,
+        enter: None,
+        coordinator: target.clone(),
+        subagent: None,
+    };
+    let mut config = Delegation::default();
+    assert!(draft.clone().save(&config).is_err());
+    draft.subagent = Some(target.clone());
+    let (edit, pair) = draft.clone().save(&config)?;
+    edit.apply(&mut config);
+    let access = codex_protocol::delegation::CoordinationLevel::Review.suggested();
+    Edit::Access(access).apply(&mut config);
+    draft.index = Some(1);
+    assert!(draft.save(&config).is_err());
+    assert!(Edit::reorder(&config, 0, Some(1)).is_err());
+    assert_eq!(config.access, access);
+    assert_eq!(config.pairs, [pair.clone()]);
+    let previous = select_pair(
+        pair.clone(),
+        target.clone(),
+        Some(ReasoningEffort::High),
+        ModeKind::Default,
+        None,
+    );
+    let next = select_pair(
+        pair,
+        Target {
+            provider: "other".into(),
+            model: "next".into(),
+        },
+        None,
+        ModeKind::Delegation,
+        Some(&previous),
+    );
+    assert_eq!(next.previous, target);
+    assert_eq!(next.effort, Some(ReasoningEffort::High));
+    Ok(())
+}

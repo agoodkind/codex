@@ -26,10 +26,11 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::StreamErrorEvent;
 use codex_protocol::protocol::WarningEvent;
 use http::StatusCode;
+
 use tokio::time::Instant;
 use tracing::warn;
 
-const LONG_RETRY_WAIT: Duration = Duration::from_secs(10);
+mod policy; // [ag]
 const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
 const MAX_POST_TURN_REMOTE_COMPACTION_RETRIES: u64 = 2;
@@ -147,15 +148,16 @@ pub(crate) async fn handle_response_stream_error(
     let retry_after = err.retry_after();
 
     let post_turn = matches!(phase, Some(CompactionPhase::PostTurn));
-    if turn_context
-        .config
-        .features
-        .enabled(Feature::UnboundedConnectionRetries)
-        && !post_turn
-        && matches!(err.details(), CodexErrorDetails::ConnectionFailed(_))
-        && !turn_context.session_source.is_internal()
-        && !turn_context.provider.info().is_amazon_bedrock()
-    {
+    if policy::unbounded_connection_retries(
+        turn_context
+            .config
+            .features
+            .enabled(Feature::UnboundedConnectionRetries),
+        post_turn,
+        &err,
+        || turn_context.session_source.is_internal(),
+        || turn_context.provider.info().is_amazon_bedrock(),
+    ) {
         let retry_delay = retry_state.connection_retry_delay;
         warn!(
             turn_id = %turn_context.sub_id,
@@ -204,12 +206,14 @@ pub(crate) async fn handle_response_stream_error(
         retry_state.retries = retry_count;
         log_retry(request, turn_context, &err, retry_count, max_retries, delay);
 
-        // Keep quick reconnects quiet. Explain long server-directed waits before sleeping.
-        let first_websocket_retry =
-            retry_count == 1 && turn_context.model_client.responses_websocket_enabled();
-        let long_first_wait =
-            first_websocket_retry && should_report_first_websocket_retry(&err, delay);
-        if long_first_wait && matches!(err.details(), CodexErrorDetails::ServerOverloaded) {
+        let notice = policy::notice(
+            &err,
+            delay,
+            retry_count,
+            || turn_context.model_client.responses_websocket_enabled(),
+            cfg!(debug_assertions),
+        );
+        if notice == policy::Notice::TypedOverload {
             // The normal disconnect notice retains HTTP 429, but loses typed overloads.
             sess.send_event(
                 turn_context,
@@ -220,7 +224,7 @@ pub(crate) async fn handle_response_stream_error(
                 }),
             )
             .await;
-        } else if !first_websocket_retry || long_first_wait || cfg!(debug_assertions) {
+        } else if notice == policy::Notice::Reconnect {
             sess.notify_stream_error(
                 turn_context,
                 format!("Reconnecting... {retry_count}/{max_retries}"),
@@ -244,16 +248,6 @@ pub(crate) async fn handle_response_stream_error(
             retry_at: retry_after.map(RetryAfter::deadline),
         });
     Err(err)
-}
-
-fn should_report_first_websocket_retry(err: &CodexErr, delay: Duration) -> bool {
-    err.retry_after().is_some()
-        && delay >= LONG_RETRY_WAIT
-        && match err.details() {
-            CodexErrorDetails::ServerOverloaded => true,
-            CodexErrorDetails::RetryLimit(limit) => limit.status == StatusCode::TOO_MANY_REQUESTS,
-            _ => false,
-        }
 }
 
 fn log_retry(

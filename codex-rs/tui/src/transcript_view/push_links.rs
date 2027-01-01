@@ -145,10 +145,8 @@ impl Links {
             });
             None
         });
-        result.as_ref().filter(|review| {
-            push.known
-                .as_ref()
-                .is_none_or(|known| known.url == review.url && known.title.is_empty())
-        })
+        result
+            .as_ref()
+            .filter(|review| review.supplements(push.known.as_ref()))
     }
 }

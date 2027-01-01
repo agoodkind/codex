@@ -67,17 +67,39 @@ pub(crate) struct ProxyConfig {
     attribution: Option<ToolCallAttribution>,
 }
 
-impl ProxyConfig {
-    fn from_env(state: &NetworkProxyState) -> Self {
-        if let Some(proxy) = state
-            .turn_proxy
+/// New connections read a complete launch snapshot. Existing callers keep their clone.
+#[derive(Default)]
+pub(crate) struct LaunchProxy(std::sync::RwLock<Option<ProxyConfig>>);
+
+impl LaunchProxy {
+    pub(crate) fn publish(
+        &self,
+        state: &NetworkProxyState,
+        environment: &codex_launch_environment::EnvironmentSnapshot,
+    ) {
+        let proxy = ProxyConfig::from_vars(state, |key| environment.vars().get(key).cloned());
+        *self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(proxy);
+    }
+
+    fn snapshot(&self, state: &NetworkProxyState) -> ProxyConfig {
+        if let Some(proxy) = self
+            .0
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
             return proxy.clone();
         }
-        Self::from_vars(state, |name| codex_launch_environment::var(name).ok())
+        ProxyConfig::from_vars(state, |name| codex_launch_environment::var(name).ok())
+    }
+}
+
+impl ProxyConfig {
+    fn from_env(state: &NetworkProxyState) -> Self {
+        state.turn_proxy.snapshot(state)
     }
 
     pub(crate) fn from_vars(

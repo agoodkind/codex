@@ -213,3 +213,22 @@ async fn inventory_retries_slow_pins_and_rechecks_cached_rows() {
     }
     assert_eq!(device.ids, [slow, cached]);
 }
+
+#[test]
+fn ag_refresh_prioritizes_unknown_pins_and_deduplicates_saved_ids() {
+    let [known, new, listed] = std::array::from_fn(|_| ThreadId::new());
+    let mut checks = HashMap::new();
+    let now = Instant::now().into_std();
+    let ids = [known, new, new, listed];
+    let batch = policy::lookups(
+        &mut checks,
+        &ids,
+        &HashSet::from([known]),
+        |id| *id == listed,
+        true,
+        now,
+    );
+    assert_eq!(batch, [new, known]);
+    assert_eq!(checks[&listed], policy::next_check(now, true));
+    assert!(policy::next_check(now, false) < checks[&listed]);
+}

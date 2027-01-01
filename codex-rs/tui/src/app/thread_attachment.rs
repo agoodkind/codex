@@ -9,6 +9,7 @@ use crate::backend_id::ThreadKey;
 use crate::chatwidget::ReadOnlyThread;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadStatus;
+use codex_reconnect_policy::provisional;
 use futures::future::BoxFuture;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,8 +127,11 @@ impl Incoming {
         channel: Option<&ThreadEventChannel>,
         owner: BackendId,
     ) -> bool {
-        channel
-            .is_some_and(|channel| channel.backend_id == Some(owner) && self.uses_channel(channel))
+        channel.is_some_and(|channel| {
+            codex_pane_policy::owns_attachment(owner, channel.backend_id, || {
+                self.uses_channel(channel)
+            })
+        })
     }
 
     /// Drop our provisional channel and return the release for an unclaimed live subscription.
@@ -143,32 +147,30 @@ impl Incoming {
             target.backend_id,
         );
         self.store.lock().await.attachment_prefix = None;
-        let claimed = app
+        let channel = app
             .threads
             .thread_event_channels
             .get(&child)
-            .is_some_and(|channel| {
-                channel
+            .map(|channel| provisional::Channel {
+                compatible_owner: channel
                     .backend_id
-                    .is_none_or(|owner| owner == target.backend_id)
-                    && (!self.uses_channel(channel)
-                        || app.active_thread_id() == Some(child)
-                        || (channel.attachment() == ThreadEventAttachment::Live
-                            && (!self.created_channel
-                                || app.threads.side_threads.contains_key(&child))))
+                    .is_none_or(|owner| owner == target.backend_id),
+                original_store: self.uses_channel(channel),
+                active: app.active_thread_id() == Some(child),
+                live: channel.attachment() == ThreadEventAttachment::Live,
             });
-        let release = subscribed
-            && !claimed
-            && !app
-                .threads
+        let cleanup = provisional::cleanup(
+            channel,
+            same_channel,
+            self.created_channel,
+            app.threads.side_threads.contains_key(&child),
+            subscribed,
+            app.threads
                 .overview
                 .dispatched_requests
-                .contains_key(&child);
-        if same_channel
-            && self.created_channel
-            && !claimed
-            && !app.threads.side_threads.contains_key(&child)
-        {
+                .contains_key(&child),
+        );
+        if cleanup.discard_buffer {
             // A later resume can replay the same still-pending approval after we give up this buffer.
             for request in self.store.lock().await.pending_replay_requests() {
                 app.threads
@@ -177,7 +179,7 @@ impl Incoming {
             }
             app.threads.thread_event_channels.remove(&child);
         }
-        if !release {
+        if !cleanup.unsubscribe {
             return None;
         }
         Some(Box::pin(async move {

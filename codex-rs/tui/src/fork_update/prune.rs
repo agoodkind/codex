@@ -163,8 +163,11 @@ pub(super) fn obsolete(
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
         if let Some((path, version, revision)) = package(&entry)?
-            && path != selected
-            && (version, revision) < current
+            && codex_release_policy::obsolete_package(
+                path == selected,
+                &(version, revision),
+                &current,
+            )
         {
             candidates.push((entry.path(), path));
         }

@@ -38,3 +38,25 @@ fn ag_title_limits_count_characters_and_keep_whole_words() {
         assert!(validate(invalid.into(), 36).is_none());
     }
 }
+
+#[test]
+fn ag_rename_rejects_stale_chats_and_requires_model_access() {
+    use crate::RenameReadiness;
+
+    assert!(matches!(
+        crate::rename_readiness(false, true, false),
+        RenameReadiness::Stale
+    ));
+    assert!(matches!(
+        crate::rename_readiness(true, false, true),
+        RenameReadiness::WaitingForWorkspace
+    ));
+    assert!(matches!(
+        crate::rename_readiness(true, false, false),
+        RenameReadiness::ProviderUnavailable
+    ));
+    assert!(matches!(
+        crate::rename_readiness(true, true, false),
+        RenameReadiness::Ready
+    ));
+}

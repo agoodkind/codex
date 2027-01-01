@@ -55,11 +55,12 @@ impl ChatWidget {
             self.cancel_startup_submission();
             return;
         }
-        if had_draft
-            && pending_draft.is_none()
-            && std::mem::take(pending_submission)
-            && !destination_has_content
-        {
+        if codex_input_dispatch::submission::confirm_restored_draft(
+            had_draft,
+            pending_draft.is_some(),
+            pending_submission,
+            destination_has_content,
+        ) {
             self.input_queue.startup_submission = Some(StartupSubmission {
                 draft: self.bottom_pane.composer_draft_snapshot(),
                 target: SubmissionTarget::Startup,
@@ -67,14 +68,21 @@ impl ChatWidget {
             self.show_startup_submission_hint();
         }
         let task = self.has_cloud_task_submission();
-        let waiting = self.cloud_connection_pending() || (task && self.thread_stream_disconnected);
-        let blocked = !waiting && (self.read_only_history || self.is_read_only_view());
-        if task && (self.cloud_task_login.strong_count() == 0 || blocked) {
-            self.cancel_startup_submission();
-            return;
-        }
-        if waiting {
-            return;
+        use codex_input_dispatch::submission::TaskStartup;
+
+        match codex_input_dispatch::submission::task_startup(
+            task,
+            self.cloud_connection_pending(),
+            self.thread_stream_disconnected,
+            self.cloud_task_login.strong_count() != 0,
+            || self.read_only_history || self.is_read_only_view(),
+        ) {
+            TaskStartup::Cancel => {
+                self.cancel_startup_submission();
+                return;
+            }
+            TaskStartup::Wait => return,
+            TaskStartup::Proceed => {}
         }
         if let Some(pending) = &self.input_queue.startup_submission {
             match pending.target {

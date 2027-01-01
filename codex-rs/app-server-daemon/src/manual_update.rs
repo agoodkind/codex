@@ -2,6 +2,7 @@
 
 use anyhow::Context;
 use anyhow::Result;
+use codex_daemon_lifecycle::updater;
 use codex_uds::UnixStream;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
@@ -27,7 +28,7 @@ pub(super) const MAX_RESPONSE_BYTES: u64 = 16 * 1024;
 
 pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
     let socket_path = daemon.manual_update_socket_path();
-    let mut replacement_deadline = None;
+    let mut replacement_deadline: Option<tokio::time::Instant> = None;
     'request: loop {
         let mut connection = if let Some(deadline) = replacement_deadline {
             loop {
@@ -37,7 +38,9 @@ pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
                 // A one-shot updater may exit after accepting the connection but
                 // before reading our request. Give a successor time to appear,
                 // then return to the normal startup path if none owns the PID.
-                if tokio::time::Instant::now() + Duration::from_secs(29) >= deadline {
+                if updater::check_replacement_owner(
+                    deadline.saturating_duration_since(tokio::time::Instant::now()),
+                ) {
                     let settings = daemon.load_settings().await?;
                     if !crate::backend::pid_update_loop_backend(daemon.backend_paths(&settings))
                         .is_starting_or_running()
@@ -51,7 +54,7 @@ pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
                     tokio::time::Instant::now() < deadline,
                     "timed out waiting for the replacement daemon updater"
                 );
-                sleep(Duration::from_millis(50)).await;
+                sleep(updater::SOCKET_POLL).await;
             }
         } else {
             match UnixStream::connect(&socket_path).await {
@@ -84,7 +87,7 @@ pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
                             restore_release,
                         );
                         worker.start().await?;
-                        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+                        let deadline = tokio::time::Instant::now() + updater::SOCKET_TIMEOUT;
                         loop {
                             if let Ok(connection) = UnixStream::connect(&socket_path).await {
                                 break connection;
@@ -93,7 +96,7 @@ pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
                                 tokio::time::Instant::now() < deadline,
                                 "timed out waiting for the daemon updater to accept a manual request"
                             );
-                            sleep(Duration::from_millis(50)).await;
+                            sleep(updater::SOCKET_POLL).await;
                         }
                     }
                 }
@@ -119,12 +122,12 @@ pub(crate) async fn request(daemon: &Daemon) -> Result<UpdateOutput> {
                 transport?;
             }
             let deadline = replacement_deadline
-                .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(30));
+                .get_or_insert_with(|| tokio::time::Instant::now() + updater::SOCKET_TIMEOUT);
             anyhow::ensure!(
                 tokio::time::Instant::now() < *deadline,
                 "daemon updater disconnected before responding"
             );
-            sleep(Duration::from_millis(50)).await;
+            sleep(updater::SOCKET_POLL).await;
             continue;
         }
         transport?;
@@ -280,9 +283,8 @@ async fn run_observed(
     daemon: &Daemon,
     cancellation: impl Future<Output = Option<()>>,
     trigger: UpdateTrigger<'_>,
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))] attempt: &mut Option<
-        super::check::Attempt,
-    >,
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    attempt: &mut Option<super::check::Attempt>,
 ) -> Result<UpdateOutput> {
     let settings = daemon.load_settings().await?;
     let managed_running = daemon.running_backend_instance(&settings).await?.is_some();

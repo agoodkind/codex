@@ -13,11 +13,14 @@ use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
+use codex_offline_input::Persistence;
 use codex_protocol::ThreadId;
 use std::io;
 use std::path::PathBuf;
 use tokio::sync::watch;
 use uuid::Uuid;
+
+mod persistence; // [ag] Select durable queue records and omit transient editor state.
 
 type Store = codex_offline_input::Store<RestartInput>;
 type Verification = watch::Receiver<WorkspaceCheck>;
@@ -165,7 +168,7 @@ impl ChatWidget {
         if self.fork.offline.failed {
             return wait;
         }
-        if (!ready || self.fork.offline.store.is_some() || became_ready)
+        if codex_offline_input::should_write(ready, self.fork.offline.store.is_some(), became_ready)
             && let Err(error) = self.save_offline_input(server, thread).await
         {
             self.offline_storage_error(error);
@@ -210,9 +213,11 @@ impl ChatWidget {
                 input.state.reconcile_confirmed_messages(&confirmed);
             }
             // A parked view or CLI restart can already have restored this input.
-            if self.input_queue.queued_user_messages.is_empty()
-                && (self.composer_is_empty() || !input.state.queued_user_messages.is_empty())
-            {
+            if codex_offline_input::can_restore(
+                self.input_queue.queued_user_messages.is_empty(),
+                self.composer_is_empty(),
+                !input.state.queued_user_messages.is_empty(),
+            ) {
                 self.restore_restart_input(input)?;
             }
         }
@@ -225,26 +230,25 @@ impl ChatWidget {
         server: &AppServerSession,
         thread: ThreadId,
     ) -> io::Result<()> {
-        if self.pending_image_submission.is_some()
-            || self.has_pending_submission()
-            || !self.is_session_configured()
-        {
+        let state = codex_offline_input::SaveState {
+            preparing_images: self.pending_image_submission.is_some(),
+            submitting: self.has_pending_submission(),
+            configured: self.is_session_configured(),
+        };
+        if !state.ready() {
             return Ok(());
         }
         let draft = self.bottom_pane.composer_recovery_snapshot();
         let queued = !self.input_queue.queued_user_messages.is_empty();
         let local = &mut self.fork.offline;
-        if !local.dirty && local.last_draft.as_ref() == Some(&draft) {
+        let action = persistence::contents(&draft, queued)
+            .persistence(local.dirty, local.last_draft.as_ref() == Some(&draft));
+        if action == Persistence::Unchanged {
             return Ok(());
         }
         local.dirty = false;
         local.last_draft = Some(draft.clone());
-        if !queued
-            && draft.text.is_empty()
-            && draft.local_images.is_empty()
-            && draft.remote_image_urls.is_empty()
-            && draft.pending_pastes.is_empty()
-        {
+        if action == Persistence::Clear {
             if let Some(store) = local.store.as_mut() {
                 store.clear()?;
                 local.store = None;
@@ -264,15 +268,10 @@ impl ChatWidget {
             }
             local.store = Some(store);
         }
-        let mut state = self
+        let state = self
             .capture_thread_input_state()
             .ok_or_else(|| io::Error::other("Cannot capture offline messages"))?;
-        state.composer = None;
-        state.restart_forms.clear();
-        state.questions = None;
-        state.pending_steers.clear();
-        state.user_turn_pending_start = false;
-        state.safety_buffering_prompt = None;
+        let state = persistence::queue(state);
         let input = self
             .snapshot_for_restart(state, Some(draft), Vec::new())?
             .ok_or_else(|| io::Error::other("Cannot preserve the pending attachments"))?;

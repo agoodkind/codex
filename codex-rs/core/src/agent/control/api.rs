@@ -263,13 +263,13 @@ impl AgentControl for LocalAgentControl {
     ) -> BoxFuture<'_, Result<AgentInfo>> {
         Box::pin(async move {
             let target = self.resolve_target(caller, &target)?;
-            match version {
-                MultiAgentVersion::Disabled | MultiAgentVersion::V1 => {
+            match codex_child_policy::runtime::Interruption::select(version) {
+                codex_child_policy::runtime::Interruption::Thread => {
                     let snapshot = self.inspect_agent(target).await?;
                     self.interrupt_agent(target, Op::Interrupt).await?;
                     Ok(snapshot)
                 }
-                MultiAgentVersion::V2 | MultiAgentVersion::V3 => {
+                codex_child_policy::runtime::Interruption::Worker => {
                     self.interrupt_spawned_agent(caller, target, version).await
                 }
             }

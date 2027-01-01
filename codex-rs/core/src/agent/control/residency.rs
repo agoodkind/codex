@@ -4,12 +4,12 @@
 use super::LocalAgentControl;
 use super::LocalAgentRuntime;
 use super::runtime::AgentTreeMembership;
-use crate::agent::AgentStatus;
 use crate::agent::host::AgentRuntimeServices;
 use crate::agent::registry::EvictedEnvironments;
 use crate::codex_thread::CodexThread;
 use crate::config::Config;
 use crate::thread_manager::ThreadManagerState;
+use codex_child_policy::residency as policy;
 use codex_protocol::ThreadId;
 use codex_protocol::error::AgentErrorContext;
 use codex_protocol::error::CodexErr;
@@ -192,17 +192,11 @@ struct V2ResidencyState {
 
 impl V2ResidencyState {
     fn occupied_slots(&self) -> usize {
-        self.residents.len() + self.pending.len()
+        policy::occupied_slots(self.residents.len(), self.pending.len())
     }
 
     fn check_limit(&self, limit: usize) -> Result<(), String> {
-        let occupied = self.occupied_slots();
-        if limit < occupied {
-            return Err(format!(
-                "The limit must be at least {occupied} to cover loaded and pending subagents, including idle workers."
-            ));
-        }
-        Ok(())
+        policy::check_limit(limit, self.occupied_slots())
     }
 }
 
@@ -383,13 +377,11 @@ impl V2Residency {
                 }
             };
             // Resumed ancestors can stay PendingInit indefinitely without a turn of their own.
-            if !candidate_thread.session.is_resumed
-                && matches!(
-                    candidate_thread.agent_status().await,
-                    AgentStatus::PendingInit
-                )
-            {
-                continue;
+            if !candidate_thread.session.is_resumed {
+                let status = candidate_thread.agent_status().await;
+                if !policy::may_unload_new_worker(&status) {
+                    continue;
+                }
             }
             match manager
                 .try_evict_v2_thread(candidate_thread, membership, ThreadEvictionPolicy::Standard)
@@ -438,13 +430,8 @@ pub(super) fn is_v2_resident_session_source(session_source: &SessionSource) -> b
 }
 
 async fn is_unloadable(thread: &CodexThread) -> bool {
-    matches!(
-        thread.agent_status().await,
-        AgentStatus::PendingInit
-            | AgentStatus::Completed(_)
-            | AgentStatus::Errored(_)
-            | AgentStatus::Interrupted
-    ) && !thread.has_active_turn().await
+    policy::idle_status(&thread.agent_status().await)
+        && !thread.has_active_turn().await
         && !thread.session.has_outstanding_durable_sleep()
         && !thread.session.input_queue.has_trigger_turn_mailbox_items()
 }

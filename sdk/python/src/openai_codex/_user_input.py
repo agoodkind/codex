@@ -5,11 +5,12 @@ import inspect
 import threading
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from ._user_input_policy import Answers as Answers, _answers, owns_reply
 from .errors import CodexError
 from .generated.v2_all import ToolRequestUserInputParams
 from .models import JsonObject
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 
 FEATURE = "default_mode_request_user_input"
 _MAX_CALLBACKS = 16
-Answers = Mapping[str, str] | None
 UserInputHandler = Callable[[ToolRequestUserInputParams], Answers]
 AsyncUserInputHandler = Callable[[ToolRequestUserInputParams], Awaitable[Answers]]
 Reply = Callable[[Callable[[], JsonObject | None]], None]
@@ -29,31 +29,15 @@ def enable_user_input(params: JsonObject) -> JsonObject:
     """Enable questions in Default mode without changing other thread settings."""
     config = params.get("config") or {}
     key = f"features.{FEATURE}"
-    if not isinstance(config, dict) or not isinstance(features := config.get("features", {}), dict):
+    if not isinstance(config, dict) or not isinstance(
+        features := config.get("features", {}), dict
+    ):
         raise CodexError("on_user_input requires a features table")
     if config.get(key, True) is not True or features.get(FEATURE, True) is not True:
         raise CodexError(f"on_user_input conflicts with disabled {key}")
     if "features" in config:
         return {**params, "config": {**config, "features": {**features, FEATURE: True}}}
     return {**params, "config": {**config, key: True}}
-
-
-def _answers(request: ToolRequestUserInputParams, answers: Answers) -> JsonObject:
-    if not isinstance(answers, Mapping) or set(answers) != {q.id for q in request.questions}:
-        return {}
-    result: JsonObject = {}
-    for question in request.questions:
-        value = answers[question.id]
-        if type(value) is not str or not value.strip():
-            return {}
-        if (
-            question.options
-            and not question.is_other
-            and all(value != option.label for option in question.options)
-        ):
-            return {}
-        result[question.id] = {"answers": [value]}
-    return result
 
 
 @dataclass(eq=False, repr=False)
@@ -85,7 +69,9 @@ class UserInput:
         *,
         asynchronous: bool = False,
     ) -> None:
-        if not callable(handler) or (not asynchronous and inspect.iscoroutinefunction(handler)):
+        if not callable(handler) or (
+            not asynchronous and inspect.iscoroutinefunction(handler)
+        ):
             raise TypeError("on_user_input must be a compatible callable")
         if not 0 < timeout_s <= threading.TIMEOUT_MAX:
             raise ValueError("user_input_timeout_s must be a positive finite timeout")
@@ -117,16 +103,25 @@ class UserInput:
             return
         params = msg.get("params")
         try:
-            request = ToolRequestUserInputParams.model_validate(params, strict=True, by_name=False)
+            request = ToolRequestUserInputParams.model_validate(
+                params, strict=True, by_name=False
+            )
             key = (request.thread_id, request.turn_id)
             ids = {q.id for q in request.questions}
             if (
                 not ids
                 or len(ids) != len(request.questions)
-                or any(q.is_secret is None or q.is_other is None for q in request.questions)
+                or any(
+                    q.is_secret is None or q.is_other is None for q in request.questions
+                )
                 or not all(
                     value.strip()
-                    for value in (*ids, request.item_id, request.thread_id, request.turn_id)
+                    for value in (
+                        *ids,
+                        request.item_id,
+                        request.thread_id,
+                        request.turn_id,
+                    )
                 )
             ):
                 raise ValueError
@@ -134,7 +129,10 @@ class UserInput:
             # Preserve routing for malformed questions without retaining the payload.
             thread = params.get("threadId") if isinstance(params, dict) else None
             turn = params.get("turnId") if isinstance(params, dict) else None
-            key = (thread if isinstance(thread, str) else "", turn if isinstance(turn, str) else "")
+            key = (
+                thread if isinstance(thread, str) else "",
+                turn if isinstance(turn, str) else "",
+            )
             request = None
         with self.condition:
             if self.router.closed or request_id in self.pending:
@@ -170,14 +168,20 @@ class UserInput:
     def _live(self, p: _Pending) -> bool:
         return self.pending.get(p.id) is p and time.monotonic() < p.deadline
 
-    def _serve(self, p: _Pending, request: ToolRequestUserInputParams, reply: Reply) -> None:
+    def _serve(
+        self, p: _Pending, request: ToolRequestUserInputParams, reply: Reply
+    ) -> None:
         started = False
         try:
             with self.condition:
                 # The reader can see a question before turn/start's caller wakes up.
                 while self._live(p):
                     state = self.router._turn_states.get(request.turn_id)
-                    if state and state.input_thread == request.thread_id and not state.completed:
+                    if (
+                        state
+                        and state.input_thread == request.thread_id
+                        and not state.completed
+                    ):
                         if not self.asynchronous:
                             threading.Thread(
                                 target=self._sync, args=(p, request), daemon=True
@@ -234,7 +238,7 @@ class UserInput:
         # Called under the transport write lock. A queued answer may already
         # have expired or been resolved by a different client.
         with self.condition:
-            if self.pending.get(p.id) is not p or self.interrupts[p.key]:
+            if not owns_reply(self.pending.get(p.id), p, self.interrupts[p.key]):
                 return None
             answers = p.answers if self._live(p) else None
             self._remove(p)
@@ -277,7 +281,9 @@ class UserInput:
         with self._callback(p) as answers:
             if answers is None:
                 return
-            result = await cast(AsyncUserInputHandler, self.handler)(request.model_copy(deep=True))
+            result = await cast(AsyncUserInputHandler, self.handler)(
+                request.model_copy(deep=True)
+            )
             answers.update(_answers(request, result))
 
     def _remove(self, p: _Pending) -> None:

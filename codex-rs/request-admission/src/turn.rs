@@ -42,3 +42,47 @@ pub fn during_update(
         _ => Decision::Admit,
     }
 }
+
+#[derive(Debug, Default)]
+pub struct LocalRequests {
+    active: usize,
+    starts: usize,
+}
+
+impl LocalRequests {
+    pub fn starts(&self) -> usize {
+        self.starts
+    }
+
+    pub fn track(&mut self, kind: Option<ChatRequest>) {
+        self.active += 1;
+        self.starts += usize::from(kind == Some(ChatRequest::Start));
+    }
+
+    pub fn release(&mut self, kind: ChatRequest, rolling: bool) -> bool {
+        self.active -= 1;
+        self.starts -= usize::from(kind == ChatRequest::Start);
+        !self.is_active() && !rolling
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active != 0
+    }
+}
+
+pub fn should_check_idle(active: usize, running: usize) -> bool {
+    active == 0 && running == 0
+}
+
+pub fn can_reserve_idle(
+    closed: bool,
+    pause: Option<&Pause>,
+    admission_unchanged: impl FnOnce() -> bool,
+    running: impl FnOnce() -> usize,
+) -> bool {
+    !closed && pause.is_none() && admission_unchanged() && running() == 0
+}
+
+pub fn can_confirm_restart(active: usize) -> bool {
+    active == 0
+}

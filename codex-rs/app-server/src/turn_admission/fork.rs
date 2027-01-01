@@ -23,15 +23,14 @@ impl AdmissionState {
             self.pause.as_ref(),
             allow,
             local.map(|(_, kind)| kind),
-            requests.as_ref().map(|r| r.starts),
+            requests.as_deref().map(LocalRequests::starts),
         );
         match action {
             Decision::Admit => Ok(None),
             Decision::Reject => Err(updating_error()),
             Decision::Track => {
                 let requests = requests.ok_or_else(updating_error)?;
-                requests.active += 1;
-                requests.starts += usize::from(matches!(local, Some((_, ChatRequest::Start))));
+                requests.track(local.map(|(_, kind)| kind));
                 Ok(local)
             }
         }
@@ -70,7 +69,11 @@ impl TurnAdmission {
         check_idle: impl std::future::Future<Output = bool>,
     ) -> Option<TurnAdmissionPause> {
         let admissions = self.subscribe_active();
-        if *admissions.borrow() != 0 || *running.borrow() != 0 || !check_idle.await {
+        let idle = codex_request_admission::turn::should_check_idle(
+            *admissions.borrow(),
+            *running.borrow(),
+        );
+        if !idle || !check_idle.await {
             return None;
         }
         // A request can start and finish during the queue check. Retry even when
@@ -79,11 +82,12 @@ impl TurnAdmission {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed
-            || state.pause.is_some()
-            || !matches!(admissions.has_changed(), Ok(false))
-            || *running.borrow() != 0
-        {
+        if !codex_request_admission::turn::can_reserve_idle(
+            state.closed,
+            state.pause.as_ref(),
+            || matches!(admissions.has_changed(), Ok(false)),
+            || *running.borrow(),
+        ) {
             return None;
         }
         state.pause = Some(Pause::Restarting);
@@ -103,7 +107,7 @@ impl TurnAdmissionPause {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.active != 0 {
+        if !codex_request_admission::turn::can_confirm_restart(state.active) {
             return false;
         }
         state.pause = Some(Pause::Restarting);

@@ -25,6 +25,8 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+mod snapshot; // [ag] Finalize the restart snapshot.
+
 struct Countdown {
     path: PathBuf,
     timer: codex_restart_policy::Countdown,
@@ -225,7 +227,9 @@ impl Updates {
         if waiting_for_daemon {
             return None;
         }
-        self.temporary.retain(|_, (_, until)| now < *until);
+        self.temporary.retain(|_, (_, until)| {
+            codex_restart_policy::ticket_valid(now.into_std(), until.into_std())
+        });
         // A new thread can have an ID before the daemon writes its history.
         // Keep the editor usable if an older server cannot save it yet.
         #[cfg(any(unix, windows))]
@@ -513,11 +517,10 @@ fn snapshot(
         }
     }
     for (key, state) in &app.threads.input_states {
-        if key.backend_id != owner {
-            return Ok(None);
-        }
-        if key.thread_id == thread {
-            continue;
+        match codex_restart_policy::draft_snapshot(key.backend_id, owner, key.thread_id, thread) {
+            codex_restart_policy::DraftSnapshot::ForeignBackend => return Ok(None),
+            codex_restart_policy::DraftSnapshot::Active => continue,
+            codex_restart_policy::DraftSnapshot::Parked => {}
         }
         let Some(saved) = app.chat_widget.snapshot_parked(state)? else {
             return Ok(None);
@@ -568,16 +571,7 @@ fn snapshot(
             parked.insert(key.thread_id, saved);
         }
     }
-    // [ag] The replacement cannot receive the end of a caption from a closed call.
-    for record in voice
-        .captions
-        .values_mut()
-        .flatten()
-        .filter(|record| !record.complete)
-    {
-        record.text.push('…');
-        record.complete = true;
-    }
+    snapshot::finalize_voice(&mut voice);
     let chooser = if let Some(focus) = app.chooser_focus() {
         let Some(sidebar) = app.sidebar() else {
             return Ok(None);
@@ -655,8 +649,12 @@ async fn restore_session(
     let root = session.root();
     color_eyre::eyre::ensure!(
         matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
-            && app.config.codex_home.as_path() == session.home
-            && app.current_displayed_thread_id() == Some(root),
+            && codex_restart_policy::owns_session(
+                session.home.as_path(),
+                app.config.codex_home.as_path(),
+                root,
+                app.current_displayed_thread_id(),
+            ),
         "Cannot restore the original daemon conversation"
     );
     if let Some(memory) = session.temporary.remove(&root) {

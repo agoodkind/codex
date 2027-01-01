@@ -8,7 +8,10 @@ use std::str::FromStr;
 use super::QueuedInputAction;
 use super::prompt_args::parse_slash_name;
 use crate::slash_command::SlashCommand;
-use crate::slash_command::built_in_slash_commands;
+// [ag] Keep feature gates and side conversation rules together.
+mod catalog;
+pub(crate) use catalog::builtins_for_input;
+pub(crate) use catalog::commands_for_popup;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServiceTierCommand {
@@ -66,68 +69,6 @@ pub(crate) struct BuiltinCommandFlags {
     pub(crate) side_conversation_active: bool,
 }
 
-/// Return the built-ins that should be visible/usable for the current input.
-pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static str, SlashCommand)> {
-    builtin_catalog(flags)
-        .into_iter()
-        .filter(|(_, cmd)| !flags.side_conversation_active || cmd.available_in_side_conversation())
-        .collect()
-}
-
-// [ag] Keep exact lookup and completion in sync about side-only commands.
-fn builtin_catalog(flags: BuiltinCommandFlags) -> Vec<(&'static str, SlashCommand)> {
-    built_in_slash_commands()
-        .into_iter()
-        .filter(|(_, cmd)| flags.allow_elevate_sandbox || *cmd != SlashCommand::ElevateSandbox)
-        .filter(|(_, cmd)| {
-            flags.collaboration_modes_enabled
-                || !matches!(cmd, SlashCommand::Plan | SlashCommand::Coordination)
-        })
-        .filter(|(_, cmd)| flags.connectors_enabled || *cmd != SlashCommand::Apps)
-        .filter(|(_, cmd)| flags.plugins_command_enabled || *cmd != SlashCommand::Plugins)
-        .filter(|(_, cmd)| flags.token_activity_command_enabled || *cmd != SlashCommand::Usage)
-        .filter(|(_, cmd)| flags.goal_command_enabled || *cmd != SlashCommand::Goal)
-        .filter(|(_, cmd)| {
-            flags.persistent_command_description.is_some() || *cmd != SlashCommand::Persistent
-        })
-        .filter(|(_, cmd)| flags.pets_command_enabled || *cmd != SlashCommand::Pets)
-        .filter(|(_, cmd)| flags.dots_enabled || *cmd != SlashCommand::Dot)
-        .filter(|(_, cmd)| flags.worktrees_enabled || *cmd != SlashCommand::Worktree)
-        .filter(|(_, cmd)| flags.voice_command_enabled || *cmd != SlashCommand::Voice)
-        .filter(|(_, cmd)| {
-            flags.daybreak_command_description.is_some() || *cmd != SlashCommand::Daybreak
-        })
-        .filter(|(_, cmd)| flags.side_conversation_active || *cmd != SlashCommand::Continue)
-        .collect()
-}
-
-pub(crate) fn commands_for_popup(
-    flags: BuiltinCommandFlags,
-    service_tier_commands: &[ServiceTierCommand],
-) -> Vec<SlashCommandItem> {
-    let mut commands = Vec::new();
-    let tiers_enabled = flags.service_tier_commands_enabled;
-    // Side conversations show unavailable commands without enabling dispatch.
-    for (_, cmd) in builtin_catalog(flags) {
-        if flags.side_conversation_active && cmd == SlashCommand::Fork {
-            continue;
-        }
-        if cmd.command().starts_with("debug") || cmd == SlashCommand::Apps {
-            continue;
-        }
-        commands.push(SlashCommandItem::Builtin(cmd));
-        if cmd == SlashCommand::Model && tiers_enabled {
-            commands.extend(
-                service_tier_commands
-                    .iter()
-                    .cloned()
-                    .map(SlashCommandItem::ServiceTier),
-            );
-        }
-    }
-    commands
-}
-
 /// Preserve the meaning of a command from the composer or a preset until delivery.
 pub(crate) fn queued_slash_action(text: &str, flags: BuiltinCommandFlags) -> QueuedInputAction {
     if let Some((name, args, _)) = parse_slash_name(text)
@@ -164,14 +105,10 @@ pub(crate) fn builtin_command_name(name: &str) -> Option<SlashCommand> {
 /// still hides it.
 pub(crate) fn find_builtin_command(name: &str, flags: BuiltinCommandFlags) -> Option<SlashCommand> {
     let cmd = builtin_command_name(name)?;
-    builtin_catalog(BuiltinCommandFlags {
-        token_activity_command_enabled: true,
-        daybreak_command_description: Some(""),
-        ..flags
-    })
-    .into_iter()
-    .any(|(_, visible_cmd)| visible_cmd == cmd)
-    .then_some(cmd)
+    flags
+        .catalog(catalog::Surface::Exact)
+        .any(|(_, visible_cmd)| visible_cmd == cmd)
+        .then_some(cmd)
 }
 
 pub(crate) fn find_slash_command(

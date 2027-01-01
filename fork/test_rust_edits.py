@@ -11,7 +11,8 @@ from pydantic import BaseModel
 
 from git_test_support import object_directory
 from releases import read_blobs
-from rust_conflicts import Conflict, complete_conflicts, resolve_rust
+from rust_conflicts import resolve_rust
+from rust_syntax import Conflict, complete_conflicts
 from test_rust_conflicts import CODEX_178, CODEX_179, CODEX_180, RUST, HistoricalImport
 
 WIDGET = "codex-rs/tui/src/app/thread_view_lifecycle.rs"

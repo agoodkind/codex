@@ -38,3 +38,29 @@ fn ag_unconfirmed_launch_waits_for_the_saved_session_without_opening_it_twice() 
     );
     Ok(())
 }
+
+#[test]
+fn ag_only_a_writable_terminal_confirms_once() {
+    let mut startup = super::Startup::default();
+    for (id, configured, read_only, blocked, disconnected, updating) in [
+        (None, true, false, false, false, false),
+        (Some(1), false, false, false, false, false),
+        (Some(1), true, true, false, false, false),
+        (Some(1), true, false, true, false, false),
+        (Some(1), true, false, false, true, false),
+        (Some(1), true, false, false, false, true),
+    ] {
+        assert_eq!(
+            startup.acknowledge(id, configured, read_only, blocked, disconnected, updating),
+            None
+        );
+    }
+    assert_eq!(
+        startup.acknowledge(Some(1), true, false, false, false, false),
+        Some(1)
+    );
+    assert_eq!(
+        startup.acknowledge(Some(1), true, false, false, false, false),
+        None
+    );
+}

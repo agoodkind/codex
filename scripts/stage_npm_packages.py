@@ -10,25 +10,29 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 from typing import Sequence
 
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from codex_package.distribution import (  # noqa: E402
+    WorkflowArtifact,
+    archive_name_for_target,
+    artifact_candidates,
+    choose_workflow_artifacts,
+    platform_targets,
+)
+
+REPO_ROOT = SCRIPT_DIR.parent
 BUILD_SCRIPT = REPO_ROOT / "codex-cli" / "scripts" / "build_npm_package.py"
 WORKFLOW_NAME = ".github/workflows/rust-release.yml"
 GITHUB_REPO = "openai/codex"
-BINARY_TARGETS = (
-    "x86_64-unknown-linux-musl",
-    "aarch64-unknown-linux-musl",
-    "x86_64-apple-darwin",
-    "aarch64-apple-darwin",
-    "x86_64-pc-windows-msvc",
-    "aarch64-pc-windows-msvc",
-)
-
 _SPEC = importlib.util.spec_from_file_location("codex_build_npm_package", BUILD_SCRIPT)
 if _SPEC is None or _SPEC.loader is None:
     raise RuntimeError(f"Unable to load module from {BUILD_SCRIPT}")
@@ -36,7 +40,8 @@ _BUILD_MODULE = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_BUILD_MODULE)
 PACKAGE_NATIVE_COMPONENTS = getattr(_BUILD_MODULE, "PACKAGE_NATIVE_COMPONENTS", {})
 PACKAGE_EXPANSIONS = getattr(_BUILD_MODULE, "PACKAGE_EXPANSIONS", {})
-CODEX_PLATFORM_PACKAGES = getattr(_BUILD_MODULE, "CODEX_PLATFORM_PACKAGES", {})
+CODEX_PLATFORM_PACKAGES = _BUILD_MODULE.CODEX_PLATFORM_PACKAGES
+BINARY_TARGETS = platform_targets(CODEX_PLATFORM_PACKAGES)
 CODEX_PACKAGE_COMPONENT = getattr(
     _BUILD_MODULE, "CODEX_PACKAGE_COMPONENT", "codex-package"
 )
@@ -47,12 +52,6 @@ class BinaryComponent:
     artifact_prefix: str
     dest_dir: str
     binary_basename: str
-
-
-@dataclass(frozen=True)
-class WorkflowArtifact:
-    name: str
-    size_in_bytes: int
 
 
 BINARY_COMPONENTS = {
@@ -248,22 +247,9 @@ def select_target_artifacts(
     if not needs_target_artifacts:
         return []
 
-    artifacts_by_name = {
-        artifact.name: artifact for artifact in list_workflow_artifacts(workflow_id)
-    }
-    selected_artifacts: list[WorkflowArtifact] = []
-    for target in BINARY_TARGETS:
-        for artifact_name in [target, f"{target}-unsigned"]:
-            artifact = artifacts_by_name.get(artifact_name)
-            if artifact is not None:
-                selected_artifacts.append(artifact)
-                break
-        else:
-            raise FileNotFoundError(
-                f"Expected workflow artifact not found for target {target}"
-            )
-
-    return selected_artifacts
+    return choose_workflow_artifacts(
+        BINARY_TARGETS, list_workflow_artifacts(workflow_id)
+    )
 
 
 def list_workflow_artifacts(workflow_id: str) -> list[WorkflowArtifact]:
@@ -448,14 +434,8 @@ def binary_archive_path(artifact_dir: Path, artifact_prefix: str, target: str) -
     )
 
 
-def archive_name_for_target(artifact_prefix: str, target: str) -> str:
-    if "windows" in target:
-        return f"{artifact_prefix}-{target}.exe.zst"
-    return f"{artifact_prefix}-{target}.zst"
-
-
 def artifact_dir_for_target(artifacts_dir: Path, target: str) -> Path:
-    for artifact_name in [target, f"{target}-unsigned"]:
+    for artifact_name in artifact_candidates(target):
         artifact_dir = artifacts_dir / artifact_name
         if artifact_dir.is_dir():
             return artifact_dir

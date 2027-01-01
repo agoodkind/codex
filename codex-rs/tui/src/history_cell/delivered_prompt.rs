@@ -49,14 +49,14 @@ impl DeliveredPromptCell {
                 id, name, output, ..
             } = item
                 && name == "send_message_to_thread"
-                && let Some(peer) = super::thread_message::peer(&source)
+                && let Some((sender, peer)) = super::thread_message::peer(&source)
             {
                 let text = output.to_text()?;
                 let (_, fields) = text.split_once("</source_thread_id>")?;
                 let (relation, _) =
                     codex_protocol::chat_relation::split_source_chat(fields.trim_start());
                 let message = super::thread_message::Message {
-                    id: codex_protocol::ThreadId::from_string(&source).ok()?,
+                    id: sender,
                     action: "Received message from",
                     label: relation.map_or_else(|| peer.clone(), |role| format!("{peer} ({role})")),
                     body: prompt.clone(),

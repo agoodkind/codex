@@ -16,16 +16,15 @@ from rust_conflicts import (
     LET,
     MACRO,
     TYPE_FIELD,
-    capture_group,
     contains_name,
     enclosing,
-    parse_candidate,
 )
+from rust_syntax import capture_group, parse_candidate
 
 if TYPE_CHECKING:
     from tree_sitter import Node
 
-    from rust_conflicts import Conflict
+    from rust_syntax import Conflict
 
 # Keep the receiver, argument list and destination intact across a method rename.
 CALL_BINDING = re.compile(rb"([ \t]*let \w+ = )(\w+\.)(\w+)(\([\w.,& ()]*\));\n")

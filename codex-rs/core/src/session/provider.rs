@@ -1,6 +1,7 @@
 //! [ag] Keep each turn's client, model catalog and provider settings together.
 
 use super::*;
+use codex_provider_request::ProviderOwner;
 use codex_provider_request::ReasoningLevels;
 
 pub(super) fn seed_effort(config: &mut Arc<Config>, history: &InitialHistory, model: &ModelInfo) {
@@ -19,16 +20,28 @@ impl Session {
 }
 
 impl SessionConfiguration {
+    pub(super) fn provider_owner<'a>(
+        &'a self,
+        session: &'a Session,
+    ) -> ProviderOwner<&'a ModelClient, &'a SharedModelsManager> {
+        ProviderOwner::select(
+            self.provider_update.as_ref().map(|update| ProviderOwner {
+                client: &update.client,
+                catalog: &update.catalog,
+            }),
+            || ProviderOwner {
+                client: &session.services.model_client,
+                catalog: &session.services.models_manager,
+            },
+        )
+    }
+
     pub(super) fn model_client<'a>(&'a self, session: &'a Session) -> &'a ModelClient {
-        self.provider_update
-            .as_ref()
-            .map_or(&session.services.model_client, |update| &update.client)
+        self.provider_owner(session).client
     }
 
     pub(super) fn models_manager<'a>(&'a self, session: &'a Session) -> &'a SharedModelsManager {
-        self.provider_update
-            .as_ref()
-            .map_or(&session.services.models_manager, |update| &update.catalog)
+        self.provider_owner(session).catalog
     }
 
     pub(super) fn apply_turn_extensions(

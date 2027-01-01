@@ -50,16 +50,11 @@ impl HookCell {
 
     pub(crate) fn block_label(&self) -> Option<String> {
         let (_, entries) = self.blocked_run()?;
-        let first_line = entries
+        let lines = entries
             .iter()
             .filter(|entry| entry.kind != HookOutputEntryKind::Context)
             .flat_map(|entry| entry.text.lines())
-            .map(|line| {
-                ansi_escape_line(line)
-                    .to_string()
-                    .replace(char::is_control, " ")
-            })
-            .find(|line| !line.trim().is_empty());
-        Some(first_line.map_or_else(|| "Blocked by hook".into(), |line| line.trim().to_owned()))
+            .map(|line| ansi_escape_line(line).to_string());
+        Some(codex_transcript_format::blocked_hook_label(lines))
     }
 }

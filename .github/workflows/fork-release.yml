@@ -164,24 +164,8 @@ jobs:
       dmg_sha256: ${{ steps.image_checksum.outputs.aarch64 }}
     steps:
       - *checkout
-      - uses: jaxxstorm/action-install-gh-release@v4.0.0
-        with:
-          repo: indygreg/apple-platform-rs
-          tag: apple-codesign/0.29.0
-          asset-name: apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
-          binaries-location: apple-codesign-0.29.0-x86_64-unknown-linux-musl
-          digest: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
-      - name: Refresh package indexes
-        run: sudo apt-get update
-      - name: Install HFS+ tools and compression libraries
-        run: sudo apt-get install -y --no-install-recommends xorriso liblzfse-dev
-      - uses: jaxxstorm/action-install-gh-release@v4.0.0
-        with:
-          repo: JuliaBinaryWrappers/libdmg_hfsplus_jll.jl
-          tag: libdmg_hfsplus-v0.5.1+0
-          asset-name: libdmg_hfsplus.v0.5.1.x86_64-linux-gnu.tar.gz
-          binaries-location: bin
-          digest: cf1a81eab35035ee1faca1ab4dc8a6f6c81973efa20b5a6eb07de5fac1840dea
+      - name: Install Apple signing and disk image tools
+        uses: ./.github/actions/fork-apple-signing-tools
       - &download-package
         uses: robinraju/release-downloader@v1
         with:
@@ -321,10 +305,8 @@ jobs:
           overwrite: true
       - *r2-sccache-save
       - *timings
-      # [ag] Stop the release when the linked executable cannot start.
-      - name: Check that the CLI starts
-        run: codex-rs/target/${{ env.TARGET }}/release/codex --version
-      - run: ruby fork/release/linux.rb package
+      - name: Package Codex for Linux
+        uses: ./.github/actions/fork-package-linux
       - *archive
       - *checksum
       - &sign-archive
@@ -400,17 +382,8 @@ jobs:
         env: *r2-credentials
       - uses: ./.github/actions/fork-windows
       - *thinlto
-      # Cargo skips the Microsoft-only /arm64hazardfree flag when it starts at the repository root.
       - name: Build CLI
-        env:
-          RUSTFLAGS: -Clink-arg=/STACK:8388608 -Ctarget-feature=+crt-static
-        run: >-
-          cargo xwin rustc --manifest-path codex-rs/Cargo.toml
-          --locked --target ${{ env.TARGET }} --release --timings
-          --package codex-cli --bin codex --jobs ${{ env.BUILD_JOBS }}
-          -- ${{ env.FINAL_RUSTC_ARGS }}
-      - name: Report compiler cache statistics
-        run: sccache --stop-server
+        uses: ./.github/actions/fork-build-windows
       - *r2-sccache-save
       - *timings
       - uses: actions/upload-artifact@v7
@@ -442,15 +415,8 @@ jobs:
         with:
           name: cli-${{ matrix.target }}
           path: cli
-      - name: Extract upstream package
-        run: ruby fork/release/package.rb extract
-      - name: Restore execute permission on the downloaded Windows CLI
-        run: chmod 755 cli/codex.exe
-      - name: Assemble Windows package
-        run: >-
-          ruby fork/release/package.rb build cli/codex.exe
-          --codex-command-runner-bin upstream/codex-resources/codex-command-runner.exe
-          --codex-windows-sandbox-setup-bin upstream/codex-resources/codex-windows-sandbox-setup.exe
+      - name: Package Codex for Windows
+        uses: ./.github/actions/fork-package-windows
       - *archive
       - *checksum
       - *sign-archive
@@ -481,8 +447,8 @@ jobs:
         with:
           pattern: verified*
           merge-multiple: true
-      - name: Generate update manifest and checksums
-        run: ruby fork/release/release.rb manifest
+      - name: Verify release archives
+        uses: ./.github/actions/fork-release-manifest
         env:
           CODEX_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           VERIFIED_SHA_X86_64: ${{ needs.linux.outputs.x86_64 }}
@@ -491,8 +457,6 @@ jobs:
           WINDOWS_SHA_AARCH64: ${{ needs.windows-package.outputs.aarch64 }}
           DMG_SHA: ${{ needs.sign.outputs.dmg_sha256 }}
           VERIFIED_SHA: ${{ needs.sign.outputs.sha256 }}
-      - name: Verify all downloaded archives
-        run: sha256sum --check SHA256SUMS
       # [ag] A queued commit can predate workflow changes on main.
       - uses: actions/create-github-app-token@v3
         id: publisher

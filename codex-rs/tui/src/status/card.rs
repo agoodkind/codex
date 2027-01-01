@@ -793,12 +793,9 @@ impl StatusReport {
             .account
             .as_ref()
             .map(|account| match account {
-                StatusAccountDisplay::ChatGpt { email, plan, .. } => match (email, plan) {
-                    (Some(email), Some(plan)) => format!("{email} ({plan})"),
-                    (Some(email), None) => email.clone(),
-                    (None, Some(plan)) => plan.clone(),
-                    (None, None) => "ChatGPT".to_string(),
-                },
+                StatusAccountDisplay::ChatGpt { email, plan, .. } => {
+                    codex_status_format::account_label(email.as_deref(), plan.as_deref())
+                }
                 StatusAccountDisplay::ApiKey => {
                     "API key configured (run codex login to use ChatGPT)".to_string()
                 }

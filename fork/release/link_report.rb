@@ -3,6 +3,7 @@
 # [ag] Compare Linux ThinLTO objects across releases and separate LLD time from Cargo time.
 require "digest"
 require "json"
+require_relative "link_metrics"
 
 module LinkReport
   CACHE = "thinlto"
@@ -17,17 +18,6 @@ module LinkReport
 
   def snapshot
     Dir.glob("#{CACHE}/llvmcache-*").to_h { |path| [File.basename(path), File.size(path)] }
-  end
-
-  def cache_changes(before, after, history)
-    added = after.keys - before.keys
-    removed = before.keys - after.keys
-    previous = history.flat_map { |entry| entry.fetch("removed") }
-    {
-      before_bytes: before.values.sum, before_count: before.size,
-      after_bytes: after.values.sum, after_count: after.size,
-      added: added, removed: removed, returned: added & previous
-    }
   end
 
   # Read only objects that reappeared. Reading restored objects would refresh access times.
@@ -52,28 +42,10 @@ module LinkReport
   def executable_seconds
     # The earlier sandbox helper build also writes a Cargo report.
     Dir.glob(TIMINGS).sort.reverse_each do |path|
-      data = File.read(path)[/^const UNIT_DATA = (\[.*?^\]);/m, 1]
-      next unless data
-
-      unit = JSON.parse(data).find do |item|
-        item["name"] == "codex-cli" && item["target"].strip == 'codex "bin"'
-      end
-      return unit.fetch("duration") if unit
+      duration = LinkMetrics.executable_seconds(File.read(path))
+      return duration if duration
     end
     raise "Cargo did not report the codex executable duration"
-  end
-
-  def durations(events, executable)
-    totals = events.to_h { |event| [event.fetch("name"), event] }
-    linker = totals.fetch("Total ExecuteLinker").fetch("dur") / 1_000_000.0
-    lto = totals.fetch("Total LTO").fetch("dur") / 1_000_000.0
-    thin = totals.fetch("Total Run ThinLTO").fetch("dur") / 1_000_000.0
-    # Worker times overlap. Only the enclosing LLD spans measure elapsed time.
-    {
-      executable: executable, outside_linker: (executable - linker).round(6),
-      linker: linker, linker_outside_lto: (linker - lto).round(6),
-      other_lto: (lto - thin).round(6), thinlto: thin
-    }
   end
 
   def summary(output, report)
@@ -102,19 +74,14 @@ module LinkReport
 
   def finish
     history = File.exist?(HISTORY) ? JSON.parse(File.read(HISTORY)) : []
-    cache = cache_changes(JSON.parse(File.read(BEFORE)), snapshot, history)
+    cache = LinkMetrics.cache_changes(JSON.parse(File.read(BEFORE)), snapshot, history)
     commit = ENV.fetch("GITHUB_SHA")
     lock = Digest::SHA256.file("codex-rs/Cargo.lock").hexdigest
     previous = history.last
 
     events = JSON.parse(File.read(TRACE)).fetch("traceEvents")
-    times = durations(events, executable_seconds)
-    modules = events.select { |event| event["name"] == "Thin backend" }.map do |event|
-      { module: File.basename(event.fetch("args").fetch("detail")), microseconds: event.fetch("dur") }
-    end
-    # LLD counts short events even when the trace omits their individual names.
-    total = events.find { |event| event["name"] == "Total Thin backend" }
-    count = total ? total.fetch("args").fetch("count") : 0
+    times = LinkMetrics.durations(events, executable_seconds)
+    modules, count = LinkMetrics.optimized_modules(events)
     report = {
       commit: commit, target: ENV.fetch("TARGET"), seconds: times, cache: cache,
       lockfile_sha256: lock, previous_commit: previous&.fetch("commit"),

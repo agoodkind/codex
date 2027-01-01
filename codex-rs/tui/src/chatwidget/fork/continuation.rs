@@ -4,7 +4,7 @@ use codex_side_chat_policy::Continuation;
 #[derive(Default)]
 pub(super) struct State {
     pending: Option<Pending>,
-    checked_resume: bool,
+    startup: codex_side_chat_policy::Startup,
 }
 
 struct Pending {
@@ -48,15 +48,16 @@ impl ChatWidget {
     }
 
     pub(in crate::chatwidget) fn tick_continuation(&mut self) {
-        if !self.fork.continuation.checked_resume
-            && self.is_session_configured()
-            && !self.is_read_only_view()
-            && !self.blocks_direct_input
-            && !self.thread_stream_disconnected
-            && !self.daemon_updating()
-            && let Some(id) = self.thread_id()
+        if !self.fork.continuation.startup.acknowledged()
+            && let Some(id) = self.fork.continuation.startup.acknowledge(
+                self.thread_id(),
+                self.is_session_configured(),
+                self.is_read_only_view(),
+                self.blocks_direct_input,
+                self.thread_stream_disconnected,
+                self.daemon_updating(),
+            )
         {
-            self.fork.continuation.checked_resume = true;
             crate::continue_session::acknowledge(self.config.codex_home.as_path(), id);
         }
         self.dispatch_ready_continuation();

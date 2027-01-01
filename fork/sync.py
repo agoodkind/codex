@@ -7,31 +7,39 @@ import os
 import re
 import subprocess
 import sys
-from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
+from integration_policy import (
+    TRUNK,
+    Check,
+    CheckStatus,
+    IntegrationAction,
+    PullRequest,
+    check_status,
+    integration_action,
+    matches_branch,
+)
 from releases import (
     GIT_ENCODING,
     MERGE_OPTIONS,
-    RELEASE_PREFIX,
     WORKFLOWS,
     git,
     import_release,
     is_generated,
-    newer_release,
     records_snapshot,
     release_tree,
     version_of,
 )
-from status import INTEGRATION_PREFIX, StatusUpdate, output
+from status import INTEGRATION_PREFIX, output
+from status_policy import StatusUpdate
+from versions import RELEASE_PREFIX, newer_release
 
 UPSTREAM_REPOSITORY = "https://github.com/openai/codex.git"
 INTEGRATION_TEMPLATE = Path(__file__).with_name("integration.md")
 CONFLICT_TEMPLATE = Path(__file__).with_name("conflicts.md")
 REMOTE = "origin"
-TRUNK = "main"
 MAIN = f"{REMOTE}/{TRUNK}"
 UPSTREAM_BRANCH = "upstream"
 UPSTREAM_REF = f"{REMOTE}/{UPSTREAM_BRANCH}"
@@ -42,7 +50,6 @@ ROUNDUP = "8eb11e410dab255ba2cb9ab4545b73e4805a3e1a"
 COPY = "cfbdbdcc4a6308425c91e70d30fca332f1bdd530"
 REPAIR = f"{INTEGRATION_PREFIX}restore-history"
 KEYBOARD = f"{INTEGRATION_PREFIX}command-copy"
-SYNC_BOT = "agoodkind-codex-sync[bot]"
 NO_CHECKS_MESSAGE = re.compile(r"no (required )?checks reported on ")
 PARENTS = ("show", "-s", "--format=%P")
 FETCH_SOURCE = ("fetch", "--no-tags")
@@ -65,40 +72,12 @@ GITHUB = "https://github.com"
 MERGED = "MERGED"
 CLOSED = "CLOSED"
 CONFLICTING = "CONFLICTING"
-BEHIND = "BEHIND"
-MERGEABLE = "MERGEABLE"
 VERSION_OUTPUT = "version"
 BLOCKED = "blocked"
 INTEGRATING = "integrating"
-FAILED_BUCKETS = frozenset({"fail", "cancel"})
-PASS_BUCKET = "pass"
 MONITOR = "monitor"
 MERGE_RESULT = TypeAdapter(bool)
 PENDING_FILES = TypeAdapter(list[str])
-
-
-class CheckStatus(StrEnum):
-    PENDING = "pending"
-    FAILED = "failed"
-    PASSED = "passed"
-
-
-class PullRequest(BaseModel):
-    model_config = ConfigDict(strict=True, populate_by_name=True)
-
-    mergeable: str
-    merge_state_status: str = Field(alias="mergeStateStatus")
-    head_ref_oid: str = Field(alias="headRefOid")
-    head_ref_name: str = Field(alias="headRefName")
-    base_ref_name: str = Field(alias="baseRefName")
-    is_cross_repository: bool = Field(alias="isCrossRepository")
-    state: str
-
-
-class Check(BaseModel):
-    model_config = ConfigDict(strict=True)
-
-    bucket: str
 
 
 class Verification(BaseModel):
@@ -292,11 +271,7 @@ def required_checks(url: str) -> CheckStatus:
             return CheckStatus.PENDING
         raise
     checks = CHECKS.validate_json(result, strict=True)
-    if any(check.bucket in FAILED_BUCKETS for check in checks):
-        return CheckStatus.FAILED
-    if checks and all(check.bucket == PASS_BUCKET for check in checks):
-        return CheckStatus.PASSED
-    return CheckStatus.PENDING
+    return check_status(checks)
 
 
 def report_import_conflicts(url: str, snapshot: str) -> str:
@@ -341,12 +316,8 @@ def monitor(version: str) -> None:
         output("update", update.model_dump_json(by_alias=True, exclude_none=True))
 
     head = pull_request.head_ref_oid
-    if (
-        os.environ[PR_AUTHOR] != SYNC_BOT
-        or pull_request.is_cross_repository
-        or pull_request.base_ref_name != TRUNK
-        or pull_request.head_ref_name != os.environ[BRANCH]
-        or head != os.environ[EXPECTED_HEAD]
+    if not matches_branch(
+        pull_request, os.environ[PR_AUTHOR], os.environ[BRANCH], os.environ[EXPECTED_HEAD]
     ):
         raise RuntimeError(f"Check the integration branch and bot identity on {url}.")
     if os.environ[BLOCKED_INPUT] == TRUE:
@@ -357,14 +328,15 @@ def monitor(version: str) -> None:
         return
 
     checks = required_checks(url)
-    if checks == CheckStatus.FAILED:
+    action = integration_action(pull_request, checks)
+    if action == IntegrationAction.BLOCK:
         report(BLOCKED, "A required check failed")
         return
-    if pull_request.merge_state_status == BEHIND:
+    if action == IntegrationAction.UPDATE:
         gh(FORK_TOKEN, "pr", "update-branch", url)
         report(INTEGRATING, "Checking the updated branch", skip_unchanged=False)
         return
-    if pull_request.mergeable == MERGEABLE and checks == CheckStatus.PASSED:
+    if action == IntegrationAction.MERGE:
         merged = gh(
             FORK_TOKEN,
             "api",

@@ -15,3 +15,5 @@ pub const DELEGATION_TOOLS: &[&str] = &[
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     "send_message_to_claude",
 ];
+
+pub mod delegation; // [ag]

@@ -1,8 +1,8 @@
-use super::super::ConversationMessage;
-use super::super::MessageRole;
-use super::super::export::EXTERNAL_SESSION_IMPORTED_MARKER;
-use super::super::export::rollout_items_from_messages;
 use super::*;
+use crate::sessions::ConversationMessage;
+use crate::sessions::MessageRole;
+use crate::sessions::export::EXTERNAL_SESSION_IMPORTED_MARKER;
+use crate::sessions::export::rollout_items_from_messages;
 use codex_context_fragments::COMPACTION_SUMMARY_KIND;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;

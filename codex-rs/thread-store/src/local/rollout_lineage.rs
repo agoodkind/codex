@@ -1,3 +1,5 @@
+mod cutoff; // [ag]
+
 use std::borrow::Cow;
 use std::path::Path;
 use std::path::PathBuf;
@@ -453,24 +455,12 @@ impl RolloutLineage {
             .ok_or_else(|| ThreadStoreError::Internal {
                 message: "rollout lineage has no segments".to_string(),
             })?;
-        if end.end_ordinal_exclusive < segment.start_ordinal {
-            return Err(malformed_lineage(
-                end.thread_id,
-                "fork boundary is outside inherited source history",
-            ));
-        }
-        if self.reads.tracks(&segment.rollout_path)
-            && let Some(inherited) = segment.end
-        {
-            if end.end_byte_offset > inherited.end_byte_offset
-                || end.end_ordinal_exclusive > inherited.end_ordinal_exclusive
-            {
-                return Err(malformed_lineage(
-                    end.thread_id,
-                    "fork boundary exceeds inherited source history",
-                ));
-            }
-        } else {
+        let inherited = self
+            .reads
+            .tracks(&segment.rollout_path)
+            .then_some(segment.end)
+            .flatten();
+        if cutoff::requires_file_check(segment.start_ordinal, inherited, end)? {
             validate_cutoff_byte_offset(end.thread_id, &segment.rollout_path, &end).await?;
         }
         segment.end = Some(end);

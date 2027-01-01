@@ -23,6 +23,8 @@ use codex_protocol::ThreadId;
 use uuid::Uuid;
 
 mod render;
+mod selection; // [ag] Resolve server targets before sending a management request.
+use selection::needs_attention;
 
 const ROOT: &str = "mcp-servers";
 const DETAIL: &str = "mcp-server";
@@ -101,47 +103,9 @@ async fn manage(
         .map_err(|e| e.to_string())
 }
 
-fn needs_attention(status: Option<Status>) -> bool {
-    matches!(
-        status,
-        Some(Status::Failed | Status::AuthenticationRequired | Status::Cancelled)
-    )
-}
-
 impl Menu {
     fn targets(&self, action: Action, name: &str) -> Result<Vec<Target>, String> {
-        let all = name == "all";
-        let targets: Vec<_> = self
-            .rows
-            .iter()
-            .filter(|row| {
-                if !all {
-                    return row.target.name == name;
-                }
-                match action {
-                    Action::Reconnect | Action::ReconnectLoaded => {
-                        row.enabled && needs_attention(row.status) && !row.enterprise
-                    }
-                    Action::EnableProject => !row.enabled && row.restriction.is_none(),
-                    Action::DisableProject => row.enabled && row.restriction.is_none(),
-                    _ => false,
-                }
-            })
-            .map(|row| row.target.clone())
-            .collect();
-        if targets.is_empty() {
-            return Err(if all {
-                "There are no matching servers.".into()
-            } else {
-                format!("Unknown MCP server {name}. Open /mcp to choose a server.")
-            });
-        }
-        if !all && targets.len() != 1 {
-            return Err(format!(
-                "Multiple servers use {name}. Select the environment in /mcp."
-            ));
-        }
-        Ok(targets)
+        selection::targets(&self.rows, action, name)
     }
 
     fn status(&self, t: &Target) -> Option<&McpServerStatus> {
@@ -456,11 +420,8 @@ async fn run(
         }
         Intent::Typed(action, name) => {
             let response = manage(handle, thread, Action::List, vec![]).await?;
-            let menu = Menu {
-                rows: response.servers,
-                ..Default::default()
-            };
-            manage(handle, thread, action, menu.targets(action, &name)?).await
+            let targets = selection::targets(&response.servers, action, &name)?;
+            manage(handle, thread, action, targets).await
         }
         Intent::Run(action, targets) => manage(handle, thread, action, targets).await,
         _ => Err(USAGE.to_owned()),

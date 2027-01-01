@@ -26,24 +26,38 @@ fn operation(request: &ClientRequest) -> Request<'_> {
         }
         ClientRequest::TurnSteer { params, .. } => Request::Steer(&params.thread_id),
         ClientRequest::TurnStart { params, .. } => Request::StartTurn(&params.thread_id),
+        ClientRequest::ThreadFork { .. }
+        | ClientRequest::ThreadRevert { .. }
+        | ClientRequest::ThreadSettingsUpdate { .. }
+        | ClientRequest::ThreadEnvironmentAttach { .. }
+        | ClientRequest::TurnSettingsUpdate { .. }
+        | ClientRequest::ThreadDelete { .. }
+        | ClientRequest::ThreadArchive { .. } => Request::Write,
+        ClientRequest::ThreadSample { .. }
+        | ClientRequest::ThreadGuardianReview { .. }
+        | ClientRequest::ReviewStart { .. }
+        | ClientRequest::ThreadCompactStart { .. }
+        | ClientRequest::ThreadShellCommand { .. }
+        | ClientRequest::ThreadQueueStart { .. }
+        | ClientRequest::ThreadRealtimeStart { .. } => Request::TurnWork,
         _ => Request::Other,
     }
 }
 
 impl MessageProcessor {
-    pub(super) fn fork_admission(
+    pub(super) fn request_admission(
         &self,
         request: &ClientRequest,
         owner: Option<TurnPermit>,
-    ) -> Result<Option<(TurnPermit, bool)>, JSONRPCErrorError> {
+    ) -> Result<(Option<TurnPermit>, bool), JSONRPCErrorError> {
         // The writer already admitted this request. A global check could reject it during handoff.
         if let Some(permit) = owner {
-            return Ok(Some((permit, false)));
+            return Ok((Some(permit), false));
         }
         let Some(plan) = operation(request).classify(|| self.turn_admission.rolling()) else {
-            return Ok(None);
+            return Ok((None, false));
         };
-        Ok(Some((self.admit_gate(plan.gate)?, plan.recheck)))
+        Ok((Some(self.admit_gate(plan.gate)?), plan.recheck))
     }
 
     pub(super) fn recheck(&self, request: &ClientRequest) -> Result<TurnPermit, JSONRPCErrorError> {

@@ -143,38 +143,6 @@ fn controls_queued_during_negotiation_precede_first_device_enable() {
 }
 
 #[test]
-fn package_availability_requires_helper_and_native_runtime() {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("voice-package-{}-{unique}", std::process::id()));
-    let voice = root.join("codex-resources/voice");
-    std::fs::create_dir_all(voice.join("bin")).unwrap();
-    std::fs::create_dir_all(voice.join("lib")).unwrap();
-    assert!(!package_has_runtime(&root));
-    let helper = voice.join(if cfg!(windows) {
-        "bin/codex-voice-host.exe"
-    } else {
-        "bin/codex-voice-host"
-    });
-    std::fs::write(&helper, b"synthetic helper").unwrap();
-    assert!(!package_has_runtime(&root));
-    let runtime = voice.join(if cfg!(target_os = "macos") {
-        "lib/libgstreamer-1.0.0.dylib"
-    } else if cfg!(windows) {
-        "bin/gstreamer-1.0-0.dll"
-    } else {
-        "lib/libgstreamer-1.0.so.0"
-    });
-    std::fs::write(&runtime, b"synthetic runtime").unwrap();
-    assert!(package_has_runtime(&root));
-    std::fs::remove_file(helper).unwrap();
-    assert!(!package_has_runtime(&root));
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn startup_dispatch_is_ordered_but_acknowledgement_does_not_block_setters() {
     let (handle, mut commands, _) = handles();
     let applied = startup_controls(&mut commands, &handle.0.controls, |initial| {
@@ -225,27 +193,4 @@ async fn startup_completion_preserves_classified_failure() {
         assert_eq!(thread.join().unwrap(), Err(failure));
         assert_eq!(handle.take_error(), None);
     }
-}
-
-#[test]
-fn classified_errors_discard_sensitive_sources_but_preserve_retry_classification() {
-    let error = report_failure::<()>(
-        ConnectionError::AudioDevices,
-        Err(anyhow::anyhow!("synthetic-secret-sdp-device-path")),
-    )
-    .unwrap_err();
-    assert_eq!(
-        format!("{error:#}"),
-        ConnectionError::AudioDevices.to_string()
-    );
-    assert!(!format!("{error:?}").contains("synthetic-secret"));
-    let error = report_failure::<()>(
-        ConnectionError::Transport,
-        Err(ConnectionError::NegotiationTimedOut.into()),
-    )
-    .unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<ConnectionError>(),
-        Some(&ConnectionError::NegotiationTimedOut)
-    );
 }

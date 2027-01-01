@@ -115,11 +115,12 @@ impl ChatWidget {
     }
 
     fn select_thread_catalog(&mut self) {
-        if self.thread_params_mode == crate::ThreadParamsMode::Cloud
-            || self.model_catalog.provider().is_none()
-            || (self.model_catalog.provider() == Some(self.config.model_provider_id.as_str())
-                && self.model_catalog.snapshot_is_current())
-        {
+        if !codex_settings::provider::select_catalog(
+            self.thread_params_mode == crate::ThreadParamsMode::Cloud,
+            self.model_catalog.provider(),
+            &self.config.model_provider_id,
+            || self.model_catalog.snapshot_is_current(),
+        ) {
             return;
         }
         self.dismiss_stale_model_picker();
@@ -228,11 +229,9 @@ impl ChatWidget {
     fn apply_model_list(&mut self, result: Result<Vec<ModelPreset>, String>) -> bool {
         let loading = self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID);
         // Another provider may still be usable when the current one fails.
-        if loading
-            && self.fork.provider_picker.waiting_for_providers()
-            && !result
-                .as_ref()
-                .is_ok_and(|models| models.iter().any(|m| m.show_in_picker))
+        let discovery =
+            codex_settings::picker::Discovery::from_result(&result, |model| model.show_in_picker);
+        if discovery.wait_for_providers(loading, self.fork.provider_picker.waiting_for_providers())
         {
             return false;
         }

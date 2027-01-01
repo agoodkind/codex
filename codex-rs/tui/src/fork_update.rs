@@ -52,33 +52,16 @@ const CACHE: &str = "health.json";
 struct InstallFailed(String);
 
 fn failure_banner(error: &anyhow::Error, previous: &ForkStatus) -> ForkStatus {
-    let mut status = ForkStatus {
-        notice: ForkNotice::CheckFailed(format!("{error:#}")),
-        latest: previous.latest.clone(),
-        upstream: previous.upstream.clone(),
-        published: previous.published.clone(),
-        fork_published: previous.fork_published.clone(),
-        checked: previous.checked.clone(),
-        ..Default::default()
+    use codex_release_status::CheckFailure;
+
+    let failure = if let Some(InstallFailed(tag)) = error.downcast_ref::<InstallFailed>() {
+        CheckFailure::Installation(tag.clone())
+    } else if let Some(rejected) = error.downcast_ref::<install::ConfigRejected>() {
+        CheckFailure::Configuration(rejected.to_string())
+    } else {
+        CheckFailure::Lookup(format!("{error:#}"))
     };
-    if let Some(rejected) = error.downcast_ref::<install::ConfigRejected>() {
-        status.notice = ForkNotice::ConfigRejected(rejected.to_string());
-    }
-    if let Some(InstallFailed(tag)) = error.downcast_ref::<InstallFailed>() {
-        status.notice = ForkNotice::InstallFailed(tag.clone());
-        if status.latest.as_ref() != Some(tag) {
-            status.fork_published = None;
-        }
-        status.latest = Some(tag.clone());
-        status.upstream = tag
-            .strip_prefix('v')
-            .and_then(install::fork_version)
-            .map(|(base, _)| base.to_string());
-        if status.upstream != previous.upstream {
-            status.published = None;
-        }
-    }
-    status
+    codex_release_status::failure_banner(previous, failure)
 }
 
 fn read_health(root: &Path) -> Result<Health> {
@@ -174,16 +157,19 @@ fn check_locked(
         "Fork release is ahead of OpenAI {latest}"
     );
     health.latest = Some(manifest.tag.clone());
-    if target >= current {
+    if codex_release_policy::qualifies_for_installation(mode, &target, &current) {
+        use codex_release_policy::Installation;
+
         let tag = &manifest.tag;
-        if mode != Mode::Inspect {
-            let selected = selected_version(root)?;
-            if selected.as_ref() > Some(&target) {
+        let selected = selected_version(root)?;
+        match codex_release_policy::installation(&target, selected.as_ref(), || {
+            root.join("current").join(install::ENTRYPOINT).is_file()
+        }) {
+            Installation::SelectedIsNewer => {
                 anyhow::bail!("The selected CLI is newer than the published release");
             }
-            if selected.as_ref() != Some(&target)
-                || !root.join("current").join(install::ENTRYPOINT).is_file()
-            {
+            Installation::AlreadyInstalled => {}
+            Installation::Install => {
                 if mode == Mode::Startup && monitor::failed_release(root, tag)? {
                     return Err(InstallFailed(tag.clone()).into());
                 }
@@ -336,16 +322,15 @@ fn selected_version(root: &Path) -> Result<Option<(semver::Version, u64)>> {
 
 fn startup_mode(root: &Path, executable: &Path) -> Result<Mode> {
     let selected = root.join("current").join(install::ENTRYPOINT);
-    if selected.is_file() && selected.canonicalize()? == executable.canonicalize()? {
-        #[cfg(target_os = "macos")]
-        if fixed::active(root)
-            && install::executable_version(&selected)? != codex_build_info::runtime_version()
-        {
-            return Ok(Mode::Inspect);
-        }
-        return Ok(Mode::Startup);
-    }
-    Ok(Mode::Inspect)
+    let selected_executable =
+        selected.is_file() && selected.canonicalize()? == executable.canonicalize()?;
+    #[cfg(target_os = "macos")]
+    let version_matches = !selected_executable
+        || !fixed::active(root)
+        || install::executable_version(&selected)? == codex_build_info::runtime_version();
+    #[cfg(not(target_os = "macos"))]
+    let version_matches = true;
+    Ok(Mode::startup(selected_executable, version_matches))
 }
 
 static BANNER: LazyLock<Arc<RwLock<ForkStatus>>> = LazyLock::new(|| {

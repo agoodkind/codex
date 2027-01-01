@@ -29,15 +29,12 @@ impl TranscriptImages {
                 .map(|cell| cell.as_ptr().cast::<()>() as usize),
             slot,
         };
-        let expanded = settings.expanded.iter().any(|(selected, source)| {
-            *selected == owner && request.attachment().as_ref() == Some(source)
-        });
-        let layout = Layout::new(
+        let layout = owner.layout(
             width,
-            settings.viewport / 2,
-            1,
+            settings.viewport,
             settings.rows,
-            expanded.then_some(0),
+            &settings.expanded,
+            |source| request.attachment().as_ref() == Some(source),
         );
         request.tile = Some(Tile { owner, layout });
         request.columns = layout.columns;

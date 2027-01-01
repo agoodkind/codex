@@ -6,9 +6,9 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::CheckStatus;
-use super::FAIL_THRESHOLD;
-use super::GIB;
-use super::WARNING_THRESHOLD;
+use super::capacity::FAIL_THRESHOLD;
+use super::capacity::GIB;
+use super::capacity::WARNING_THRESHOLD;
 use super::check;
 use super::check_with_paths;
 

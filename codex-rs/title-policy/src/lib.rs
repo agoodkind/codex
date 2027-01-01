@@ -109,3 +109,56 @@ pub fn validate(title: String, max_chars: usize) -> Option<String> {
     }
     (3..=5).contains(&word_count).then_some(title)
 }
+
+pub enum RenameReadiness {
+    Stale,
+    WaitingForWorkspace,
+    ProviderUnavailable,
+    Ready,
+}
+
+pub fn rename_readiness(
+    current_thread: bool,
+    model_available: bool,
+    workspace_pending: bool,
+) -> RenameReadiness {
+    if !current_thread {
+        RenameReadiness::Stale
+    } else if model_available {
+        RenameReadiness::Ready
+    } else if workspace_pending {
+        RenameReadiness::WaitingForWorkspace
+    } else {
+        RenameReadiness::ProviderUnavailable
+    }
+}
+
+pub fn has_rename_context<Context>(latest_turn: Option<&Context>, inherited: bool) -> bool {
+    latest_turn.is_some() || inherited
+}
+
+pub fn default_model<'a>(
+    configured: Option<String>,
+    supports_preferred_model: impl FnOnce() -> bool,
+    preferred: &'a str,
+    current: &'a str,
+) -> String {
+    configured.unwrap_or_else(|| {
+        if supports_preferred_model() {
+            preferred
+        } else {
+            current
+        }
+        .to_owned()
+    })
+}
+
+pub fn can_review_checkpoint(
+    deferred: bool,
+    expected_title: &str,
+    current_title: Option<&str>,
+    background_model_available: bool,
+    read_only: bool,
+) -> bool {
+    (deferred || current_title == Some(expected_title)) && background_model_available && !read_only
+}

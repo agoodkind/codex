@@ -14,6 +14,7 @@ use crate::error_code::server_draining_error;
 
 // [ag] See fork.rs.
 mod fork;
+use codex_request_admission::turn::LocalRequests;
 pub(crate) use fork::ChatRequest;
 use fork::Pause;
 
@@ -23,12 +24,6 @@ struct AdmissionState {
     pause: Option<Pause>,
     active: usize,
     local: HashMap<ThreadId, LocalRequests>,
-}
-
-#[derive(Debug, Default)]
-struct LocalRequests {
-    active: usize,
-    starts: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +120,7 @@ impl Drop for TurnAdmissionPause {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // [ag] Rollback can overlap queued requests. Keep their permits valid
         // until they finish, even if another update starts first.
-        state.local.retain(|_, requests| requests.active != 0);
+        state.local.retain(|_, requests| requests.is_active());
         state.pause = None;
         if !state.closed {
             self.0.resumed_tx.send_replace(());
@@ -158,14 +153,12 @@ impl Drop for TurnPermit {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rolling = state.pause == Some(Pause::Rolling);
         if let Some((id, kind)) = self.1
             && let Some(requests) = state.local.get_mut(&id)
+            && requests.release(kind, rolling)
         {
-            requests.active -= 1;
-            requests.starts -= usize::from(kind == ChatRequest::Start);
-            if requests.active == 0 && state.pause != Some(Pause::Rolling) {
-                state.local.remove(&id);
-            }
+            state.local.remove(&id);
         }
         state.active -= 1;
         self.0.active_tx.send_replace(state.active);

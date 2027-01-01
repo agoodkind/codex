@@ -176,12 +176,12 @@ impl TurnEnvironment {
             .as_ref()
             .is_some_and(|spec| spec.enabled() && spec.credential_broker_enabled());
         let cwd_matches_selection = self.selection.cwd == PathUri::from_abs_path(cwd);
-        if !config.features.enabled(Feature::ShellSnapshot)
-            || (!cwd_matches_selection && !credential_broker_enabled)
-            || command.len() < 3
-            || !matches!(command[1].as_str(), "-lc" | "-c")
-            || (command[1] == "-c" && !credential_broker_enabled)
-        {
+        if !codex_protocol::launch_environment::shell::allows_snapshot(
+            config.features.enabled(Feature::ShellSnapshot),
+            cwd_matches_selection,
+            credential_broker_enabled,
+            command,
+        ) {
             return None;
         }
         if let launch::SnapshotSource::Capture { revision, sandbox } =
@@ -1266,9 +1266,10 @@ impl Session {
 
         let mut per_turn_config = per_turn_config;
         // [ag] Descendants inherit the original coordinator's selection.
-        if session_source.parent_thread_id().is_none()
-            && let Some(key) = step_settings.selected_collaboration_mode().mode.pair_key()
-        {
+        if let Some(key) = codex_provider_request::coordinator_pair(
+            session_source.parent_thread_id().is_some(),
+            step_settings.selected_collaboration_mode().mode,
+        ) {
             per_turn_config.subagent_model = per_turn_config.delegation.subagent(key);
         }
         if let Some(budget) = super::token_budget::model_defaults(&per_turn_config, model_info) {

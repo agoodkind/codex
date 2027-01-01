@@ -68,19 +68,6 @@ pub(super) fn tab(
 ) -> StatusTab {
     let connection = versions.connection.as_ref();
     let server = connection.and_then(|c| c.version.as_deref());
-    let outdated = matches!(status.notice, crate::history_cell::ForkNotice::Outdated)
-        || crate::fork_update::release_outdated(
-            status.latest.as_deref(),
-            [
-                Some(running),
-                server,
-                versions.server.as_deref(),
-                versions.successor.as_deref(),
-                versions.cli.as_deref(),
-            ]
-            .into_iter()
-            .flatten(),
-        );
     let width = usize::from(width);
     let formatter = FieldFormatter::from_labels(["Background server"], width / 3, "  ");
     let details = updates::Versions {
@@ -92,6 +79,7 @@ pub(super) fn tab(
         cli: versions.cli.as_deref(),
         last_upgrade: versions.last_upgrade.as_deref(),
     };
+    let outdated = codex_release_status::observations_outdated(status, &details);
     let rows = updates::rows(status, &details, outdated, &super::update_palette())
         .into_iter()
         .map(|row| match row {
