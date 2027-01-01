@@ -1,0 +1,11 @@
+name: Prepare the Linux archive
+description: Check the executable and assemble the Linux package.
+runs:
+  using: composite
+  steps:
+    # [ag] Stop the release when the linked executable cannot start.
+    - name: Check that the CLI starts
+      shell: bash
+      run: codex-rs/target/${{ env.TARGET }}/release/codex --version
+    - shell: bash
+      run: ruby fork/release/linux.rb package

@@ -1,0 +1,25 @@
+name: Install Apple signing and disk image tools
+description: Install the pinned signing and disk image utilities on Linux.
+runs:
+  using: composite
+  steps:
+    - uses: jaxxstorm/action-install-gh-release@v4.0.0
+      with:
+        repo: indygreg/apple-platform-rs
+        tag: apple-codesign/0.29.0
+        asset-name: apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+        binaries-location: apple-codesign-0.29.0-x86_64-unknown-linux-musl
+        digest: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+    - name: Refresh package indexes
+      shell: bash
+      run: sudo apt-get update
+    - name: Install HFS+ tools and compression libraries
+      shell: bash
+      run: sudo apt-get install -y --no-install-recommends xorriso liblzfse-dev
+    - uses: jaxxstorm/action-install-gh-release@v4.0.0
+      with:
+        repo: JuliaBinaryWrappers/libdmg_hfsplus_jll.jl
+        tag: libdmg_hfsplus-v0.5.1+0
+        asset-name: libdmg_hfsplus.v0.5.1.x86_64-linux-gnu.tar.gz
+        binaries-location: bin
+        digest: cf1a81eab35035ee1faca1ab4dc8a6f6c81973efa20b5a6eb07de5fac1840dea
