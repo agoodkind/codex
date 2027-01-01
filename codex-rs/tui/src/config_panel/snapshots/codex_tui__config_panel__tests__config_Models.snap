@@ -11,7 +11,7 @@ expression: "render(&panel, 140)"
 › Current model            GPT-5 (High) ›       Choose a model and reasoning effort for this chat
   Model providers          Choose ›             Manage provider accounts and models or set the default provider for new chats
   Model preferences        By provider ›        Set normal and Plan mode reasoning defaults for each provider
-  Delegation               0 pairs ›            Choose model pairs and coordinator access
+  Delegation               0 teams ›            Configure agent teams and coordinator access
   Chat title model         Use chat model ›     Choose a model for chat titles and /rename
   Reasoning summary        Auto (default) ›     Choose the reasoning summary style for new chats on the connected server
 

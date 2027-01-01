@@ -1,5 +1,6 @@
 use crate::agent::host::AgentConcurrencyLimit;
 use crate::agent::types::ResolvedMultiAgentV2UsageHints;
+use crate::config::Config;
 use crate::config::MultiAgentV2Config;
 use crate::context::MultiAgentRoleInstructions;
 use crate::session::session::Session;
@@ -30,7 +31,7 @@ pub(super) fn usage_hint_text(
     );
     let snapshot = session_usage_hints(
         session,
-        &turn_context.config.multi_agent_v2,
+        &turn_context.config,
         multi_agent_messages,
         !turn_context.config.update_plan_enabled && turn_context.config.model_catalog.is_none(),
         !turn_context.root_capabilities_restricted
@@ -52,7 +53,7 @@ pub(super) fn usage_hint_text(
 // snapshot as the parent's world state without making a host request.
 pub(crate) fn session_usage_hints(
     session: &Session,
-    config: &MultiAgentV2Config,
+    config: &Config,
     multi_agent_messages: ResolvedMultiAgentMessages<'_>,
     omit_update_plan_instructions: bool,
     config_tools_enabled: bool,
@@ -73,13 +74,26 @@ pub(crate) fn session_usage_hints(
             true,
         ),
     };
-    resolve_usage_hints(
-        config,
+    let mut hints = resolve_usage_hints(
+        &config.multi_agent_v2,
         multi_agent_messages,
         omit_update_plan_instructions,
         subagent_limit,
         can_increase && config_tools_enabled,
-    )
+    );
+    if config.active_team.is_some() {
+        // [ag]
+        for hint in [&mut hints.root, &mut hints.subagent].into_iter().flatten() {
+            if let MultiAgentRoleInstructions::Composed {
+                expose_model_overrides,
+                ..
+            } = hint
+            {
+                *expose_model_overrides = false;
+            }
+        }
+    }
+    hints
 }
 
 // Older unmarked roles used the parent's ConfigTools flag for both roles.

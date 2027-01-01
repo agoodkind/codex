@@ -1,6 +1,9 @@
 use super::*;
 use codex_protocol::delegation::CoordinationLevel;
 
+#[path = "team_model_picker.rs"]
+mod team_model_picker; // [ag] Team edits must leave the active chat unchanged.
+
 #[tokio::test]
 async fn ag_coordination_remembers_the_choice_for_only_this_chat() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
@@ -37,7 +40,7 @@ async fn ag_coordination_remembers_the_choice_for_only_this_chat() {
 }
 
 #[tokio::test]
-async fn ag_delegation_model_command_opens_pairs_without_changing_access() {
+async fn ag_delegation_model_command_opens_teams_without_changing_access() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
     chat.thread_id = Some(ThreadId::new());
     let mode = ModeKind::DelegationWeb;
@@ -101,6 +104,25 @@ async fn ag_delegation_checkboxes_select_files_and_web_independently() {
 }
 
 #[tokio::test]
+async fn ag_delegation_permissions_remain_readable_in_a_narrow_picker() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
+    chat.open_access_checkboxes(false, CoordinationLevel::Delegate.suggested());
+    let popup = render_bottom_popup(&chat, 64);
+    let rendered = popup.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    for phrase in [
+        "Each subagent keeps its own permissions.",
+        "Inspect Files Read files and search the workspace.",
+        "Search the Web Look up information online.",
+        "Run Commands and Edit Files Execute commands and modify files.",
+        "Workspace restrictions and approval settings still apply.",
+        "Changes apply to subsequent tool calls, including during the current turn.",
+    ] {
+        assert_eq!(rendered.matches(phrase).count(), 1, "{popup}");
+    }
+}
+
+#[tokio::test]
 async fn ag_preferred_startup_mode_only_affects_fresh_chats() {
     use codex_config::config_toml::delegation::StartupMode;
     let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
@@ -113,6 +135,64 @@ async fn ag_preferred_startup_mode_only_affects_fresh_chats() {
     assert_eq!(chat.active_mode_kind(), ModeKind::Default);
     chat.handle_key_event(KeyCode::BackTab.into());
     assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+}
+
+#[tokio::test]
+async fn ag_plan_back_returns_to_levels_without_applying_permissions() {
+    use codex_settings::subagent::Action;
+    for back in [KeyCode::Esc, KeyCode::Enter] {
+        let (mut chat, mut events, mut ops) = make_chatwidget_manual(None).await;
+        let id = ThreadId::new();
+        chat.thread_id = Some(id);
+        chat.open_plan_coordination(id, None, None);
+        chat.handle_key_event(KeyCode::Down.into());
+        chat.handle_key_event(KeyCode::Enter.into());
+        let access = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|e| {
+                if let AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) = e
+                    && let Action::PlanAccess(thread, None, access) = *action
+                    && thread == id
+                {
+                    Some(access)
+                } else {
+                    None
+                }
+            })
+            .expect("Choosing a level opens its tool permissions");
+        assert_eq!(access, CoordinationLevel::Review.suggested());
+        chat.open_plan_access_checkboxes(id, None, access);
+        chat.handle_key_event(KeyCode::Char(' ').into());
+        let permissions = render_bottom_popup(&chat, 106);
+        assert!(permissions.contains("Verify and Review"), "{permissions}");
+        assert!(permissions.contains("Back"), "{permissions}");
+        let rendered = permissions.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            rendered.contains("Select Implement Plan to apply these permissions and start work."),
+            "{permissions}"
+        );
+        assert!(
+            !rendered.contains("during the current turn"),
+            "{permissions}"
+        );
+        if back == KeyCode::Enter {
+            chat.handle_key_event(KeyCode::End.into());
+        }
+        chat.handle_key_event(back.into());
+        let levels = render_bottom_popup(&chat, 64);
+        assert!(levels.contains("Choose a Coordination Level"), "{levels}");
+        chat.handle_key_event(KeyCode::Esc.into());
+        let actions = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| match e {
+                AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => Some(*action),
+                AppEvent::SelectCoordination { .. } => panic!("Back applied tool permissions"),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(actions.as_slice(), [Action::ReturnToPlan(thread, None, None)] if *thread == id)
+        );
+        assert_no_submit_op(&mut ops);
+    }
 }
 
 #[tokio::test]

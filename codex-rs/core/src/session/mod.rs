@@ -1346,6 +1346,7 @@ impl Session {
             dynamic_tools: Arc::from(dynamic_tools),
             user_shell_override,
         };
+        session_configuration.select_active_team(); // [ag]
         if matches!(conversation_history, InitialHistory::Resumed(_))
             && let Some(captured) = &inherited_environments
         {

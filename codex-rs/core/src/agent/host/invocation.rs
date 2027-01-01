@@ -5,7 +5,6 @@ use super::types::HostThreadSpawnReservation;
 use super::types::PreparedChildContext;
 use crate::agent::child_config::fork;
 use crate::agent::child_config::inherited_developer_instructions;
-use crate::agent::child_config::resolve_spawn_agent_model_overrides;
 use crate::agent::control::inherited_dynamic_tools;
 use crate::codex_thread::CodexThread;
 use crate::function_tool::FunctionCallError;
@@ -195,9 +194,15 @@ pub(crate) async fn create(
     reservation: HostThreadSpawnReservation,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     with_live_invocation(thread, invocation, |step| async move {
-        let (settings, task_name) =
-            crate::thread_spawn::prepare(&thread.session, &step, &invocation.call_id, request)
-                .await?;
+        let (settings, task_name) = crate::thread_spawn::prepare(
+            &thread.session,
+            &step,
+            &invocation.call_id,
+            request,
+            fork::SpawnRoute::Plaintext,
+            /*team_member*/ None,
+        )
+        .await?;
         Box::pin(create_spawn(
             thread,
             invocation,
@@ -219,14 +224,20 @@ pub(crate) async fn prepare(
     with_live_invocation(thread, invocation, |step| async move {
         let turn = &step.turn;
         let mut config = (*turn.config).clone();
-        let model =
-            fork::select(&mut config, turn, None, model).map_err(ThreadSpawnError::Preparation)?;
-        let catalog =
-            fork::catalog(&thread.session, turn, &config).map_err(ThreadSpawnError::Preparation)?;
-        let model_overrides =
-            resolve_spawn_agent_model_overrides(&catalog, &step, &config, model, reasoning_effort)
-                .await
-                .map_err(ThreadSpawnError::Preparation)?;
+        let prepared = fork::prepare_model(
+            &thread.session,
+            &step,
+            &mut config,
+            fork::ModelSelection {
+                route: fork::SpawnRoute::Plaintext,
+                team_member: None,
+                provider: None,
+                model,
+                effort: reasoning_effort,
+            },
+        )
+        .await
+        .map_err(ThreadSpawnError::Preparation)?;
         let dynamic_tools =
             inherited_dynamic_tools(thread, &turn.config, turn.multi_agent_version).await;
         let state = thread.session.services.local_agent_runtime.upgrade()?;
@@ -243,7 +254,7 @@ pub(crate) async fn prepare(
             thread.session.services.exec_policy.snapshot();
         Ok(PreparedChildContext {
             model_provider: config.model_provider_id,
-            model_overrides,
+            model_overrides: prepared.overrides,
             multi_agent_version: turn.multi_agent_version,
             originator: turn.originator.clone(),
             base_instructions: thread.session.get_base_instructions().await,

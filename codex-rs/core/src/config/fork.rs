@@ -6,7 +6,29 @@ use codex_config::config_toml::ProviderReasoning;
 use codex_config::config_toml::QuestionMode;
 use codex_config::config_toml::ToolsToml;
 use codex_config::config_toml::delegation::Delegation;
+use codex_config::config_toml::delegation::Team;
 use serde::Deserialize;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveTeam {
+    key: [u8; 16],
+    pub(crate) roster: Arc<Team>,
+}
+
+impl Config {
+    pub(crate) fn select_active_team(config: &mut Arc<Self>, key: Option<[u8; 16]>) {
+        if config.active_team.as_ref().map(|team| team.key) != key {
+            let config = Arc::make_mut(config);
+            config.active_team = key.and_then(|key| {
+                config.delegation.team_by_key(key).map(|team| ActiveTeam {
+                    key,
+                    roster: Arc::new(team),
+                })
+            });
+        }
+    }
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]

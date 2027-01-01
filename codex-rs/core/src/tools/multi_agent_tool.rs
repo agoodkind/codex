@@ -34,6 +34,11 @@ pub(super) fn multi_agent_v2_handler(
             if tool.name == "spawn_agent"
                 && let Some(catalog) = parameters.properties.as_mut()
             {
+                let team_member_required = tool
+                    .parameters
+                    .required
+                    .as_ref()
+                    .is_some_and(|required| required.iter().any(|name| name == "team_member"));
                 // [ag] A catalog cannot restore a model choice that the runtime removed.
                 spawn::constrain_catalog(catalog, &mut properties);
                 // Catalog overrides cannot enable the selector or require it.
@@ -55,7 +60,13 @@ pub(super) fn multi_agent_v2_handler(
                         spawn::allow_required(name, catalog.contains_key("model"))
                             && name != "environment_ids"
                             && (name != "service_tier" || catalog.contains_key(name))
+                            && (name != "reasoning_effort" || catalog.contains_key(name))
                     });
+                    parameters.required = Some(required.into_boxed_slice());
+                }
+                if team_member_required {
+                    let mut required = parameters.required.take().unwrap_or_default().into_vec();
+                    required.push("team_member".to_owned());
                     parameters.required = Some(required.into_boxed_slice());
                 }
             }

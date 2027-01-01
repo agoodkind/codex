@@ -260,6 +260,39 @@ fn escape_without_vim_cancels_prompt() {
     assert_eq!(view.completion(), Some(ViewCompletion::Cancelled));
 }
 
+#[test]
+fn ag_prompt_back_cancels_without_submitting_the_draft() {
+    for input in [KeyCode::Esc, KeyCode::Tab, KeyCode::Null] {
+        let (view, submitted) = custom_prompt_view();
+        let mut view = view.with_back_button();
+        view.handle_paste("Unsaved Team".into());
+        let area = Rect::new(0, 0, 70, 8);
+        let mut buffer = Buffer::empty(area);
+        view.render(area, &mut buffer);
+        let button = view.selectable_area().expect("painted Back button");
+        let label = (button.left()..button.right())
+            .map(|x| buffer[(x, button.y)].symbol())
+            .collect::<String>();
+        assert_eq!(label, "[ Back ]");
+
+        match input {
+            KeyCode::Esc => view.handle_key_event(KeyCode::Esc.into()),
+            KeyCode::Tab => {
+                view.handle_key_event(KeyCode::Tab.into());
+                view.handle_key_event(KeyCode::Enter.into());
+            }
+            _ => view.handle_rendered_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: button.x + 2,
+                row: button.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+        }
+        assert_eq!(view.completion(), Some(ViewCompletion::Cancelled));
+        assert!(submitted.try_recv().is_err());
+    }
+}
+
 fn custom_prompt_view() -> (CustomPromptView, Receiver<String>) {
     let (submitted, submitted_rx) = std::sync::mpsc::channel();
     let view = CustomPromptView::new(

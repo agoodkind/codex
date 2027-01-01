@@ -10,11 +10,15 @@ use super::thread_settings;
 use super::turn_context::PredictionSource;
 use super::turn_context::TurnContext;
 use crate::WithTurnExtensionData;
+use crate::config::Config;
+use crate::config::ConstraintError;
+use crate::config::ConstraintResult;
 use crate::state::TurnAdmission;
 use crate::state::TurnKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_provider_request::coordinator_pair;
 use codex_provider_request::switching;
 use codex_provider_request::switching::RequestChanges;
 use codex_provider_request::switching::Sampling;
@@ -43,6 +47,39 @@ fn sampling(settings: &ResolvedStepSettings) -> Sampling<'_> {
     Sampling {
         effort: settings.effective_reasoning_effort(),
         tier: settings.service_tier.as_deref(),
+    }
+}
+
+impl SessionConfiguration {
+    fn coordinator_team_key(&self) -> Option<[u8; 16]> {
+        coordinator_pair(
+            self.session_source.parent_thread_id().is_some(),
+            self.step_settings.collaboration_mode.mode,
+        )
+    }
+
+    pub(super) fn select_active_team(&mut self) {
+        if self.session_source.parent_thread_id().is_none() {
+            let team_key = self.coordinator_team_key();
+            Config::select_active_team(&mut self.original_config_do_not_use, team_key);
+        }
+    }
+
+    pub(super) fn update_active_team(&mut self, previous: &Self) -> ConstraintResult<()> {
+        self.select_active_team();
+        let team_key = self.coordinator_team_key();
+        if team_key.is_some()
+            && team_key != previous.coordinator_team_key()
+            && self.original_config_do_not_use.active_team.is_none()
+        {
+            return Err(ConstraintError::InvalidValue {
+                field_name: "collaboration_mode",
+                candidate: "unavailable Agent Team".to_owned(),
+                allowed: "saved Agent Teams".to_owned(),
+                requirement_source: codex_config::RequirementSource::Unknown,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -125,13 +162,12 @@ impl Session {
         next.mode_revision = current.mode_revision;
         next.mcp_approvals_reviewer_override = current.mcp_approvals_reviewer_override;
         let mut context_config = (*turn.config).clone();
-        // A pair change can replace only the subagent model.
-        if turn.session_source.parent_thread_id().is_none() {
-            context_config.subagent_model = next
-                .selected_collaboration_mode()
-                .mode
-                .pair_key()
-                .and_then(|key| config.delegation.subagent(key));
+        let team_key =
+            |mode| coordinator_pair(turn.session_source.parent_thread_id().is_some(), mode);
+        if team_key(next.selected_collaboration_mode().mode)
+            != team_key(current.selected_collaboration_mode().mode)
+        {
+            context_config.active_team.clone_from(&config.active_team);
         }
         let restart = sampling(&next)
             .requires_restart(
@@ -140,7 +176,7 @@ impl Session {
                     model: model_changed,
                     mode: next.selected_collaboration_mode().mode
                         != current.selected_collaboration_mode().mode,
-                    subagent: context_config.subagent_model != turn.config.subagent_model,
+                    subagent: context_config.active_team != turn.config.active_team,
                     requested_tier: updates
                         .step_settings
                         .service_tier
@@ -235,6 +271,13 @@ impl Session {
                         || !Arc::ptr_eq(updated.models_manager(self), catalog)
                     {
                         return Err("The model catalog changed. Select the model again.".to_owned());
+                    }
+                    if updated.original_config_do_not_use.active_team
+                        != candidate.original_config_do_not_use.active_team
+                    {
+                        return Err(
+                            "The saved Agent Team changed. Select the team again.".to_owned()
+                        );
                     }
                     self.validate_active_step_settings(
                         turn,

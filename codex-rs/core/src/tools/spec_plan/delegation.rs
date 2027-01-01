@@ -32,9 +32,9 @@ pub(super) fn build(
 ) -> CodexResult<ToolRouter> {
     let turn = context.turn_context;
     let model = context.model_info;
-    if coordinator.mode().pair_key().is_some() && turn.config.subagent_model.is_none() {
+    if coordinator.mode().pair_key().is_some() && turn.config.active_team.is_none() {
         return Err(CodexErrorDetails::InvalidRequest(
-            "The saved model pair is unavailable. Select another pair with /model.".into(),
+            "The saved Agent Team is unavailable. Select another team with /model.".into(),
         )
         .into());
     }

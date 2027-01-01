@@ -751,11 +751,11 @@ impl ModeKind {
             Self::DelegationWeb => "Delegation (Files and web)",
             Self::Coordinated(mode) => match mode.coordination.level {
                 crate::delegation::CoordinationLevel::Delegate => {
-                    "Delegation (Delegate everything)"
+                    "Delegation (Delegate Everything)"
                 }
-                crate::delegation::CoordinationLevel::Review => "Delegation (Verify and review)",
-                crate::delegation::CoordinationLevel::Help => "Delegation (Help with the work)",
-                crate::delegation::CoordinationLevel::Share => "Delegation (Share the work)",
+                crate::delegation::CoordinationLevel::Review => "Delegation (Verify and Review)",
+                crate::delegation::CoordinationLevel::Help => "Delegation (Help with the Work)",
+                crate::delegation::CoordinationLevel::Share => "Delegation (Share the Work)",
             },
             Self::Default => "Default",
         }

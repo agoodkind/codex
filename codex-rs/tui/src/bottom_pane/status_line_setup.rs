@@ -360,6 +360,7 @@ impl StatusLineSetupView {
             orderable: false,
             section_break_after: true,
             on_activate: None,
+            cancel_on_select: false,
         });
 
         items.extend(preview_data.picker_items(

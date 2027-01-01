@@ -6,6 +6,8 @@ use crate::agent::api::AgentInput;
 use crate::agent::api::SpawnRequest;
 use crate::agent::child_config::SpawnConfigOptions;
 use crate::agent::child_config::SpawnConfigVersion;
+use crate::agent::child_config::fork::ModelSelection;
+use crate::agent::child_config::fork::SpawnRoute;
 use crate::agent::child_config::prepare_agent_spawn_config;
 use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::agent::next_thread_spawn_depth;
@@ -44,6 +46,8 @@ pub(crate) struct ThreadSpawnRequest {
     pub task_name: String,
     /// Explicit encoding: hosts normally provide plaintext; native tools can forward ciphertext.
     pub message: AgentMessage,
+    pub(crate) route: SpawnRoute,           // [ag]
+    pub(crate) team_member: Option<String>, // [ag]
     /// `None` starts fresh; `FullHistory` uses native fork preparation.
     pub fork_mode: Option<SpawnAgentForkMode>,
     pub agent_type: Option<String>,
@@ -106,11 +110,21 @@ pub(crate) async fn spawn(
     session: &Session,
     step_context: &StepContext,
     call_id: &ToolCallId,
-    request: ThreadSpawnRequest,
+    mut request: ThreadSpawnRequest,
     environment_ids: Option<Vec<String>>,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
+    let route = request.route;
+    let team_member = request.team_member.take();
     let (request, message) = request.into_parts()?;
-    let (mut settings, task_name) = prepare(session, step_context, call_id, request).await?;
+    let (mut settings, task_name) = prepare(
+        session,
+        step_context,
+        call_id,
+        request,
+        route,
+        team_member.as_deref(),
+    )
+    .await?;
     if settings.config.model_provider_id != step_context.turn.config.model_provider_id
         && matches!(message, AgentMessage::Encrypted(_))
     {
@@ -169,6 +183,8 @@ pub(crate) async fn prepare(
     step_context: &StepContext,
     call_id: &str,
     request: ThreadCreateRequest,
+    route: SpawnRoute,
+    team_member: Option<&str>,
 ) -> Result<(ChildSpawnSettings, AgentPath), ThreadSpawnError> {
     let turn = &step_context.turn;
     let ThreadCreateRequest {
@@ -191,9 +207,13 @@ pub(crate) async fn prepare(
             version: SpawnConfigVersion::V2,
             full_history_fork: matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory)),
             role_name,
-            model: model.as_deref(),
-            model_provider: model_provider.as_deref(),
-            reasoning_effort,
+            selection: ModelSelection {
+                route,
+                team_member,
+                model: model.as_deref(),
+                provider: model_provider.as_deref(),
+                effort: reasoning_effort,
+            },
             service_tier,
         },
     )
@@ -236,7 +256,7 @@ pub(crate) async fn prepare(
         );
         Some(session_usage_hints(
             session,
-            &config.multi_agent_v2,
+            &config,
             child_multi_agent_messages,
             !config.update_plan_enabled && config.model_catalog.is_none(),
             /*config_tools_enabled*/ false,

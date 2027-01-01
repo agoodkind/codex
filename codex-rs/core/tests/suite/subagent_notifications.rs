@@ -125,6 +125,8 @@ const TURN_0_FORK_PROMPT: &str = "seed fork context";
 const TURN_1_PROMPT: &str = "spawn a child and continue";
 const TURN_2_NO_WAIT_PROMPT: &str = "follow up without wait";
 const CHILD_PROMPT: &str = "child: do work";
+#[path = "agent_teams.rs"]
+mod agent_teams; // [ag]
 #[path = "subagent_providers.rs"]
 mod subagent_providers; // [ag]
 

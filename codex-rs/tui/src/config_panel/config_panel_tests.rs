@@ -25,7 +25,7 @@ use tokio::sync::mpsc::unbounded_channel;
 
 const STATUS: ConfigPanelStatus = ConfigPanelStatus {
     current_model: Err("Reconnect to change the current model"),
-    pair_count: 0,
+    team_count: 0,
     question_mode: codex_config::config_toml::QuestionMode::Wait,
     keep_recent_percent: 0,
     transcript_mode: crate::transcript_mode::TranscriptMode::Owned,

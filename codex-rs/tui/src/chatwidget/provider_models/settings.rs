@@ -21,7 +21,7 @@ impl ChatWidget {
             return;
         }
         let request_id = self.start_settings_picker(destination);
-        server.discover_picker_models(request_id, None, self.app_event_tx.clone());
+        server.fetch_settings_model_providers(request_id, self.app_event_tx.clone());
     }
 
     pub(in crate::chatwidget) fn start_settings_picker(
@@ -57,17 +57,12 @@ impl ChatWidget {
             Destination::Preferences => {
                 "Choose a model to set normal and Plan mode reasoning levels."
             }
-            Destination::Delegation(_, true) => "Choose the coordinator model for this pair.",
-            Destination::Delegation(_, false) => "Choose the subagent model for this pair.",
         };
         self.model_menu_header(title, hint)
     }
 
     pub(super) fn settings_current(&self, provider: &str, model: Option<&str>) -> Option<bool> {
         let settings = &self.local_settings;
-        let matches_target = |target: &Target| {
-            target.provider == provider && model.is_none_or(|id| id == target.model)
-        };
         Some(match self.fork.provider_picker.destination.as_ref()? {
             Destination::Feature(page) => {
                 let (account, selected) = page.target(&settings.tui);
@@ -78,10 +73,6 @@ impl ChatWidget {
                 .model_picker
                 .get(provider)
                 .is_some_and(|pref| model.is_none_or(|id| pref.model == id)),
-            Destination::Delegation(draft, true) => matches_target(&draft.coordinator),
-            Destination::Delegation(draft, false) => {
-                draft.subagent.as_ref().is_some_and(matches_target)
-            }
         })
     }
 
@@ -237,9 +228,6 @@ impl ChatWidget {
                 provider.into(),
                 preset,
             ),
-            Destination::Delegation(draft, main) => {
-                codex_settings::subagent::choose((**draft).clone(), *main, target)
-            }
         };
         SelectionItem {
             name: match label {

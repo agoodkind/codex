@@ -645,6 +645,14 @@
       },
       "type": "object"
     },
+    "Capability": {
+      "enum": [
+        "speed",
+        "balanced",
+        "deep"
+      ],
+      "type": "string"
+    },
     "ChatTitles": {
       "additionalProperties": false,
       "properties": {
@@ -2073,10 +2081,26 @@
             "web": false
           }
         },
+        "default_team": {
+          "type": "string"
+        },
         "pairs": {
-          "default": [],
           "items": {
             "$ref": "#/definitions/Pair"
+          },
+          "type": "array"
+        },
+        "provider_overrides": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "teams": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Team"
           },
           "type": "array"
         }
@@ -3629,6 +3653,25 @@
           "type": "string"
         }
       ]
+    },
+    "Member": {
+      "properties": {
+        "capability": {
+          "$ref": "#/definitions/Capability"
+        },
+        "id": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/TeamTarget"
+        }
+      },
+      "required": [
+        "capability",
+        "id",
+        "target"
+      ],
+      "type": "object"
     },
     "MemoriesToml": {
       "additionalProperties": false,
@@ -6035,6 +6078,50 @@
         },
         "provider": {
           "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "Team": {
+      "properties": {
+        "coordinator": {
+          "$ref": "#/definitions/TeamTarget"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "subagents": {
+          "items": {
+            "$ref": "#/definitions/Member"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "coordinator",
+        "id",
+        "name",
+        "subagents"
+      ],
+      "type": "object"
+    },
+    "TeamTarget": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "$ref": "#/definitions/ReasoningEffort"
         }
       },
       "required": [
@@ -9228,9 +9315,10 @@
           "level": "delegate",
           "web": false
         },
-        "pairs": []
+        "provider_overrides": {},
+        "teams": []
       },
-      "description": "[ag] Choose model pairs and coordinator access for Delegation."
+      "description": "[ag] Choose agent teams and coordinator access for Delegation."
     },
     "desktop": {
       "additionalProperties": true,

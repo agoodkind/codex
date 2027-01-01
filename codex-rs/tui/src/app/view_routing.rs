@@ -404,6 +404,8 @@ impl ThreadView {
             | AppEvent::ProviderModels { .. }
             | AppEvent::OpenProviderPage { .. }
             | AppEvent::ProviderModelsLoaded { .. }
+            | AppEvent::FetchTeamModelProviders { .. }
+            | AppEvent::TeamModelReasoning { .. }
             | AppEvent::UpdateModel(_)
             | AppEvent::SwitchToDaybreakModel { .. }
             | AppEvent::UpdateReasoningEffort(_)

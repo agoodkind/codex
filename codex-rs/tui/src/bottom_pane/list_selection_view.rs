@@ -3,6 +3,8 @@
 //! Controls and overflow indicators keep their own rows outside the result viewport.
 //! Letter-labeled children are indented and do not consume numeric shortcuts.
 
+pub(super) mod delegation; // [ag] Lay out agent teams and their members.
+
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -171,6 +173,7 @@ pub(crate) type OnCancelCallback = Option<Box<dyn Fn(&AppEventSender) + Send + S
 /// be accepted and are skipped by keyboard navigation.
 #[derive(Default)]
 pub(crate) struct SelectionItem {
+    pub delegation_group: Option<Box<delegation::Group>>,
     pub name: String,
     /// Indent beneath the preceding parent, using this letter instead of a numeric shortcut.
     pub child_label: Option<char>,
@@ -199,6 +202,7 @@ pub(crate) struct SelectionItem {
     /// Footer hint shown instead while on-demand search is active.
     pub search_footer_hint: Option<Line<'static>>,
     pub dismiss_on_select: bool,
+    pub cancel_on_select: bool,
     /// Require an explicit accept key after a direct shortcut highlights this sensitive item.
     pub require_explicit_confirmation: bool,
     pub dismiss_parent_on_child_accept: bool,
@@ -206,6 +210,16 @@ pub(crate) struct SelectionItem {
     pub disabled_reason: Option<String>,
     /// Optional marker rendered in place of the number for a disabled row.
     pub disabled_gutter_marker: Option<&'static str>,
+}
+
+impl SelectionItem {
+    pub(crate) fn back() -> Self {
+        Self {
+            name: "Back".to_owned(),
+            cancel_on_select: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Construction-time configuration for [`ListSelectionView`].
@@ -220,6 +234,7 @@ pub(crate) struct SelectionItem {
 /// `row_display` controls whether rows can wrap or stay single-line with ellipsis truncation
 /// `description_layout` optionally hides descriptions when their column would become too narrow.
 pub(crate) struct SelectionViewParams {
+    pub delegation_columns: Option<Box<delegation::Tables>>,
     pub presentation: super::ViewPresentation,
     pub picker_surface: PickerSurface,
     /// Upper row budget; compact completion menus retain the default of eight.
@@ -297,6 +312,7 @@ pub(crate) struct SelectionViewParams {
 impl Default for SelectionViewParams {
     fn default() -> Self {
         Self {
+            delegation_columns: None,
             picker_surface: PickerSurface::default(),
             max_visible_rows: MAX_POPUP_ROWS,
             reserve_result_rows: false,
@@ -354,6 +370,7 @@ pub(crate) enum SearchMode {
 /// visible rows and source items and for preserving selection while filters
 /// change.
 pub(crate) struct ListSelectionView {
+    delegation_columns: Option<Box<delegation::Tables>>,
     presentation: super::ViewPresentation,
     picker_surface: PickerSurface,
     max_visible_rows: usize,
@@ -513,6 +530,7 @@ impl ListSelectionView {
             || params.initial_search_query.is_some();
         let search_query = params.initial_search_query.unwrap_or_default();
         let mut s = Self {
+            delegation_columns: params.delegation_columns,
             picker_surface: params.picker_surface,
             max_visible_rows: params.max_visible_rows.max(/*other*/ 1),
             reserve_result_rows: params.reserve_result_rows,
@@ -716,9 +734,11 @@ impl ListSelectionView {
                 .active_items()
                 .iter()
                 .positions(|item| {
-                    item.search_value
-                        .as_ref()
-                        .is_some_and(|v| v.to_lowercase().contains(&query_lower))
+                    item.cancel_on_select
+                        || item
+                            .search_value
+                            .as_ref()
+                            .is_some_and(|v| v.to_lowercase().contains(&query_lower))
                 })
                 .collect();
         } else {
@@ -1013,6 +1033,10 @@ impl ListSelectionView {
             if item.is_disabled || item.disabled_reason.is_some() {
                 return;
             }
+            if item.cancel_on_select && matches!(kind, SelectionActionKind::Primary) {
+                self.on_ctrl_c();
+                return;
+            }
             match kind {
                 SelectionActionKind::Primary => {
                     for act in &item.actions {
@@ -1140,6 +1164,9 @@ impl ListSelectionView {
     }
 
     fn footer_note_lines(&self, width: u16, show_selected_description: bool) -> Vec<Line<'static>> {
+        if let Some(columns) = self.active_columns() {
+            return self.delegation_notes(columns, width);
+        }
         let wrap = |line| word_wrap_lines([line], usize::from(width.max(1)));
         let note = if show_selected_description {
             self.selected_actual_idx()
@@ -1660,7 +1687,7 @@ impl Renderable for ListSelectionView {
         };
 
         // Measure at the same width as the painted rows, including any side panel.
-        let rows = self.build_rows();
+        let rows = self.rows_at_width(effective_rows_width);
         let column_width = ColumnWidthConfig::new(self.col_width_mode, self.name_column_width)
             .with_description_layout(self.description_layout);
         let rows_height = match self.row_display {
@@ -1736,7 +1763,7 @@ impl Renderable for ListSelectionView {
         } else {
             area.width
         };
-        let rows = self.build_rows();
+        let rows = self.rows_at_width(effective_rows_width);
         let column_width = ColumnWidthConfig::new(self.col_width_mode, self.name_column_width)
             .with_description_layout(self.description_layout);
         let show_selected_description = should_show_selected_description_below(
@@ -1917,6 +1944,10 @@ impl Renderable for ListSelectionView {
             } else {
                 Line::from(query_span).render(search_area, buf);
             }
+        }
+
+        if let Some(columns) = self.active_columns() {
+            columns.render_headings(above_area, buf);
         }
 
         // -- List rows --

@@ -47,6 +47,11 @@ impl Providers {
 
 /// The catalog can narrow the model selection but cannot add a provider or model.
 pub fn constrain_catalog<T>(catalog: &mut BTreeMap<String, T>, runtime: &mut BTreeMap<String, T>) {
+    catalog.remove("team_member");
+    if let Some(member) = runtime.remove("team_member") {
+        catalog.remove("reasoning_effort");
+        catalog.insert("team_member".to_owned(), member);
+    }
     catalog.remove("model_provider");
     if !runtime.contains_key("model") {
         catalog.remove("model");
@@ -58,5 +63,5 @@ pub fn constrain_catalog<T>(catalog: &mut BTreeMap<String, T>, runtime: &mut BTr
 }
 
 pub fn allow_required(name: &str, has_model: bool) -> bool {
-    name != "model_provider" && (name != "model" || has_model)
+    name != "model_provider" && name != "team_member" && (name != "model" || has_model)
 }

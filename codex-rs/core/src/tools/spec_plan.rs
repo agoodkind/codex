@@ -1903,9 +1903,11 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
     let can_spawn_v2 = multi_agent_v2_enabled(turn_context)
         && model_allows_delegation(turn_context, context.model_info);
     if native_tools || can_spawn_v2 {
-        let selection =
-            crate::tools::handlers::multi_agents_spec::fork::Selection::new(&turn_context.config);
-        let lookup_enabled = selection.providers.lookup(
+        let selection = crate::tools::handlers::multi_agents_spec::fork::Selection::new(
+            &turn_context.config,
+            multi_agent_v2_enabled(turn_context),
+        );
+        let lookup_enabled = selection.lookup_enabled(
             turn_context
                 .config
                 .features
@@ -2046,7 +2048,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                     None,
                     model_messages.multi_agent_tool_parameters_override("spawn_agent"),
                 );
-                if !selection.providers.shared_by_default {
+                if selection.native_spawn() {
                     registry.register_trusted_with_native_review(spawn, exposure, native_review);
                 }
             }
@@ -2137,7 +2139,8 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
             {
                 registry.add(ListAgentModelsHandler);
             }
-            registry.add_with_exposure(
+            registry.add_v1_spawn(
+                selection.v1_spawn(),
                 SpawnAgentHandler::new(SpawnAgentToolOptions {
                     selection,
                     available_models: turn_context.available_models.clone(),

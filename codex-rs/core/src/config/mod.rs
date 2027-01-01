@@ -1102,9 +1102,10 @@ pub struct Config {
     /// Default model for spawned subagents when the spawn call does not select one.
     pub agent_default_subagent_model: Option<String>,
 
-    /// [ag] Saved pairs and per-chat selections.
+    /// [ag] Saved Agent Teams and coordination preferences.
     pub delegation: codex_config::config_toml::delegation::Delegation,
-    /// [ag] Only a Delegation turn or its descendants can set this choice.
+    pub(crate) active_team: Option<fork::ActiveTeam>, // [ag]
+    /// [ag] Runtime-only subagent model preference outside Agent Teams.
     pub subagent_model: Option<codex_config::config_toml::SubagentModel>,
 
     /// Default reasoning effort for spawned subagents when the spawn call does not select one.
@@ -5138,6 +5139,7 @@ impl Config {
             agent_max_threads,
             agent_default_subagent_model,
             delegation: cfg.delegation,
+            active_team: None,
             subagent_model: None,
             agent_default_subagent_reasoning_effort,
             agent_max_depth,

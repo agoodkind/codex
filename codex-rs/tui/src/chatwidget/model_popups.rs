@@ -3,8 +3,13 @@
 //! These surfaces are tightly related because changing one often redirects
 //! into another, especially while Plan mode is active.
 
+use super::provider_models::team;
+use super::provider_models::team::TEAM_ADVANCED_VIEW_ID;
+use super::provider_models::team::TEAM_REASONING_VIEW_ID;
+use super::provider_models::team::TeamModelSelection;
 use super::session_model_selection::PickerScope;
 use super::*;
+use crate::bottom_pane::delegation_columns;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
 use crate::update_versions::ServerVersionNoticeKind;
 use crate::update_versions::server_version_notice_kind;
@@ -83,17 +88,23 @@ impl ChatWidget {
         if let Some(warning) = self.model_menu_warning_line(codex_build_info::runtime_version()) {
             header.push(warning);
         }
-        self.model_picker_header(header)
+        self.model_picker_header(header, /*team*/ false)
     }
 
-    fn model_picker_header(&self, mut header: Vec<Line<'static>>) -> Box<dyn Renderable> {
-        if self.can_replace_missing_provider() {
-            header.push("Codex remembers this choice for this chat.".dim().into());
-        } else if self.requires_session_model_selection() {
-            if self.model_catalog.provider().is_none() {
-                header.push("Showing the server’s default models.".dim().into());
+    pub(super) fn model_picker_header(
+        &self,
+        mut header: Vec<Line<'static>>,
+        team: bool,
+    ) -> Box<dyn Renderable> {
+        if !team {
+            if self.can_replace_missing_provider() {
+                header.push("Codex remembers this choice for this chat.".dim().into());
+            } else if self.requires_session_model_selection() {
+                if self.model_catalog.provider().is_none() {
+                    header.push("Showing the server’s default models.".dim().into());
+                }
+                header.push("Changes apply only to this session.".dim().into());
             }
-            header.push("Changes apply only to this session.".dim().into());
         }
         Box::new(Paragraph::new(header).wrap(Wrap { trim: false }))
     }
@@ -567,10 +578,14 @@ impl ChatWidget {
         provider: Option<&str>,
         model: String,
         effort: Option<ReasoningEffortConfig>,
+        team: Option<&TeamModelSelection>,
     ) -> Vec<SelectionAction> {
         let Some(provider) = provider else {
             return self.model_selection_actions(model, effort);
         };
+        if let Some(team) = team {
+            return vec![team.pick_action(provider.to_owned(), model, effort)];
+        }
         let scoped = self.scope_model_picker_event();
         let provider = provider.to_owned();
         let warning = effort
@@ -603,6 +618,15 @@ impl ChatWidget {
         preset: ModelPreset,
         provider: Option<String>,
     ) {
+        self.open_reasoning_picker(preset, provider, None);
+    }
+
+    pub(super) fn open_reasoning_picker(
+        &mut self,
+        preset: ModelPreset,
+        provider: Option<String>,
+        team: Option<&TeamModelSelection>,
+    ) {
         let default_effort = preset.default_reasoning_effort.clone();
         let supported = &preset.supported_reasoning_efforts;
 
@@ -634,7 +658,9 @@ impl ChatWidget {
         // [ag] Without a declared effort list, an API key provider chooses its own default.
         let provider_default = provider.as_deref().is_some_and(|id| id != "openai");
         if all_choices.is_empty() && provider_default {
-            for action in self.provider_effort_actions(provider.as_deref(), preset.model, None) {
+            for action in
+                self.provider_effort_actions(provider.as_deref(), preset.model, None, team)
+            {
                 action(&self.app_event_tx);
             }
             return;
@@ -651,28 +677,28 @@ impl ChatWidget {
                 provider.as_deref(),
                 preset.model,
                 choices.first().cloned(),
+                team,
             ) {
                 action(&self.app_event_tx);
             }
             return;
         }
 
-        let default_choice = self.picker_default_effort(provider.as_deref(), &preset, &choices);
+        let default_choice =
+            self.picker_default_effort(provider.as_deref(), &preset, &choices, team.is_some());
 
         let model_slug = preset.model.to_string();
         let model_label = preset.display_name.clone();
-        let (current_model, current_effort) = self.selected_model_and_effort();
-        let is_current_model = current_model == preset.model
-            && provider
-                .as_ref()
-                .is_none_or(|p| p == &self.config.model_provider_id);
-        let initial_selected_idx = choices
-            .iter()
-            .position(|choice| Some(choice) == default_choice.as_ref());
+        let (is_current_model, current_effort) =
+            self.reasoning_picker_current(&preset, provider.as_deref(), team);
         let mut items: Vec<SelectionItem> = Vec::new();
         for choice in choices.iter() {
             let effort = choice.clone();
-            let mut effort_label = Self::reasoning_effort_label(&effort);
+            let mut effort_label = if team.is_some() {
+                team::effort_label(&effort)
+            } else {
+                Self::reasoning_effort_label(&effort)
+            };
             if Some(choice) == default_choice.as_ref() {
                 effort_label.push_str(" (default)");
             }
@@ -686,7 +712,7 @@ impl ChatWidget {
             let show_warning = provider.as_deref().is_none_or(|id| id == "openai")
                 && warn_for_model
                 && warn_effort.as_ref() == Some(&effort);
-            let selected_description = if show_warning {
+            let selected_description = if team.is_none() && show_warning {
                 warning_text.as_ref().map(|warning_message| {
                     description.as_ref().map_or_else(
                         || warning_message.clone(),
@@ -696,18 +722,30 @@ impl ChatWidget {
             } else {
                 None
             };
+            let selected_note = warning_text
+                .as_ref()
+                .filter(|_| team.is_some() && show_warning)
+                .cloned();
+            let (category_tag, description) = match team.and_then(|_| team::effort_example(choice))
+            {
+                Some((best_for, example)) => (Some(best_for.into()), Some(example.into())),
+                None => (None, description),
+            };
 
             let choice_effort = Some(effort);
             let actions = self.provider_effort_actions(
                 provider.as_deref(),
                 model_slug.clone(),
                 choice_effort.clone(),
+                team,
             );
 
             items.push(SelectionItem {
                 name: effort_label,
+                category_tag,
                 description,
                 selected_description,
+                selected_note,
                 is_current: is_current_model && Some(choice) == current_effort.as_ref(),
                 secondary_action: provider
                     .is_none()
@@ -730,46 +768,74 @@ impl ChatWidget {
             } else {
                 "consume"
             };
-            let preset_for_action = preset;
-            let scoped = self.scope_model_picker_event();
-            let actions: Vec<SelectionAction> = vec![Box::new(move |tx| {
-                let event = if let Some(provider) = &provider {
-                    AppEvent::ProviderReasoning {
-                        provider: provider.clone(),
-                        model: preset_for_action.clone(),
-                        advanced: true,
-                    }
+            let action: SelectionAction =
+                if let (Some(team), Some(provider)) = (team, provider.as_ref()) {
+                    team.reasoning_action(TEAM_REASONING_VIEW_ID, provider.clone(), preset, true)
                 } else {
-                    AppEvent::OpenAdvancedReasoningPopup {
-                        model: preset_for_action.clone(),
-                    }
+                    let scoped = self.scope_model_picker_event();
+                    Box::new(move |tx| {
+                        let event = if let Some(provider) = &provider {
+                            AppEvent::ProviderReasoning {
+                                provider: provider.clone(),
+                                model: preset.clone(),
+                                advanced: true,
+                            }
+                        } else {
+                            AppEvent::OpenAdvancedReasoningPopup {
+                                model: preset.clone(),
+                            }
+                        };
+                        tx.send(scoped(event));
+                    })
                 };
-                tx.send(scoped(event));
-            })];
             items.push(SelectionItem {
-                name: "More reasoning…".to_string(),
+                name: if team.is_some() {
+                    "More Reasoning…"
+                } else {
+                    "More reasoning…"
+                }
+                .to_owned(),
                 description: Some(format!("{advanced_label} {verb} usage limits faster")),
                 is_current: is_current_model
                     && current_effort
                         .as_ref()
                         .is_some_and(Self::is_advanced_reasoning_effort),
-                actions,
+                actions: vec![action],
                 dismiss_parent_on_child_accept: true,
                 ..Default::default()
             });
         }
 
-        let header = self.model_picker_header(vec![Line::from(
+        let mut header = vec![Line::from(
             format!("Select Reasoning Level for {model_label}").bold(),
-        )]);
+        )];
+        if team.is_some() {
+            header.push(Line::from(team::EFFORT_GUIDANCE.dim()));
+        }
+        let header = self.model_picker_header(header, team.is_some());
+        let initial_selected_idx =
+            reasoning_initial_selection(&items, &choices, default_choice.as_ref(), team.is_some());
+        if team.is_some() {
+            items.push(SelectionItem::back());
+        }
 
-        self.bottom_pane.show_selection_view(SelectionViewParams {
-            view_id: Some(MODEL_OPTIONS_VIEW_ID),
+        let params = SelectionViewParams {
+            view_id: Some(if team.is_some() {
+                TEAM_REASONING_VIEW_ID
+            } else {
+                MODEL_OPTIONS_VIEW_ID
+            }),
             header,
             items,
             initial_selected_idx,
             ..SelectionViewParams::picker()
-        });
+        };
+        let params = if team.is_some() {
+            delegation_columns(params, Some(team::EFFORT_COLUMNS))
+        } else {
+            params
+        };
+        self.bottom_pane.show_selection_view(params);
     }
 
     /// Open the explicit Max/Ultra effort picker for the given model.
@@ -781,6 +847,15 @@ impl ChatWidget {
         &mut self,
         preset: ModelPreset,
         provider: Option<String>,
+    ) {
+        self.open_advanced_reasoning_picker(preset, provider, None);
+    }
+
+    pub(super) fn open_advanced_reasoning_picker(
+        &mut self,
+        preset: ModelPreset,
+        provider: Option<String>,
+        team: Option<&TeamModelSelection>,
     ) {
         let mut choices = preset
             .supported_reasoning_efforts
@@ -799,14 +874,11 @@ impl ChatWidget {
         }
 
         let model_slug = preset.model.to_string();
-        let (current_model, highlight_choice) = self.selected_model_and_effort();
-        let is_current_model = current_model == preset.model
-            && provider
-                .as_ref()
-                .is_none_or(|p| p == &self.config.model_provider_id);
+        let (is_current_model, highlight_choice) =
+            self.reasoning_picker_current(&preset, provider.as_deref(), team);
         let mut items = Vec::new();
-        for effort in choices {
-            let description = match &effort {
+        for effort in &choices {
+            let description = match effort {
                 ReasoningEffortConfig::Max => {
                     "For difficult problems when quality matters more than speed · higher usage"
                 }
@@ -819,12 +891,13 @@ impl ChatWidget {
                 provider.as_deref(),
                 model_slug.clone(),
                 Some(effort.clone()),
+                team,
             );
 
             items.push(SelectionItem {
-                name: Self::reasoning_effort_label(&effort),
+                name: Self::reasoning_effort_label(effort),
                 description: Some(description.to_string()),
-                is_current: is_current_model && Some(&effort) == highlight_choice.as_ref(),
+                is_current: is_current_model && Some(effort) == highlight_choice.as_ref(),
                 secondary_action: provider
                     .is_none()
                     .then(|| self.session_model_shortcut(model_slug.clone(), Some(effort.clone())))
@@ -835,16 +908,56 @@ impl ChatWidget {
             });
         }
 
-        let header = self.model_picker_header(vec![
-            Line::from("Advanced Reasoning".bold()),
-            Line::from("⚠ Consumes usage limits faster".cyan()),
-        ]);
+        let header = self.model_picker_header(
+            vec![
+                Line::from("Advanced Reasoning".bold()),
+                Line::from(if team.is_some() {
+                    "Reserve these levels for demanding tasks. They use more of the account’s allowance."
+                } else {
+                    "⚠ Consumes usage limits faster"
+                }.cyan()),
+            ],
+            team.is_some(),
+        );
+        let initial_selected_idx = team.and_then(|_| {
+            let default_choice =
+                self.picker_default_effort(provider.as_deref(), &preset, &choices, true);
+            reasoning_initial_selection(&items, &choices, default_choice.as_ref(), true)
+        });
+        if team.is_some() {
+            items.push(SelectionItem::back());
+        }
         self.bottom_pane.show_selection_view(SelectionViewParams {
-            view_id: Some(MODEL_OPTIONS_VIEW_ID),
+            view_id: Some(if team.is_some() {
+                TEAM_ADVANCED_VIEW_ID
+            } else {
+                MODEL_OPTIONS_VIEW_ID
+            }),
             header,
             items,
+            initial_selected_idx,
             ..SelectionViewParams::picker()
         });
+    }
+
+    fn reasoning_picker_current(
+        &self,
+        preset: &ModelPreset,
+        provider: Option<&str>,
+        team: Option<&TeamModelSelection>,
+    ) -> (bool, Option<ReasoningEffortConfig>) {
+        if let (Some(team), Some(provider)) = (team, provider) {
+            return (
+                team.is_current_model(provider, &preset.model),
+                team.current_effort(),
+            );
+        }
+        let (current_model, current_effort) = self.selected_model_and_effort();
+        (
+            current_model == preset.model
+                && provider.is_none_or(|provider| provider == self.config.model_provider_id),
+            current_effort,
+        )
     }
 
     pub(crate) fn is_advanced_reasoning_effort(effort: &ReasoningEffortConfig) -> bool {
@@ -900,4 +1013,16 @@ impl ChatWidget {
              features.multi_agent_v2.max_concurrent_threads_per_session below 8."
         ))
     }
+}
+
+fn reasoning_initial_selection(
+    items: &[SelectionItem],
+    choices: &[ReasoningEffortConfig],
+    default: Option<&ReasoningEffortConfig>,
+    prefer_current: bool,
+) -> Option<usize> {
+    if prefer_current && let Some(index) = items.iter().position(|item| item.is_current) {
+        return Some(index);
+    }
+    choices.iter().position(|choice| Some(choice) == default)
 }

@@ -5,6 +5,7 @@ use super::model_popups::MODEL_SELECTION_VIEW_ID;
 use super::*;
 use crate::app_event::PickerProvider;
 use crate::app_event::ProviderPage;
+use crate::bottom_pane::delegation_columns;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_settings::picker::Destination;
 use codex_settings::picker::Providers;
@@ -12,12 +13,17 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 mod settings; // [ag]
+pub(super) mod team; // [ag] Select models for a draft team.
+
+use team::TEAM_MODELS_VIEW_ID;
+use team::TeamModelSelection;
 
 pub(super) const ACCOUNT_VIEW_ID: &str = "model-accounts";
 pub(super) const PROVIDER_MODELS_VIEW_ID: &str = "provider-models";
 
 enum Unavailable {
     Loading,
+    Empty,
     Failed(String),
 }
 
@@ -27,6 +33,11 @@ impl Unavailable {
             Self::Loading => SelectionItem {
                 name: format!("{label} (loading...)"),
                 is_disabled: true,
+                ..Default::default()
+            },
+            Self::Empty => SelectionItem {
+                name: label.to_owned(),
+                disabled_reason: Some("No models are available for Delegation.".into()),
                 ..Default::default()
             },
             Self::Failed(reason) => SelectionItem {
@@ -65,6 +76,9 @@ pub(super) struct ProviderPicker {
     last_models: HashMap<String, String>,
     // Pending providers do not participate in selection until their own request completes.
     results: HashMap<String, Result<(), String>>,
+    team: Option<TeamModelSelection>,
+    team_labels: Vec<PickerProvider>,
+    team_models: HashMap<String, Result<Vec<ModelPreset>, String>>,
 }
 
 impl ProviderPicker {
@@ -74,14 +88,25 @@ impl ProviderPicker {
         self.settings_models.clear();
         self.results.clear();
         self.pages.clear();
+        self.team = None;
+        self.team_labels.clear();
+        self.team_models.clear();
     }
 
     pub(super) fn waiting_for_providers(&self) -> bool {
-        self.request.is_some() && self.labels.is_empty()
+        self.request.is_some() && self.team.is_none() && self.labels.is_empty()
     }
 
     pub(super) fn has_providers(&self) -> bool {
-        self.request.is_some() && !self.labels.is_empty()
+        self.request.is_some() && self.team.is_none() && !self.labels.is_empty()
+    }
+
+    fn providers(&self) -> Providers<'_> {
+        if self.team.is_some() {
+            Providers(&self.team_labels)
+        } else {
+            Providers(&self.labels)
+        }
     }
 }
 
@@ -104,6 +129,7 @@ impl ChatWidget {
 
     pub(crate) fn picker_provider(&self, request_id: Uuid) -> Option<&str> {
         if self.fork.provider_picker.request != Some(request_id)
+            || self.fork.provider_picker.team.is_some()
             || self.model_catalog.provider_may_have_changed()
         {
             return None;
@@ -120,10 +146,18 @@ impl ChatWidget {
         request_id: Uuid,
         mut providers: Vec<PickerProvider>,
     ) {
-        if self.picker_provider(request_id).is_none() {
+        let team = self.team_model_picker_is_current(request_id);
+        if !team && self.picker_provider(request_id).is_none() {
             return;
         }
-        if self.fork.provider_picker.destination.is_none() && self.can_replace_missing_provider() {
+        if team && providers.is_empty() {
+            self.show_team_model_picker_status("No accounts are available for Delegation.");
+            return;
+        }
+        if !team
+            && self.fork.provider_picker.destination.is_none()
+            && self.can_replace_missing_provider()
+        {
             self.model_popup_request_id = None;
         }
         if providers.is_empty() && self.fork.provider_picker.destination.is_some() {
@@ -164,9 +198,14 @@ impl ChatWidget {
             entry.name = "ChatGPT".to_string();
         }
         providers.sort_by_key(|entry| entry.id != OPENAI_PROVIDER_ID);
-        self.fork.provider_picker.labels = providers;
-        self.refresh_provider_picker();
-        self.refresh_status_line();
+        if team {
+            self.fork.provider_picker.team_labels = providers;
+            self.refresh_provider_picker();
+        } else {
+            self.fork.provider_picker.labels = providers;
+            self.refresh_provider_picker();
+            self.refresh_status_line();
+        }
     }
 
     pub(crate) fn on_picker_models(
@@ -175,29 +214,38 @@ impl ChatWidget {
         provider: String,
         result: Result<Vec<ModelPreset>, String>,
     ) {
-        if self.picker_provider(request_id).is_none()
+        let team = self.team_model_picker_is_current(request_id);
+        if (!team && self.picker_provider(request_id).is_none())
             || !self
                 .fork
                 .provider_picker
-                .labels
+                .providers()
+                .0
                 .iter()
                 .any(|entry| entry.id == provider)
         {
             return;
         }
-        let status = result.map(|models| {
-            if self.fork.provider_picker.destination.is_some() {
-                self.fork
-                    .provider_picker
-                    .settings_models
-                    .insert(provider.clone(), models);
-                return;
-            }
-            self.model_catalog
-                .catalogs
-                .insert(Some(provider.clone()), models, None);
-        });
-        self.fork.provider_picker.results.insert(provider, status);
+        if team {
+            self.fork
+                .provider_picker
+                .team_models
+                .insert(provider, result);
+        } else {
+            let status = result.map(|models| {
+                if self.fork.provider_picker.destination.is_some() {
+                    self.fork
+                        .provider_picker
+                        .settings_models
+                        .insert(provider.clone(), models);
+                } else {
+                    self.model_catalog
+                        .catalogs
+                        .insert(Some(provider.clone()), models, None);
+                }
+            });
+            self.fork.provider_picker.results.insert(provider, status);
+        }
         self.refresh_provider_picker();
     }
 
@@ -221,9 +269,14 @@ impl ChatWidget {
         provider: Option<&str>,
         preset: &ModelPreset,
         choices: &[ReasoningEffortConfig],
+        team: bool,
     ) -> Option<ReasoningEffortConfig> {
         let id = provider.unwrap_or(&self.config.model_provider_id);
-        let mode = self.active_mode_kind();
+        let mode = if team {
+            ModeKind::Default
+        } else {
+            self.active_mode_kind()
+        };
         let configured = self
             .local_settings
             .provider_reasoning
@@ -260,6 +313,17 @@ impl ChatWidget {
     }
 
     pub(super) fn refresh_provider_picker(&mut self) {
+        if self.fork.provider_picker.team.is_some() {
+            if self.fork.provider_picker.team_catalog_is_ready()
+                && self
+                    .bottom_pane
+                    .selection_state_for_present_view(TEAM_MODELS_VIEW_ID)
+                    .is_some()
+            {
+                self.refresh_provider_pages(TEAM_MODELS_VIEW_ID);
+            }
+            return;
+        }
         if !self.fork.provider_picker.has_providers()
             || self.restrict_model_picker_to_luna_reserve()
         {
@@ -276,8 +340,12 @@ impl ChatWidget {
         {
             return;
         }
-        let root = Providers(&self.fork.provider_picker.labels).root();
-        self.show_provider_page(MODEL_SELECTION_VIEW_ID, root);
+        self.refresh_provider_pages(MODEL_SELECTION_VIEW_ID);
+    }
+
+    fn refresh_provider_pages(&mut self, root_id: &'static str) {
+        let root = self.fork.provider_picker.providers().root();
+        self.show_provider_page(root_id, root);
         for view_id in [ACCOUNT_VIEW_ID, PROVIDER_MODELS_VIEW_ID] {
             if self
                 .bottom_pane
@@ -296,7 +364,8 @@ impl ChatWidget {
         parent: &'static str,
         page: ProviderPage,
     ) {
-        if self.picker_provider(request_id).is_none()
+        if !(self.team_model_picker_is_current(request_id)
+            || self.picker_provider(request_id).is_some())
             || self.bottom_pane.active_view_id() != Some(parent)
         {
             return;
@@ -313,6 +382,12 @@ impl ChatWidget {
         let Some(request_id) = self.fork.provider_picker.request else {
             return;
         };
+        let team = self.fork.provider_picker.team.as_ref();
+        let root_id = if team.is_some() {
+            TEAM_MODELS_VIEW_ID
+        } else {
+            MODEL_SELECTION_VIEW_ID
+        };
         let mut items = Vec::new();
         let mut search_items = Vec::new();
         let mut keys = PickerPage {
@@ -320,78 +395,95 @@ impl ChatWidget {
             rows: Vec::new(),
             search: Vec::new(),
         };
-        let mut title = match &page {
-            ProviderPage::Providers => "Select provider".to_string(),
-            ProviderPage::Accounts(group) => format!("{group} › Select account"),
-            ProviderPage::Models(_) => "Select model".to_string(),
+        let mut title = match (&page, team.is_some()) {
+            (ProviderPage::Providers, true) => "Select Provider".to_owned(),
+            (ProviderPage::Providers, false) => "Select provider".to_owned(),
+            (ProviderPage::Accounts(group), true) => format!("{group} › Select Account"),
+            (ProviderPage::Accounts(group), false) => format!("{group} › Select account"),
+            (ProviderPage::Models(_), true) => "Select Model".to_owned(),
+            (ProviderPage::Models(_), false) => "Select model".to_owned(),
         };
         self.add_settings_defaults(view_id, &page, &mut keys.rows, &mut items);
-        for provider in &self.fork.provider_picker.labels {
+        let providers = self.fork.provider_picker.providers();
+        for provider in providers.0 {
             if !page.includes(provider) {
                 continue;
             }
-            let active = !self.can_replace_missing_provider()
-                && self.model_catalog.provider() == Some(provider.id.as_str());
-            let label = Providers(&self.fork.provider_picker.labels).display_name(provider);
+            let active = team.map_or_else(
+                || {
+                    !self.can_replace_missing_provider()
+                        && self.model_catalog.provider() == Some(provider.id.as_str())
+                },
+                |team| team.is_current_provider(&provider.id),
+            );
+            let label = providers.display_name(provider);
             let choices = self.provider_choices(provider, active);
             let active = self.settings_current(&provider.id, None).unwrap_or(active);
             if matches!(page, ProviderPage::Models(_)) {
-                if view_id != MODEL_SELECTION_VIEW_ID {
-                    title = format!("{label} › Select model");
+                if view_id != root_id {
+                    title = format!("{label} › {title}");
                 }
                 self.add_model_rows(
                     provider,
                     active,
                     choices,
-                    (view_id == MODEL_SELECTION_VIEW_ID).then_some(label.as_str()),
+                    (view_id, (view_id == root_id).then_some(label.as_str())),
                     &mut keys.rows,
                     &mut items,
                 );
                 self.add_custom_model(&provider.id, &mut keys.rows, &mut items);
                 continue;
             }
-            let (row_name, target) =
-                Providers(&self.fork.provider_picker.labels).destination(&page, provider, &label);
+            let (row_name, target) = providers.destination(&page, provider, &label);
             let (row_id, unavailable) = match &target {
                 ProviderPage::Accounts(group) => (format!("group\0{group}"), None),
                 _ => (provider.id.clone(), choices.as_ref().err()),
             };
             if let Some(index) = keys.rows.iter().position(|id| id == &row_id) {
                 items[index].is_current |= active;
-            } else if let Some(issue) = unavailable {
-                keys.rows.push(row_id);
-                items.push(SelectionItem {
-                    is_current: active,
-                    ..issue.row(&row_name)
-                });
             } else {
                 keys.rows.push(row_id);
-                let scoped = self.scope_model_picker_event();
-                items.push(SelectionItem {
-                    name: format!("{row_name} ›"),
-                    description: self.preference_summary(&target),
-                    is_current: active,
-                    actions: vec![Box::new(move |tx| {
+                let mut item = unavailable.map_or_else(
+                    || SelectionItem {
+                        name: format!("{row_name} ›"),
+                        description: self.preference_summary(&target),
+                        ..Default::default()
+                    },
+                    |issue| issue.row(&row_name),
+                );
+                item.is_current = active;
+                if team.is_some() {
+                    team::describe_provider_row(&mut item, &page, &target, &providers, &choices);
+                }
+                if unavailable.is_none() {
+                    let scoped = self.scope_model_picker_event();
+                    item.actions.push(Box::new(move |tx| {
                         tx.send(scoped(AppEvent::OpenProviderPage {
                             request_id,
                             parent: view_id,
                             page: target.clone(),
                         }))
-                    })],
-                    dismiss_parent_on_child_accept: true,
-                    ..Default::default()
-                });
+                    }));
+                    item.dismiss_parent_on_child_accept = true;
+                }
+                items.push(item);
             }
             self.add_model_rows(
                 provider,
                 active,
                 choices,
-                Some(&label),
+                (view_id, Some(&label)),
                 &mut keys.search,
                 &mut search_items,
             );
         }
-        let header = if let Some(destination) = &self.fork.provider_picker.destination {
+        let header = if let Some(team) = team {
+            let header = vec![
+                Line::from(title.bold()),
+                Line::from(team.guidance(&page).dim()),
+            ];
+            self.model_picker_header(header, /*team*/ true)
+        } else if let Some(destination) = &self.fork.provider_picker.destination {
             self.settings_header(destination, &title)
         } else if let Some(provider) = self.missing_provider() {
             let heading = if view_id == MODEL_SELECTION_VIEW_ID {
@@ -411,6 +503,15 @@ impl ChatWidget {
                 },
             )
         };
+        let on_cancel = team.and_then(|team| {
+            keys.rows.push(String::new());
+            items.push(SelectionItem::back());
+            if !search_items.is_empty() {
+                keys.search.push(String::new());
+                search_items.push(SelectionItem::back());
+            }
+            (view_id == root_id).then(|| team.cancel_action())
+        });
         let previous = self.fork.provider_picker.pages.get(view_id);
         let state = self.bottom_pane.selection_state_for_present_view(view_id);
         let (index, searching) = state.unwrap_or((None, false));
@@ -432,7 +533,10 @@ impl ChatWidget {
                 if searching {
                     return None;
                 }
-                let previous = self.fork.provider_picker.last_models.get(provider);
+                let previous = team
+                    .is_none()
+                    .then(|| self.fork.provider_picker.last_models.get(provider))
+                    .flatten();
                 let preferred = self
                     .local_settings
                     .provider_reasoning
@@ -457,14 +561,24 @@ impl ChatWidget {
             is_searchable: true,
             auto_number_shortcuts: false,
             search_placeholder: Some(
-                match page {
+                match &page {
                     ProviderPage::Providers => "Search providers, accounts and models",
                     ProviderPage::Accounts(_) => "Search accounts and models",
                     ProviderPage::Models(_) => "Search models",
                 }
                 .into(),
             ),
+            on_cancel,
+            footer_note: (team.is_some() && matches!(page, ProviderPage::Providers))
+                .then(|| Line::from(team::PROVIDER_NOTE)),
             ..SelectionViewParams::picker()
+        };
+        let params = if team.is_some() {
+            let columns = matches!(page, ProviderPage::Models(_))
+                .then_some(codex_settings::subagent::MODEL_COLUMNS);
+            delegation_columns(params, columns)
+        } else {
+            params
         };
         if state.is_some() {
             self.bottom_pane
@@ -479,6 +593,9 @@ impl ChatWidget {
         provider: &PickerProvider,
         active: bool,
     ) -> Result<Vec<ModelPreset>, Unavailable> {
+        if self.fork.provider_picker.team.is_some() {
+            return self.team_model_choices(provider);
+        }
         if let Some(destination) = &self.fork.provider_picker.destination {
             let picker = &self.fork.provider_picker;
             if let Some(Err(message)) = picker.results.get(&provider.id) {
@@ -490,11 +607,7 @@ impl ChatWidget {
                 .ok_or(Unavailable::Loading)?;
             let choices = models
                 .iter()
-                .filter(|model| {
-                    model.show_in_picker
-                        && (!matches!(destination, Destination::Delegation(..))
-                            || codex_settings::subagent::eligible(model))
-                })
+                .filter(|model| model.show_in_picker)
                 .cloned()
                 .collect::<Vec<_>>();
             if choices.is_empty() && !matches!(destination, Destination::Feature(_)) {
@@ -534,11 +647,13 @@ impl ChatWidget {
         provider: &PickerProvider,
         active: bool,
         choices: Result<Vec<ModelPreset>, Unavailable>,
-        label: Option<&str>,
+        view: (&'static str, Option<&str>),
         ids: &mut Vec<String>,
         items: &mut Vec<SelectionItem>,
     ) {
+        let (view_id, label) = view;
         let provider_id = &provider.id;
+        let team = self.fork.provider_picker.team.as_ref();
         let search = label.map_or_else(String::new, |name| {
             format!("{name} {} {provider_id} ", provider.name)
         });
@@ -575,16 +690,45 @@ impl ChatWidget {
                 ));
                 continue;
             }
-            let direct = match preset.supported_reasoning_efforts.as_slice() {
-                [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
-                [one] => {
-                    provider_id == OPENAI_PROVIDER_ID
-                        && !Self::is_advanced_reasoning_effort(&one.effort)
+            let direct = if team.is_some() {
+                team::direct_effort(provider_id, &preset).is_some()
+            } else {
+                match preset.supported_reasoning_efforts.as_slice() {
+                    [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
+                    [one] => {
+                        provider_id == OPENAI_PROVIDER_ID
+                            && !Self::is_advanced_reasoning_effort(&one.effort)
+                    }
+                    _ => false,
                 }
-                _ => false,
             };
             let scoped = self.scope_model_picker_event();
+            let (category_tag, description) = if team.is_some() {
+                let (default_effort, levels) = team::model_columns(provider_id, &preset);
+                (Some(default_effort), Some(levels))
+            } else {
+                (
+                    None,
+                    (!preset.description.is_empty()).then(|| preset.description.clone()),
+                )
+            };
             let provider_id = provider_id.clone();
+            let is_current = team.map_or_else(
+                || active && preset.model == self.current_model(),
+                |team| team.is_current_model(&provider_id, &preset.model),
+            );
+            let actions = if let Some(team) = team {
+                team.model_actions(view_id, provider_id, preset.clone())
+            } else {
+                let chosen = preset.clone();
+                vec![Box::new(move |tx: &AppEventSender| {
+                    tx.send(scoped(AppEvent::ProviderReasoning {
+                        provider: provider_id.clone(),
+                        model: chosen.clone(),
+                        advanced: false,
+                    }))
+                }) as SelectionAction]
+            };
             items.push(SelectionItem {
                 name: match label {
                     Some(label) => format!("{label} · {model_name}"),
@@ -594,16 +738,11 @@ impl ChatWidget {
                     "{search}{} {} {}",
                     preset.display_name, preset.model, preset.id
                 )),
-                description: (!preset.description.is_empty()).then(|| preset.description.clone()),
-                selected_note: Some(Self::model_details(&preset)),
-                is_current: active && preset.model == self.current_model(),
-                actions: vec![Box::new(move |tx| {
-                    tx.send(scoped(AppEvent::ProviderReasoning {
-                        provider: provider_id.clone(),
-                        model: preset.clone(),
-                        advanced: false,
-                    }))
-                })],
+                category_tag,
+                description,
+                selected_note: team.is_none().then(|| Self::model_details(&preset)),
+                is_current,
+                actions,
                 dismiss_on_select: direct,
                 dismiss_parent_on_child_accept: !direct,
                 ..Default::default()

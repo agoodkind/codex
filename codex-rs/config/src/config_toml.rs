@@ -368,7 +368,7 @@ pub struct ConfigToml {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub model_picker: HashMap<String, ModelPickerPreference>,
 
-    /// [ag] Choose model pairs and coordinator access for Delegation.
+    /// [ag] Choose agent teams and coordinator access for Delegation.
     #[serde(default)]
     pub delegation: delegation::Delegation,
 

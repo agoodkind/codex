@@ -413,7 +413,9 @@ impl LocalAgentControl {
         } else {
             None
         };
-        config.model_reasoning_effort = stored_reasoning_effort;
+        config
+            .model_reasoning_effort
+            .clone_from(&stored_reasoning_effort);
         if let Some(role_name) = session_source.get_agent_role() {
             let runtime_approval_policy = config.permissions.approval_policy.value();
             let runtime_approvals_reviewer = config.approvals_reviewer;
@@ -449,6 +451,10 @@ impl LocalAgentControl {
                 .map_err(|err| {
                     CodexErr::InvalidRequest(format!("permission_profile is invalid: {err}"))
                 })?;
+        }
+        if config.active_team.is_some() {
+            // [ag]
+            config.model_reasoning_effort = stored_reasoning_effort;
         }
         config.service_tier = independent_service_tier.unwrap_or_else(|| self.root_service_tier());
         if let Some(model) = stored_model {

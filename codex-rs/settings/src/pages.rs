@@ -11,7 +11,7 @@ pub enum Section {
 pub struct Status {
     pub question_mode: QuestionMode,
     pub keep_recent_percent: u8,
-    pub pair_count: usize,
+    pub team_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,8 +95,8 @@ impl Page {
             ),
             Subagent => (
                 Section::Models,
-                "Choose model pairs and coordinator access",
-                "provider subagent delegation model pairs",
+                "Configure agent teams and coordinator access",
+                "provider subagent delegation model teams",
             ),
             TitleModel => (
                 Section::Models,
@@ -204,7 +204,10 @@ impl Page {
             Hooks => format!("{} selected", tui.prompt_hooks.share_env.len()),
             Stash => "Edit shortcut".into(),
             ModelPicker => "By provider".into(),
-            Subagent => format!("{} pairs", status.pair_count),
+            Subagent => match status.team_count {
+                1 => "1 team".into(),
+                count => format!("{count} teams"),
+            },
             _ => unreachable!("child setting"),
         }
     }

@@ -78,7 +78,7 @@ impl Default for WaitAgentTimeoutOptions {
 }
 
 pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
-    let available_models_description = (options.selection.choice.is_none()
+    let available_models_description = (options.selection.generic_model_guidance()
         && !options.model_catalog_in_context
         && !options.hide_agent_type_model_reasoning)
         .then(|| {
@@ -101,6 +101,10 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
     let guidance = options
         .selection
         .apply(&mut properties, inherited_model_guidance);
+    let required = options
+        .selection
+        .requires_member()
+        .then(|| vec!["team_member".to_owned()]);
     ToolSpec::Namespace(ResponsesApiNamespace {
         name: MULTI_AGENT_V1_NAMESPACE.to_string(),
         description: MULTI_AGENT_V1_NAMESPACE_DESCRIPTION.to_string(),
@@ -109,7 +113,7 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
             description: spawn_agent_tool_description(
                 available_models_description.as_deref(),
                 options.model_catalog_in_context,
-                (options.selection.choice.is_none()
+                (options.selection.generic_model_guidance()
                     && !options.hide_agent_type_model_reasoning
                     && !options.hide_model_catalog_in_context)
                     .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
@@ -119,7 +123,7 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
             ),
             strict: false,
             defer_loading: None,
-            parameters: JsonSchema::object(properties, /*required*/ None, Some(false.into())),
+            parameters: JsonSchema::object(properties, required, Some(false.into())),
             output_schema: Some(spawn_agent_output_schema_v1().into()),
         })],
     })
@@ -129,7 +133,7 @@ pub fn create_spawn_agent_tool_v2(
     options: SpawnAgentToolOptions,
     description_override: Option<&str>,
 ) -> ToolSpec {
-    let available_models_description = (options.selection.choice.is_none()
+    let available_models_description = (options.selection.generic_model_guidance()
         && !options.model_catalog_in_context
         && options.expose_spawn_agent_model_overrides)
         .then(|| {
@@ -179,12 +183,16 @@ pub fn create_spawn_agent_tool_v2(
     let guidance = options
         .selection
         .apply(&mut properties, inherited_model_guidance);
+    let mut required = vec!["task_name".to_string(), assignment.to_string()];
+    if options.selection.requires_member() {
+        required.push("team_member".to_owned());
+    }
     ToolSpec::Function(ResponsesApiTool {
         name: "spawn_agent".to_string(),
         description: spawn_agent_tool_description_v2(
             available_models_description.as_deref(),
             options.model_catalog_in_context,
-            (options.selection.choice.is_none()
+            (options.selection.generic_model_guidance()
                 && options.expose_spawn_agent_model_overrides
                 && !options.hide_model_catalog_in_context)
                 .then_some(SPAWN_AGENT_MODEL_CATALOG_GUIDANCE),
@@ -194,11 +202,7 @@ pub fn create_spawn_agent_tool_v2(
         ),
         strict: false,
         defer_loading: None,
-        parameters: JsonSchema::object(
-            properties,
-            Some(vec!["task_name".to_string(), assignment.to_string()]),
-            Some(false.into()),
-        ),
+        parameters: JsonSchema::object(properties, Some(required), Some(false.into())),
         output_schema: Some(
             spawn_agent_output_schema_v2(options.hide_agent_type_model_reasoning).into(),
         ),

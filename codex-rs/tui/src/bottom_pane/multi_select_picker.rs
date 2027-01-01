@@ -64,10 +64,13 @@ use super::picker_rows;
 use super::picker_style;
 use super::selection_popup_common::ColumnWidthConfig;
 use super::selection_popup_common::GenericDisplayRow;
+use super::selection_popup_common::measure_rows_height;
+use super::selection_popup_common::render_rows_with_col_width_mode;
 use super::selection_popup_common::wrap_styled_line;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+use crate::bottom_pane::bottom_pane_view::ViewCompletion;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::render_rows_single_line_with_col_width_mode;
@@ -141,6 +144,13 @@ pub(crate) struct MultiSelectItem {
     pub section_break_after: bool,
     /// An action row opens its child on Enter and has no checkbox.
     pub on_activate: Option<ActionCallback>,
+    pub cancel_on_select: bool, // [ag] Back cancels pending edits.
+}
+
+impl MultiSelectItem {
+    fn is_action(&self) -> bool {
+        self.cancel_on_select || self.on_activate.is_some()
+    }
 }
 
 impl Default for MultiSelectItem {
@@ -153,6 +163,7 @@ impl Default for MultiSelectItem {
             orderable: true,
             section_break_after: false,
             on_activate: None,
+            cancel_on_select: false,
         }
     }
 }
@@ -182,6 +193,7 @@ pub(crate) struct MultiSelectPicker {
 
     /// Whether the picker has been closed (confirmed or cancelled).
     pub(crate) complete: bool,
+    completion: Option<ViewCompletion>, // [ag] Preserve the parent menu on cancellation.
 
     /// Channel for sending application events.
     app_event_tx: AppEventSender,
@@ -192,6 +204,7 @@ pub(crate) struct MultiSelectPicker {
     /// Footer line showing keyboard hints.
     footer_hint: Line<'static>,
     action_footer_hint: Line<'static>,
+    footer_note: Option<Line<'static>>, // [ag] Explain when saved permissions apply.
 
     /// Current search/filter query entered by the user.
     search_query: String,
@@ -202,6 +215,7 @@ pub(crate) struct MultiSelectPicker {
     /// Whether left/right arrow reordering is enabled.
     ordering_enabled: bool,
     item_name_width: usize, // [ag] Keep permission labels readable.
+    wrap_rows: bool,        // [ag] Keep permission descriptions readable.
     require_selection: bool,
     accepts_input_when_disconnected: bool,
 
@@ -228,6 +242,16 @@ impl MultiSelectPicker {
     // [ag] Some controls need more space than status line items.
     pub(crate) fn with_item_name_width(mut self, width: usize) -> Self {
         self.item_name_width = width;
+        self
+    }
+
+    pub(crate) fn with_wrapped_rows(mut self) -> Self {
+        self.wrap_rows = true;
+        self
+    }
+
+    pub(crate) fn with_footer_note(mut self, note: Line<'static>) -> Self {
+        self.footer_note = Some(note);
         self
     }
 
@@ -265,7 +289,10 @@ impl MultiSelectPicker {
             let mut matches: Vec<(usize, i32)> = Vec::new();
             for (idx, item) in self.items.iter().enumerate() {
                 let display_name = item.name.as_str();
-                if let Some((_indices, score)) = match_item(filter, display_name, &item.name) {
+                if item.cancel_on_select {
+                    matches.push((idx, i32::MAX));
+                } else if let Some((_indices, score)) = match_item(filter, display_name, &item.name)
+                {
                     matches.push((idx, score));
                 }
             }
@@ -310,23 +337,28 @@ impl MultiSelectPicker {
             .state
             .selected_idx
             .and_then(|index| self.filtered_indices.get(index))
-            .is_some_and(|index| self.items[*index].on_activate.is_some());
+            .is_some_and(|index| self.items[*index].is_action());
         let hint = if action {
             &self.action_footer_hint
         } else {
             &self.footer_hint
         };
-        wrap_styled_line(hint, width.saturating_sub(/*rhs*/ 2))
+        let width = width.saturating_sub(/*rhs*/ 2);
+        self.footer_note
+            .iter()
+            .flat_map(|note| wrap_styled_line(note, width))
+            .chain(wrap_styled_line(hint, width))
+            .collect()
     }
 
     /// Calculates the height needed for the row list area.
-    fn rows_height(&self, rows: &BuiltRows) -> u16 {
-        let height: u16 = rows
-            .rows
-            .len()
-            .clamp(/*min*/ 1, MAX_POPUP_ROWS)
-            .try_into()
-            .unwrap_or(/*default*/ 1);
+    fn rows_height(&self, rows: &BuiltRows, width: u16) -> u16 {
+        let max_rows = Self::max_visible_rows(rows.rows.len());
+        let height = if self.wrap_rows {
+            measure_rows_height(&rows.rows, &rows.state, max_rows, width)
+        } else {
+            max_rows as u16
+        };
         height.saturating_add(/*rhs*/ 2)
     }
 
@@ -344,7 +376,7 @@ impl MultiSelectPicker {
             visible_to_row.push(rows.len());
             let is_selected = self.state.selected_idx == Some(visible_idx);
             let prefix = if is_selected { '›' } else { ' ' };
-            let name = if item.on_activate.is_some() {
+            let name = if item.is_action() {
                 format!("{prefix} {}", item.name)
             } else {
                 let marker = if item.enabled { 'x' } else { ' ' };
@@ -355,6 +387,7 @@ impl MultiSelectPicker {
                 name,
                 description: item.description.clone(),
                 selection_style: Some(picker_style::selection_style()),
+                wrap_indent: self.wrap_rows.then_some(6),
                 ..Default::default()
             });
 
@@ -398,7 +431,7 @@ impl MultiSelectPicker {
             return;
         };
 
-        if item.on_activate.is_some() {
+        if item.is_action() {
             return;
         }
         item.enabled = !item.enabled;
@@ -413,12 +446,16 @@ impl MultiSelectPicker {
     /// Collects the IDs of all enabled items and passes them to the
     /// `on_confirm` callback. Does nothing if already complete.
     fn confirm_selection(&mut self, activation_key: KeyBinding) {
-        if let Some(action) = self
+        let item = self
             .state
             .selected_idx
             .and_then(|index| self.filtered_indices.get(index))
-            .and_then(|index| self.items[*index].on_activate.as_deref())
-        {
+            .map(|index| &self.items[*index]);
+        if item.is_some_and(|item| item.cancel_on_select) {
+            self.close();
+            return;
+        }
+        if let Some(action) = item.and_then(|item| item.on_activate.as_deref()) {
             action(&self.app_event_tx, activation_key);
             return;
         }
@@ -428,6 +465,7 @@ impl MultiSelectPicker {
             return;
         }
         self.complete = true;
+        self.completion = Some(ViewCompletion::Accepted);
 
         if let Some(on_confirm) = &self.on_confirm {
             let selected_ids: Vec<String> = self
@@ -522,6 +560,7 @@ impl MultiSelectPicker {
             return;
         }
         self.complete = true;
+        self.completion = Some(ViewCompletion::Cancelled);
         if let Some(on_cancel) = &self.on_cancel {
             on_cancel(&self.app_event_tx);
         }
@@ -529,6 +568,10 @@ impl MultiSelectPicker {
 }
 
 impl BottomPaneView for MultiSelectPicker {
+    fn completion(&self) -> Option<ViewCompletion> {
+        self.completion
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
@@ -617,7 +660,7 @@ impl BottomPaneView for MultiSelectPicker {
 impl Renderable for MultiSelectPicker {
     fn desired_height(&self, width: u16) -> u16 {
         let rows = self.build_rows();
-        let rows_height = self.rows_height(&rows);
+        let rows_height = self.rows_height(&rows, width);
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
 
         let mut height = self.header.desired_height(width.saturating_sub(4));
@@ -630,7 +673,7 @@ impl Renderable for MultiSelectPicker {
             return;
         }
 
-        // Reserve the footer line for the key-hint row.
+        // Reserve the footer for the keyboard hints and any note or preview.
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
         let hint_lines = self.footer_lines(area.width);
         let hint_height = hint_lines.len() as u16;
@@ -646,7 +689,7 @@ impl Renderable for MultiSelectPicker {
             .header
             .desired_height(content_area.width.saturating_sub(4));
         let rows = self.build_rows();
-        let rows_height = self.rows_height(&rows);
+        let rows_height = self.rows_height(&rows, content_area.width);
         let [header_area, search_area, list_area] =
             picker_rows::layout(content_area, header_height, /*search*/ 1, rows_height);
 
@@ -662,12 +705,17 @@ impl Renderable for MultiSelectPicker {
 
         if list_area.height > 0 {
             let body = list_area.inset(Insets::vh(u16::from(list_area.height >= 3), /*h*/ 0));
-            let rendered = render_rows_single_line_with_col_width_mode(
+            let render_rows = if self.wrap_rows {
+                render_rows_with_col_width_mode
+            } else {
+                render_rows_single_line_with_col_width_mode
+            };
+            let rendered = render_rows(
                 body,
                 buf,
                 &rows.rows,
                 &rows.state,
-                usize::from(body.height),
+                usize::from(body.height).min(MAX_POPUP_ROWS),
                 "no matches",
                 ColumnWidthConfig::default(),
             );
@@ -852,7 +900,12 @@ impl MultiSelectPickerBuilder {
                 )));
                 spans.push(" reorder".dim());
             }
-            for (action, label) in [(ListAction::Accept, "save"), (ListAction::Cancel, "cancel")] {
+            let cancel = if self.items.iter().any(|item| item.cancel_on_select) {
+                "back"
+            } else {
+                "cancel"
+            };
+            for (action, label) in [(ListAction::Accept, "save"), (ListAction::Cancel, cancel)] {
                 if let Some(hint) = self.keymap.primary_hint(action) {
                     spans.push(" · ".dim());
                     spans.extend(hint.spans());
@@ -868,12 +921,15 @@ impl MultiSelectPickerBuilder {
             items: self.items,
             state: ScrollState::new(),
             complete: false,
+            completion: None,
             app_event_tx: self.app_event_tx,
             header: Box::new(header),
             footer_hint: Line::from(instructions),
             action_footer_hint: super::popup_consts::picker_hint_line_for_keymap(&self.keymap),
+            footer_note: None,
             ordering_enabled: self.ordering_enabled,
             item_name_width: ITEM_NAME_TRUNCATE_LEN,
+            wrap_rows: false,
             require_selection: self.require_selection,
             accepts_input_when_disconnected: self.accepts_input_when_disconnected,
             keymap: self.keymap,

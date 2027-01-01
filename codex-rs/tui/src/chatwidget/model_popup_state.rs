@@ -89,6 +89,9 @@ impl ChatWidget {
         }
         let had_popup = !self.no_modal_or_popup_active();
         for id in [
+            super::provider_models::team::TEAM_ADVANCED_VIEW_ID,
+            super::provider_models::team::TEAM_REASONING_VIEW_ID,
+            super::provider_models::team::TEAM_MODELS_VIEW_ID,
             super::provider_models::ACCOUNT_VIEW_ID,
             super::provider_models::PROVIDER_MODELS_VIEW_ID,
             PERSISTENT_MODEL_VIEW_ID,
