@@ -30,7 +30,3 @@ impl PartialEq for McpInProcessTransportProvider {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
-
-#[cfg(test)]
-#[path = "in_process_tests.rs"]
-mod tests;

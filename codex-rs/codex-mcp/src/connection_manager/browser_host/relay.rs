@@ -38,6 +38,8 @@ pub(super) async fn response(
     }
 }
 
+// Keep both directions independent. A browser screenshot can exceed the buffer
+// while the client is still sending the next request or an approval response.
 pub(super) async fn relay(
     server: DuplexStream,
     mut input: impl AsyncWrite + Unpin,

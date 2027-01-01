@@ -43,6 +43,21 @@ pub(crate) struct MigrateRolloutsCommand {
     verbose: bool,
 }
 
+impl MigrateRolloutsCommand {
+    fn options(self) -> RolloutMigrationOptions {
+        let mode = if self.apply {
+            RolloutMigrationMode::Apply
+        } else {
+            RolloutMigrationMode::DryRun
+        };
+        RolloutMigrationOptions {
+            mode,
+            thread_ids: self.thread,
+            max_mib_per_second: self.max_mib_per_second,
+        }
+    }
+}
+
 pub(crate) async fn run(
     command: MigrateRolloutsCommand,
     config_overrides: CliConfigOverrides,
@@ -65,13 +80,10 @@ pub(crate) async fn run(
         None
     });
     codex_core::otel_init::record_process_start(otel.as_ref(), "codex_migrate_rollouts");
-    let mode = if command.apply {
-        RolloutMigrationMode::Apply
-    } else {
-        RolloutMigrationMode::DryRun
-    };
     let json = command.json;
     let verbose = command.verbose;
+    let options = command.options();
+    let mode = options.mode;
     let thread_history_db_path = config.sqlite.thread_history_db_path();
     let thread_storage_before = if mode == RolloutMigrationMode::Apply && !json {
         thread_storage_bytes(
@@ -96,14 +108,7 @@ pub(crate) async fn run(
     let mut progress = MigrationProgress::new(mode, json);
     progress.begin();
     let result = store
-        .migrate_rollouts_with_progress(
-            RolloutMigrationOptions {
-                mode,
-                thread_ids: command.thread,
-                max_mib_per_second: command.max_mib_per_second,
-            },
-            |update| progress.update(update),
-        )
+        .migrate_rollouts_with_progress(options, |update| progress.update(update))
         .await;
     progress.finish();
     let report = result?;

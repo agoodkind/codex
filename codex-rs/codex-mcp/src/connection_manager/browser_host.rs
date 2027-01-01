@@ -309,8 +309,6 @@ use relay::relay;
 use relay::response;
 use relay::send;
 
-// Keep both directions independent. A browser screenshot can exceed the buffer
-// while the client is still sending the next request or an approval response.
 #[cfg(test)]
 #[path = "browser_host_tests.rs"]
 mod tests;

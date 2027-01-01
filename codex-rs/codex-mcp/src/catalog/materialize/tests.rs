@@ -43,10 +43,8 @@ fn ag_in_process_transport_survives_materialization_for_matching_transport() {
         .with_in_process_transport(provider.clone()),
     );
     let catalog = builder.build();
-    let materialized = catalog.with_materialized_servers(HashMap::from([(
-        "codex_threads".to_string(),
-        config,
-    )]));
+    let materialized =
+        catalog.with_materialized_servers(HashMap::from([("codex_threads".to_string(), config)]));
     let resolved = materialized
         .server(&McpServerKey::unscoped("codex_threads"))
         .expect("resolved in-process server");
