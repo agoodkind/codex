@@ -325,6 +325,27 @@ jobs:
           overwrite: true
           compression-level: 0
 
+  windows-verifier:
+    name: Prepare / Windows package verifier
+    runs-on: &windows-package-runner ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: ./.github/actions/fork-rust-cache
+      - uses: ./.github/actions/fork-cargo
+      - name: Build Windows package verifier
+        uses: clechasseur/rs-cargo@v5.1.3
+        with:
+          working-directory: codex-rs
+          command: build
+          args: --locked -p codex-daemon-updates --example verify_windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: &windows-verifier windows-verifier
+          path: codex-rs/target/debug/examples/verify_windows
+          if-no-files-found: error
+          overwrite: true
+
   windows-sdk:
     name: Prepare / Windows SDK and Runtime
     runs-on: ubuntu-24.04-arm
@@ -395,9 +416,9 @@ jobs:
 
   windows-package:
     name: Package / Windows (${{ matrix.arch }})
-    needs: [prepare, windows]
+    needs: [prepare, windows, windows-verifier]
     strategy: *windows-targets
-    runs-on: ubuntu-latest
+    runs-on: *windows-package-runner
     permissions:
       contents: read
       id-token: write
@@ -426,14 +447,14 @@ jobs:
           --certificate-identity "${{ github.server_url }}/${{ github.workflow_ref }}"
           --certificate-oidc-issuer https://token.actions.githubusercontent.com
           --bundle codex-${{ matrix.target }}.zip.sigstore codex-${{ matrix.target }}.zip
-      - uses: ./.github/actions/fork-rust-cache
-      - uses: ./.github/actions/fork-cargo
-      - name: Verify the Windows package, architecture and CLI version
-        uses: clechasseur/rs-cargo@v5.1.3
+      - uses: actions/download-artifact@v8
         with:
-          working-directory: codex-rs
-          command: run
-          args: --locked -p codex-daemon-updates --example verify_windows -- ../codex-${{ matrix.target }}.zip
+          name: *windows-verifier
+          path: verifier
+      - name: Restore verifier execute permission
+        run: chmod 755 verifier/verify_windows
+      - name: Verify Windows package, architecture and CLI version
+        run: verifier/verify_windows codex-${{ matrix.target }}.zip
       - *upload-archive
 
   publish:
