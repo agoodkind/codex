@@ -18,6 +18,22 @@ pub(super) enum InterruptionKind {
 }
 
 impl InterruptionNotice {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    pub(crate) fn daemon_line(&self) -> Option<ratatui::text::Line<'static>> {
+        let InterruptionKind::Update {
+            version,
+            elapsed_ms,
+            ..
+        } = &self.1
+        else {
+            return None;
+        };
+        Some(codex_transcript_format::daemon_update_notice(
+            version.as_deref(),
+            *elapsed_ms,
+        ))
+    }
+
     pub(crate) fn updated() -> Self {
         Self(
             None,

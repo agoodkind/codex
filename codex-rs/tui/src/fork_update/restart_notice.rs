@@ -97,17 +97,45 @@ pub(crate) fn show_result(line: Line<'static>, frames: &FrameRequester) {
 }
 
 pub(crate) fn show_completion(notice: InterruptionNotice, frames: &FrameRequester) {
-    let Some(line) = notice.display_lines(u16::MAX).pop() else {
+    if let Some(line) = notice.display_lines(u16::MAX).pop() {
+        access(|state| state.last_turn = notice.0);
+        show_result(line, frames);
+    }
+}
+
+pub(crate) fn show_daemon_completion(notice: InterruptionNotice, frames: &FrameRequester) {
+    if notice.0.as_deref().is_some_and(completion_pending) {
         // F6 can postpone the CLI restart after the daemon has already updated.
         access(|state| state.deferred = Some((notice, frames.clone())));
         return;
-    };
+    }
     if let Some(id) = &notice.0
         && access(|state| state.last_turn.replace(id.clone()).as_ref() == Some(id))
     {
         return;
     }
-    show_result(line, frames);
+    if let Some(line) = notice.daemon_line() {
+        show_result(line, frames);
+    }
+}
+
+pub(crate) fn snapshot_failed(frames: &FrameRequester) {
+    use ratatui::style::Stylize;
+
+    access(|state| {
+        state.pending = false;
+        if let Some((notice, _)) = state.deferred.take() {
+            state.last_turn = notice.0;
+        }
+    });
+    let version = codex_build_info::runtime_version();
+    show_result(
+        Line::from(format!(
+            "Codex could not save input for restart. This terminal still runs {version}."
+        ))
+        .yellow(),
+        frames,
+    );
 }
 
 pub(crate) fn refresh_result(frames: &FrameRequester) {
@@ -196,7 +224,7 @@ pub(crate) fn defer_completion(pending: bool) {
         if pending { None } else { state.deferred.take() }
     });
     if let Some((notice, frames)) = deferred {
-        show_completion(notice, &frames);
+        show_daemon_completion(notice, &frames);
     }
 }
 

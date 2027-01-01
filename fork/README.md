@@ -807,7 +807,9 @@ After the replacement daemon takes over the public socket, it checks that the pr
 
 Local chat tools work as soon as the daemon restores a chat. If an update interrupts a chat tool that still needs approval, the daemon restores the unanswered prompt. A reconnecting terminal can request recovery again without starting a new model turn. Codex waits for a decision before continuing.
 
-After the update, the terminal shows a green confirmation above the input box for one minute, such as **✓ Codex updated to version 0.180.0+ag.86 (took 5 seconds).** Codex counts the time the daemon paused the conversation and the time the terminal could not accept input during restart. It counts overlapping time once and excludes the countdown and any usable time between pauses. Older versions may omit timing or version information. Reopening a chat does not repeat the confirmation.
+Codex preserves the reasoning effort for each Delegation configuration across restarts, even after a switch to Default. If Codex cannot save input for a restart, the terminal keeps the draft open and shows a warning with its running version.
+
+When only the daemon updates, the terminal identifies the daemon in the update message. Once the replacement CLI accepts input, the terminal shows a green confirmation above the input box for one minute, such as **✓ Codex updated to version 0.180.0+ag.86 (took 5 seconds).** Codex counts the time the daemon paused the conversation and the time the terminal could not accept input during restart. It counts overlapping time once and excludes the countdown and any usable time between pauses. Older versions may omit timing or version information. Reopening a chat does not repeat the confirmation.
 
 Saved non-ephemeral side chats also record recovery metadata and resume automatically. When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
 
@@ -1124,6 +1126,8 @@ Fork Rust tests:
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits`, `ag_cli_restart_paints_both_editors_before_the_first_focus_change` |
 | [Update notice spacing and draft restoration](../codex-rs/tui/src/chatwidget/rendering/update_notice/tests.rs) | `ag_restart_countdown_replaces_the_composer_only_during_restart`, `ag_update_result_expires_beside_the_background_terminal_count` |
 | [Restart timing](../codex-rs/restart-policy/src/tests.rs) | The tests check the countdown deadline, repeated postponement and when the terminal can accept input or save a snapshot. They also verify draft order and the identity of restored forms. |
+| [Restart after Delegation](../codex-rs/tui/src/chatwidget/cli_restart/delegation_tests.rs) | `ag_restart_restores_effort_after_leaving_delegation` |
+| [Restart failure notice](../codex-rs/tui/src/app/cli_update/failure_tests.rs) | `ag_restart_snapshot_failure_replaces_deferred_daemon_notice` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Restart eligibility and countdown](../codex-rs/restart-policy/src/tests.rs) | `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_terminal_edits_and_throttles_repeated_saves` |
 | [Reconnect retry](../codex-rs/reconnect-policy/src/tests.rs) | `ag_reconnect_retry_requires_an_offline_retryable_target` |

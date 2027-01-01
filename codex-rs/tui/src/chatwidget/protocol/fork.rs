@@ -49,7 +49,7 @@ impl ChatWidget {
                     .as_ref()
                     == cell.0.as_ref()
             {
-                crate::fork_update::show_completion(cell, &self.frame_requester);
+                crate::fork_update::show_daemon_completion(cell, &self.frame_requester);
             }
             #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
             self.add_to_history(cell);
