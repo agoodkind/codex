@@ -1265,6 +1265,12 @@ impl Session {
         let available_models = models_manager.try_list_models().unwrap_or_default();
 
         let mut per_turn_config = per_turn_config;
+        // [ag] Descendants inherit the original coordinator's selection.
+        if session_source.parent_thread_id().is_none()
+            && let Some(key) = step_settings.selected_collaboration_mode().mode.pair_key()
+        {
+            per_turn_config.subagent_model = per_turn_config.delegation.subagent(key);
+        }
         if let Some(budget) = super::token_budget::model_defaults(&per_turn_config, model_info) {
             super::token_budget::apply_model_defaults(&mut per_turn_config, budget);
         }

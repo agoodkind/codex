@@ -282,6 +282,11 @@ async fn ag_startup_shift_tab_applies_to_first_turn_in_restored_mode() {
             chat.handle_thread_session(session);
         }
         chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+        if expected.is_delegation() {
+            assert_no_submit_op(&mut ops);
+            assert_eq!(chat.active_mode_kind(), saved);
+            continue;
+        }
         assert_matches!(next_submit_op(&mut ops), Op::UserTurn {
             collaboration_mode: Some(CollaborationMode { mode, .. }), items, ..
         } if mode == expected && items == vec![UserInput::Text {

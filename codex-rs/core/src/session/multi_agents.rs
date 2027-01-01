@@ -147,12 +147,20 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
     }
 
     // [ag] The operator already requested delegation.
-    if step_context.mode().is_delegation()
+    if let Some(access) = step_context.mode().coordination()
         && turn_context.session_source.parent_thread_id().is_none()
     {
-        return Some(MultiAgentMode::Custom(
-            "Delegate substantive work to subagents now. Use parallel workers for independent tasks.".into(),
-        ));
+        let mut instructions = access.level.instructions().to_owned();
+        if access.level == codex_protocol::delegation::CoordinationLevel::Share {
+            instructions.push_str(" Before assigning tasks, reserve one deliverable to implement directly with the available tools. For two independent changes, implement one while a worker implements the other. Verification alone does not count as implementation.");
+        } else {
+            instructions.push_str(" Use parallel workers for independent assignments.");
+        }
+        instructions.push_str(" Delegate any work that requires unavailable tools.");
+        if !access.commands {
+            instructions.push_str(" Only subagents can run commands or edit files.");
+        }
+        return Some(MultiAgentMode::Custom(instructions));
     }
     let config = &turn_context.config.multi_agent_v2;
     let model_messages = if config.disable_native_tools {

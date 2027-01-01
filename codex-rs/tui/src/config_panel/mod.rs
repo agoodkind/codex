@@ -106,7 +106,7 @@ pub(crate) struct ConfigPanelStatus {
     pub(crate) right_click_paste: Result<bool, &'static str>,
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
-    pub(crate) subagent_mode: Option<codex_config::config_toml::SubagentModelMode>,
+    pub(crate) pair_count: usize,
     pub(crate) custom_notification_filters: bool,
     #[cfg(target_os = "macos")]
     pub(crate) keychain_access: bool,
@@ -489,6 +489,7 @@ fn settings(tui: &Tui, status: &ConfigPanelStatus) -> Vec<ConfigSetting> {
             keywords: "cwd folder path fork ask",
             value: ConfigEditor::ResumeDirectory.value(tui, status),
         },
+        Page::Startup.row(tui, status),
         Page::Questions.row(tui, status),
         Page::AgentReactions.row(tui, status),
         Page::Compaction.row(tui, status),

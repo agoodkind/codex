@@ -2187,6 +2187,10 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         mask: CollaborationModeMask,
     },
+    ClearCoordination {
+        thread_id: ThreadId,
+        mask: CollaborationModeMask,
+    },
 
     /// Submit a user message with an explicit collaboration mask.
     SubmitUserMessageWithMode {

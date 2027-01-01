@@ -134,6 +134,18 @@ impl Session {
             )
             .map_err(invalid)?;
         let mut context_config = (*turn.config).clone();
+        // A pair change can replace only the subagent model.
+        if turn.session_source.parent_thread_id().is_none() {
+            context_config.subagent_model = next
+                .selected_collaboration_mode()
+                .mode
+                .pair_key()
+                .and_then(|key| config.delegation.subagent(key));
+        }
+        let restart = restart
+            || context_config.subagent_model != turn.config.subagent_model
+            || next.selected_collaboration_mode().mode
+                != current.selected_collaboration_mode().mode;
         context_config
             .model_provider_id
             .clone_from(&config.model_provider_id);

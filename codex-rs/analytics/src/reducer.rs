@@ -4293,6 +4293,7 @@ fn collaboration_mode_mode(mode: ModeKind) -> &'static str {
         ModeKind::Delegation => "delegation",
         ModeKind::DelegationFiles => "delegation_files",
         ModeKind::DelegationWeb => "delegation_web",
+        ModeKind::Coordinated(_) => "delegation",
     }
 }
 

@@ -707,6 +707,7 @@ pub enum ModeKind {
     Delegation,
     DelegationFiles,
     DelegationWeb,
+    Coordinated(crate::delegation::DelegationMode),
     #[default]
     #[serde(
         alias = "code",
@@ -717,23 +718,28 @@ pub enum ModeKind {
     Default,
 }
 
-pub const TUI_VISIBLE_COLLABORATION_MODES: [ModeKind; 5] = [
+pub const TUI_VISIBLE_COLLABORATION_MODES: [ModeKind; 6] = [
     ModeKind::Default,
     ModeKind::Plan,
     ModeKind::Delegation,
     ModeKind::DelegationFiles,
     ModeKind::DelegationWeb,
+    ModeKind::Coordinated(crate::delegation::DelegationMode::DEFAULT),
 ];
 
 impl ModeKind {
     // [ag] The composer cycles through these selections as one mode.
-    pub const DELEGATION_MODES: [Self; 3] =
-        [Self::Delegation, Self::DelegationFiles, Self::DelegationWeb];
+    pub const DELEGATION_MODES: [Self; 4] = [
+        Self::Delegation,
+        Self::DelegationFiles,
+        Self::DelegationWeb,
+        Self::Coordinated(crate::delegation::DelegationMode::DEFAULT),
+    ];
 
     pub const fn is_delegation(self) -> bool {
         matches!(
             self,
-            Self::Delegation | Self::DelegationFiles | Self::DelegationWeb
+            Self::Delegation | Self::DelegationFiles | Self::DelegationWeb | Self::Coordinated(_)
         )
     }
 
@@ -742,7 +748,15 @@ impl ModeKind {
             Self::Plan => "Plan",
             Self::Delegation => "Delegation (Coordination only)",
             Self::DelegationFiles => "Delegation (File inspection)",
-            Self::DelegationWeb => "Delegation (Web research)",
+            Self::DelegationWeb => "Delegation (Files and web)",
+            Self::Coordinated(mode) => match mode.coordination.level {
+                crate::delegation::CoordinationLevel::Delegate => {
+                    "Delegation (Delegate everything)"
+                }
+                crate::delegation::CoordinationLevel::Review => "Delegation (Verify and review)",
+                crate::delegation::CoordinationLevel::Help => "Delegation (Help with the work)",
+                crate::delegation::CoordinationLevel::Share => "Delegation (Share the work)",
+            },
             Self::Default => "Default",
         }
     }
@@ -968,6 +982,7 @@ mod tests {
             ModeKind::Delegation,
             ModeKind::DelegationFiles,
             ModeKind::DelegationWeb,
+            ModeKind::Coordinated(crate::delegation::DelegationMode::DEFAULT),
         ];
         assert_eq!(expected, TUI_VISIBLE_COLLABORATION_MODES);
 

@@ -50,6 +50,36 @@ impl ChatWidget {
         }
     }
 
+    pub(in crate::chatwidget) fn apply_preferred_startup_mode(&mut self) {
+        use codex_config::config_toml::delegation::StartupMode as Preferred;
+        if self.blocks_direct_input
+            || self.read_only_history
+            || self.is_read_only_view()
+            || self.active_mode_kind() != ModeKind::Default
+        {
+            return;
+        }
+        match self.local_settings.tui.startup_mode {
+            Preferred::Default => {}
+            Preferred::Plan => {
+                if let Some(mask) = collaboration_modes::plan_mask(&self.model_catalog) {
+                    self.set_collaboration_mask_direct(mask);
+                } else {
+                    self.reject_startup_mode();
+                    self.add_error_message("This server does not offer Plan mode. Choose another startup mode in /config.".into());
+                }
+            }
+            Preferred::Delegation => {
+                if matches!(self.input_queue.startup_mode, StartupMode::Cycle(_)) {
+                    return;
+                }
+                let mode = self.coordination_choice();
+                self.input_queue.startup_mode = StartupMode::Switching;
+                self.request_pair_action(codex_settings::subagent::Action::Switch(mode));
+            }
+        }
+    }
+
     pub(in crate::chatwidget) fn apply_startup_mode(&mut self) {
         let StartupMode::Cycle(presses) = self.input_queue.startup_mode else {
             return;
@@ -94,7 +124,7 @@ impl ChatWidget {
         ));
     }
 
-    pub(in crate::chatwidget) fn finish_startup_mode_switch(&mut self, accepted: bool) {
+    pub(crate) fn finish_startup_mode_switch(&mut self, accepted: bool) {
         if self.input_queue.startup_mode != StartupMode::Switching {
             return;
         }

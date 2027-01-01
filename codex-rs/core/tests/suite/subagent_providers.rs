@@ -64,9 +64,9 @@ models = [{id = "any"}]
 }
 
 #[test_case("prefer", None, INHERITED_MODEL; "preference only guides the parent")]
-#[test_case("default", None, REQUESTED_MODEL; "omission uses the default")]
+#[test_case("default", None, INHERITED_MODEL; "ignore retired default")]
 #[test_case("default", Some(INHERITED_MODEL), INHERITED_MODEL; "explicit choice overrides the default")]
-#[test_case("force", Some("ignored"), REQUESTED_MODEL; "force overrides the parent and role")]
+#[test_case("force", None, INHERITED_MODEL; "ignore retired force")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ag_subagent_legacy_rules(
     mode: &str,
@@ -111,7 +111,7 @@ config_file = "reader.toml"
 
 #[test_case("force", "all", true; "force preserves the account after a restart")]
 #[test_case("force", "none", true; "temporary children retain the provider during an update")]
-#[test_case("default", "none", false; "default starts a fresh child on the configured account")]
+#[test_case("default", "none", false; "explicit target overrides retired default")]
 #[test_case("prefer", "all", false; "prefer permits explicit account selection")]
 #[tokio::test]
 async fn ag_subagent_provider(mode: &str, history: &str, conflict: bool) -> Result<()> {
@@ -150,6 +150,13 @@ models = [{{id = "{INHERITED_MODEL}"}}]
         })
         .with_config(move |config| {
             enable_v2_spawn(config);
+            if conflict {
+                config.subagent_model = Some(codex_config::config_toml::SubagentModel {
+                    provider: "other".into(),
+                    model: INHERITED_MODEL.into(),
+                    mode: codex_config::config_toml::SubagentModelMode::Force,
+                });
+            }
             config.ephemeral = temporary;
             config.developer_instructions = Some(SHARED_INSTRUCTIONS.into());
             config.multi_agent_v2.expose_spawn_agent_model_overrides = true;
@@ -160,7 +167,7 @@ models = [{{id = "{INHERITED_MODEL}"}}]
     if conflict {
         args["model_provider"] = json!("openai");
         args["model"] = json!("unavailable");
-    } else if mode == "prefer" {
+    } else {
         args["model_provider"] = json!("other");
         args["model"] = json!(INHERITED_MODEL);
     }

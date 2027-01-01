@@ -127,6 +127,39 @@
       ],
       "type": "object"
     },
+    "Coordination": {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "type": "boolean"
+        },
+        "inspect": {
+          "type": "boolean"
+        },
+        "level": {
+          "$ref": "#/definitions/CoordinationLevel"
+        },
+        "web": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commands",
+        "inspect",
+        "level",
+        "web"
+      ],
+      "type": "object"
+    },
+    "CoordinationLevel": {
+      "enum": [
+        "delegate",
+        "review",
+        "help",
+        "share"
+      ],
+      "type": "string"
+    },
     "CyberAccessProgram": {
       "description": "Requested cyber treatment for an OpenAI model turn. Authorization and model-tier restrictions remain server-owned.",
       "enum": [
@@ -135,6 +168,31 @@
         "daybreakRed"
       ],
       "type": "string"
+    },
+    "DelegationMode": {
+      "properties": {
+        "coordination": {
+          "$ref": "#/definitions/Coordination"
+        },
+        "pair": {
+          "description": "Identify a saved pair independently of its position in the list.",
+          "items": {
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "coordination"
+      ],
+      "type": "object"
     },
     "FunctionCallOutputBody": {
       "anyOf": [
@@ -312,14 +370,31 @@
     },
     "ModeKind": {
       "description": "Initial collaboration mode to use when the TUI starts.",
-      "enum": [
-        "plan",
-        "delegation",
-        "delegation_files",
-        "delegation_web",
-        "default"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "plan",
+            "delegation",
+            "delegation_files",
+            "delegation_web",
+            "default"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "coordinated": {
+              "$ref": "#/definitions/DelegationMode"
+            }
+          },
+          "required": [
+            "coordinated"
+          ],
+          "title": "CoordinatedModeKind",
+          "type": "object"
+        }
+      ]
     },
     "MultiAgentMode": {
       "description": "Controls the effective multi-agent delegation instructions for a turn. `custom` means the configured mode hint defines the policy instead of a built-in policy.",

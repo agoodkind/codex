@@ -201,6 +201,7 @@ pub(crate) struct MultiSelectPicker {
 
     /// Whether left/right arrow reordering is enabled.
     ordering_enabled: bool,
+    item_name_width: usize, // [ag] Keep permission labels readable.
     require_selection: bool,
     accepts_input_when_disconnected: bool,
 
@@ -224,6 +225,12 @@ pub(crate) struct MultiSelectPicker {
 }
 
 impl MultiSelectPicker {
+    // [ag] Some controls need more space than status line items.
+    pub(crate) fn with_item_name_width(mut self, width: usize) -> Self {
+        self.item_name_width = width;
+        self
+    }
+
     /// Creates a new builder for constructing a `MultiSelectPicker`.
     ///
     /// # Arguments
@@ -341,7 +348,7 @@ impl MultiSelectPicker {
                 format!("{prefix} {}", item.name)
             } else {
                 let marker = if item.enabled { 'x' } else { ' ' };
-                let item_name = truncate_text(&item.name, ITEM_NAME_TRUNCATE_LEN);
+                let item_name = truncate_text(&item.name, self.item_name_width);
                 format!("{prefix} [{marker}] {item_name}")
             };
             rows.push(GenericDisplayRow {
@@ -866,6 +873,7 @@ impl MultiSelectPickerBuilder {
             footer_hint: Line::from(instructions),
             action_footer_hint: super::popup_consts::picker_hint_line_for_keymap(&self.keymap),
             ordering_enabled: self.ordering_enabled,
+            item_name_width: ITEM_NAME_TRUNCATE_LEN,
             require_selection: self.require_selection,
             accepts_input_when_disconnected: self.accepts_input_when_disconnected,
             keymap: self.keymap,

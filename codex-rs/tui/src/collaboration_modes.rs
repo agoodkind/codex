@@ -38,7 +38,12 @@ pub(crate) fn mask_for_kind(
     }
     filtered_presets(model_catalog)
         .into_iter()
-        .find(|mask| mask.mode == Some(kind))
+        .find(|mask| mask.mode == Some(kind.preset()))
+        .map(|mut mask| {
+            mask.mode = Some(kind);
+            mask.name = kind.display_name().into();
+            mask
+        })
 }
 
 /// [ag] Each chat contributes one Delegation choice to the cycle.
@@ -47,6 +52,9 @@ pub(crate) fn next_mask(
     current: Option<ModeKind>,
     preferred: ModeKind,
 ) -> Option<CollaborationModeMask> {
+    if current == Some(ModeKind::Default) {
+        return plan_mask(model_catalog);
+    }
     let mut cycle = vec![ModeKind::Default, ModeKind::Plan, preferred];
     cycle.retain(|kind| mask_for_kind(model_catalog, *kind).is_some());
     let index = cycle.iter().position(|kind| {

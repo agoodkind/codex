@@ -70,6 +70,10 @@ pub struct TurnModelSwitchParams {
 #[ts(export_to = "v2/")]
 pub struct TurnModelSwitchSettings {
     pub thread_id: String,
+    /// [ag] Switch a Delegation pair and the coordinator in one update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub collaboration_mode: Option<codex_protocol::config_types::CollaborationMode>,
     /// A provider change requires an explicit model.
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,

@@ -30,7 +30,14 @@ async fn ag_delegation_limits_the_registry_even_with_code_mode() -> anyhow::Resu
             output_schema: None,
             defer_loading: true,
         });
-    for mode in ModeKind::DELEGATION_MODES {
+    for bits in 0..8 {
+        let access = codex_protocol::delegation::Coordination {
+            level: codex_protocol::delegation::CoordinationLevel::Share,
+            inspect: bits & 1 != 0,
+            web: bits & 2 != 0,
+            commands: bits & 4 != 0,
+        };
+        let mode = access.mode();
         let store = ExtensionData::new("step");
         store.insert(mode);
         let router = build_tool_router(
@@ -64,17 +71,29 @@ async fn ag_delegation_limits_the_registry_even_with_code_mode() -> anyhow::Resu
                         | "read_file"
                         | "search_files"
                         | "list_directory"
-                ),
+                ) || access.commands
+                    && matches!(
+                        name.name.as_str(),
+                        "exec_command" | "write_stdin" | "apply_patch"
+                    ),
                 "{name}"
             );
         }
+        assert_eq!(
+            router.exposes_tool(&ToolName::plain("exec_command")),
+            access.commands
+        );
+        assert_eq!(
+            router.exposes_tool(&ToolName::plain("apply_patch")),
+            access.commands && turn.model_info().apply_patch_tool_type.is_some()
+        );
         for name in ["spawn_agent", "update_plan", "request_user_input"] {
             assert!(names.iter().any(|tool| tool.name == name), "{name}");
         }
         for name in ["read_file", "search_files", "list_directory"] {
             assert_eq!(
                 router.exposes_tool(&ToolName::plain(name)),
-                mode != ModeKind::Delegation
+                mode.coordination().unwrap().inspect
             );
         }
         assert_eq!(
@@ -82,7 +101,7 @@ async fn ag_delegation_limits_the_registry_even_with_code_mode() -> anyhow::Resu
                 .model_visible_specs()
                 .iter()
                 .any(|spec| matches!(spec, ToolSpec::WebSearch { .. })),
-            mode == ModeKind::DelegationWeb
+            mode.coordination().unwrap().web
         );
     }
     turn.multi_agent_version = MultiAgentVersion::Disabled;
@@ -164,7 +183,7 @@ async fn ag_delegation_exposes_text_search_without_the_reserved_web_namespace() 
         )?;
         assert_eq!(
             router.exposes_tool(&ToolName::plain("search_web")),
-            mode == ModeKind::DelegationWeb
+            mode.coordination().unwrap().web
         );
         assert!(!router.exposes_tool(&ToolName::namespaced("web", "run")));
     }

@@ -103,11 +103,12 @@ impl Session {
             .models_manager
             .list_collaboration_modes()
             .into_iter()
-            .find(|mask| mask.mode == Some(mode))
+            .find(|mask| mask.mode == Some(mode.preset()))
             .ok_or_else(|| {
                 CodexErr::InvalidRequest(format!("{} mode is unavailable.", mode.display_name()))
             })?;
         // Each settings owner keeps its own model, including a turn-only override.
+        mask.mode = Some(mode);
         mask.model = None;
         let mut state = self.state.lock().await;
         let config = &mut state.session_configuration;

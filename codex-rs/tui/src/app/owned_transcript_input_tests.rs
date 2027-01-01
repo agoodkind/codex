@@ -451,7 +451,7 @@ async fn plan_menu_allows_transcript_wheel_scrolling_and_keeps_keyboard_ownershi
         if close == KeyCode::Esc {
             insta::assert_snapshot!("plan_prompt_scrolled", scrolled);
         }
-        for (key, selected) in [(KeyCode::PageDown, "› 3."), (KeyCode::PageUp, "› 1.")] {
+        for (key, selected) in [(KeyCode::PageDown, "› 4."), (KeyCode::PageUp, "› 1.")] {
             app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
                 .await?;
             app.render_owned_transcript(&mut tui, size)?;

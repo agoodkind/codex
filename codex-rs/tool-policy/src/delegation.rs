@@ -28,11 +28,15 @@ impl Coordinator {
     }
 
     pub fn inspection(self, has_environment: bool) -> bool {
-        self.0 != ModeKind::Delegation && has_environment
+        has_environment && self.0.coordination().is_some_and(|access| access.inspect)
     }
 
     pub fn web(self) -> bool {
-        self.0 == ModeKind::DelegationWeb
+        self.0.coordination().is_some_and(|access| access.web)
+    }
+
+    pub fn commands(self) -> bool {
+        self.0.coordination().is_some_and(|access| access.commands)
     }
 
     pub fn extension(

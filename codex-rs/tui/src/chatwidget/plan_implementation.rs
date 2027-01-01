@@ -83,6 +83,19 @@ pub(super) fn selection_view_params(
                 dismiss_on_select: true,
                 ..Default::default()
             },
+            // [ag] Start in this chat after Codex validates the pair.
+            SelectionItem {
+                name: "Implement plan with subagents".into(),
+                description: Some("Switch to Delegation and start coding".into()),
+                actions: vec![Box::new(|tx| {
+                    tx.send(AppEvent::FollowTranscript);
+                    tx.send(AppEvent::ForkSetting(codex_settings::subagent::event(
+                        codex_settings::subagent::Action::ImplementPlan,
+                    )));
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            },
             SelectionItem {
                 name: PLAN_IMPLEMENTATION_CLEAR_CONTEXT.to_string(),
                 description: Some(clear_context_description),

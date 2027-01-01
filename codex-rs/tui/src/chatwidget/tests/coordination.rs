@@ -1,12 +1,12 @@
 use super::*;
+use codex_protocol::delegation::CoordinationLevel;
 
 #[tokio::test]
 async fn ag_coordination_remembers_the_choice_for_only_this_chat() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
     let id = ThreadId::new();
     chat.thread_id = Some(id);
-    chat.dispatch_command(SlashCommand::Coordination);
-    chat.handle_key_event(KeyCode::Down.into());
+    chat.open_access_checkboxes(false, CoordinationLevel::Review.suggested());
     chat.handle_key_event(KeyCode::Enter.into());
     let mask = std::iter::from_fn(|| events.try_recv().ok())
         .find_map(|event| match event {
@@ -14,15 +14,118 @@ async fn ag_coordination_remembers_the_choice_for_only_this_chat() {
             _ => None,
         })
         .expect("picker selection");
-    chat.set_collaboration_mask_from_user_action(mask);
-    assert_eq!(chat.active_mode_kind(), ModeKind::DelegationFiles);
-    chat.cycle_collaboration_mode();
-    assert_eq!(chat.active_mode_kind(), ModeKind::Default);
+    chat.remember_coordination(mask.mode.unwrap());
     chat.restore_coordination();
-    chat.cycle_collaboration_mode();
-    chat.cycle_collaboration_mode();
-    assert_eq!(chat.active_mode_kind(), ModeKind::DelegationFiles);
+    assert_eq!(
+        chat.coordination_choice(),
+        CoordinationLevel::Review.suggested().mode()
+    );
+    chat.remember_coordination(ModeKind::Default);
+    chat.local_settings.delegation.access = CoordinationLevel::Help.suggested();
+    chat.restore_coordination();
+    assert_eq!(
+        chat.coordination_choice(),
+        CoordinationLevel::Help.suggested().mode()
+    );
+    chat.local_settings.delegation.access = Default::default();
     chat.thread_id = Some(ThreadId::new());
     chat.restore_coordination();
-    assert_eq!(chat.coordination_choice(), ModeKind::Delegation);
+    assert_eq!(
+        chat.coordination_choice(),
+        CoordinationLevel::Delegate.suggested().mode()
+    );
+}
+
+#[tokio::test]
+async fn ag_delegation_model_command_opens_pairs_without_changing_access() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    let mode = ModeKind::DelegationWeb;
+    let mask = crate::collaboration_modes::mask_for_kind(&chat.model_catalog, mode).unwrap();
+    chat.set_collaboration_mask(mask);
+    chat.dispatch_command(SlashCommand::Model);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+        event, AppEvent::ForkSetting(codex_settings::Event::Delegation(action))
+        if matches!(*action,codex_settings::subagent::Action::List(Some(ModeKind::DelegationWeb)))
+        ))
+    );
+    assert_eq!(chat.active_mode_kind(), mode);
+}
+
+#[tokio::test]
+async fn ag_delegation_access_preserves_the_coordinator() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(Some("main")).await;
+    let mut pair = chat.effective_collaboration_mode();
+    pair.mode = ModeKind::Delegation;
+    pair.settings.model = "lead".into();
+    pair.settings.reasoning_effort = Some(ReasoningEffortConfig::High);
+    chat.set_effective_collaboration_mode(pair);
+    let mask =
+        crate::collaboration_modes::mask_for_kind(&chat.model_catalog, ModeKind::DelegationFiles)
+            .unwrap();
+    chat.set_collaboration_mask_from_user_action(mask);
+    assert_eq!(chat.active_mode_kind(), ModeKind::DelegationFiles);
+    assert_eq!(chat.current_model(), "lead");
+    assert_eq!(
+        chat.effective_reasoning_effort(),
+        Some(ReasoningEffortConfig::High)
+    );
+}
+
+#[tokio::test]
+async fn ag_delegation_checkboxes_select_files_and_web_independently() {
+    for bits in 0..8 {
+        let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
+        chat.thread_id = Some(ThreadId::new());
+        chat.open_access_checkboxes(false, CoordinationLevel::Delegate.suggested());
+        for flag in [1, 2, 4] {
+            if bits & flag != 0 {
+                chat.handle_key_event(KeyCode::Char(' ').into());
+            }
+            if flag != 4 {
+                chat.handle_key_event(KeyCode::Down.into());
+            }
+        }
+        chat.handle_key_event(KeyCode::Enter.into());
+        let mode = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+            AppEvent::SelectCoordination { mask, .. } => mask.mode,
+            _ => None,
+        });
+        let access = mode.unwrap().coordination().unwrap();
+        assert_eq!(
+            (access.inspect, access.web, access.commands),
+            (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
+        );
+    }
+}
+
+#[tokio::test]
+async fn ag_preferred_startup_mode_only_affects_fresh_chats() {
+    use codex_config::config_toml::delegation::StartupMode;
+    let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
+    chat.local_settings.tui.startup_mode = StartupMode::Plan;
+    chat.handle_thread_session(super::app_server::configured_thread_session(ThreadId::new()));
+    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+    let mut resumed = super::app_server::configured_thread_session(ThreadId::new());
+    resumed.collaboration_mode = Some(Box::new(chat.current_collaboration_mode().clone()));
+    chat.handle_thread_session(resumed);
+    assert_eq!(chat.active_mode_kind(), ModeKind::Default);
+    chat.handle_key_event(KeyCode::BackTab.into());
+    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+}
+
+#[tokio::test]
+async fn ag_plan_picker_requests_delegation_before_submission() {
+    let (mut chat, mut events, mut ops) = make_chatwidget_manual(None).await;
+    chat.open_plan_implementation_prompt();
+    chat.handle_key_event(KeyCode::Down.into());
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,AppEvent::ForkSetting(codex_settings::Event::Delegation(action))
+            if matches!(*action,codex_settings::subagent::Action::ImplementPlan)
+        ))
+    );
+    assert_no_submit_op(&mut ops);
 }

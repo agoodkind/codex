@@ -13,6 +13,7 @@ impl TurnRequestProcessor {
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let TurnModelSwitchSettings {
             thread_id,
+            collaboration_mode,
             model_provider,
             model,
             effort,
@@ -35,6 +36,7 @@ impl TurnRequestProcessor {
                 /*requirements*/ None,
                 ThreadSettingsBuildParams {
                     method: "turn/model/switch",
+                    collaboration_mode,
                     model,
                     effort,
                     service_tier,

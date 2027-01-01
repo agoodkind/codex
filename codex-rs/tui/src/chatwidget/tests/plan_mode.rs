@@ -139,6 +139,7 @@ async fn plan_implementation_popup_clear_context_emits_clear_submit_event() {
     chat.open_plan_implementation_prompt();
 
     chat.handle_key_event(KeyEvent::from(KeyCode::Down));
+    chat.handle_key_event(KeyEvent::from(KeyCode::Down));
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
     let event = rx.try_recv().expect("expected AppEvent");
@@ -160,7 +161,7 @@ async fn plan_implementation_clear_context_requires_default_mode_and_plan() {
         /*clear_context_usage_label*/ None,
     );
     assert_eq!(
-        params.items[1].disabled_reason.as_deref(),
+        params.items[2].disabled_reason.as_deref(),
         Some(plan_implementation::PLAN_IMPLEMENTATION_DEFAULT_UNAVAILABLE)
     );
 
@@ -170,7 +171,7 @@ async fn plan_implementation_clear_context_requires_default_mode_and_plan() {
         /*clear_context_usage_label*/ None,
     );
     assert_eq!(
-        params.items[1].disabled_reason.as_deref(),
+        params.items[2].disabled_reason.as_deref(),
         Some(plan_implementation::PLAN_IMPLEMENTATION_NO_APPROVED_PLAN)
     );
 
@@ -180,7 +181,7 @@ async fn plan_implementation_clear_context_requires_default_mode_and_plan() {
         /*clear_context_usage_label*/ None,
     );
     assert_eq!(
-        params.items[1].disabled_reason.as_deref(),
+        params.items[2].disabled_reason.as_deref(),
         Some(plan_implementation::PLAN_IMPLEMENTATION_NO_APPROVED_PLAN)
     );
 
@@ -189,11 +190,11 @@ async fn plan_implementation_clear_context_requires_default_mode_and_plan() {
         Some("- Step\n"),
         /*clear_context_usage_label*/ None,
     );
-    assert_eq!(params.items[1].disabled_reason, None);
-    assert!(!params.items[1].actions.is_empty());
+    assert_eq!(params.items[2].disabled_reason, None);
+    assert!(!params.items[2].actions.is_empty());
 
     assert_eq!(
-        params.items[1].description.as_deref(),
+        params.items[2].description.as_deref(),
         Some("Fresh thread with this plan")
     );
 
@@ -203,7 +204,7 @@ async fn plan_implementation_clear_context_requires_default_mode_and_plan() {
         Some("89% used"),
     );
     assert_eq!(
-        params.items[1].description.as_deref(),
+        params.items[2].description.as_deref(),
         Some("Start a fresh thread (current context: 89% used)")
     );
 }
@@ -1443,16 +1444,42 @@ async fn ag_shift_tab_cycles_idle_and_running_modes() {
     assert_eq!(chat.current_collaboration_mode(), &initial);
 
     chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
-    assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Delegation);
-    chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
+    let request = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|event| match event {
+        AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => Some(*action),
+        _ => None,
+    });
+    assert!(matches!(
+        request,
+        Some(codex_settings::subagent::Action::Switch(mode)) if mode.is_delegation()
+    ));
+    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+    chat.set_collaboration_mask_direct(
+        collaboration_modes::default_mask(&chat.model_catalog).unwrap(),
+    );
     assert_eq!(chat.active_collaboration_mode_kind(), ModeKind::Default);
     assert_eq!(chat.current_collaboration_mode(), &initial);
 
     chat.on_task_started();
     chat.turn_lifecycle.last_turn_id = Some("running".into());
-    for target in [ModeKind::Plan, ModeKind::Delegation, ModeKind::Default] {
+    for target in [
+        ModeKind::Plan,
+        chat.coordination_choice(),
+        ModeKind::Default,
+    ] {
         let before = chat.active_collaboration_mode_kind();
         chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
+        if before.is_delegation() != target.is_delegation() {
+            let action = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|event| match event {
+                AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => Some(*action),
+                _ => None,
+            });
+            assert!(
+                matches!(action,Some(codex_settings::subagent::Action::Switch(mode)) if mode==target)
+            );
+            let mask =
+                crate::collaboration_modes::mask_for_kind(&chat.model_catalog, target).unwrap();
+            chat.set_collaboration_mask_direct(mask);
+        }
         assert_eq!(chat.active_collaboration_mode_kind(), before);
         assert!(
             std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event,
