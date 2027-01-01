@@ -1,6 +1,6 @@
-# [ag] Pull requests and manual runs can read both caches.
-name: Run tests with read-only caches
-description: Restore Cargo downloads and run fork tests without publishing cache entries.
+# [ag] Reuse Cargo downloads across test runs.
+name: Run fork tests with cached dependencies
+description: Restore Cargo downloads before running fork tests.
 runs:
   using: composite
   steps:
