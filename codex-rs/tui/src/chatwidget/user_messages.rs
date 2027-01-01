@@ -212,7 +212,7 @@ pub(super) enum QueueDrain {
 
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct ThreadComposerState {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::bottom_pane::saved_cursor::read")]
     pub(super) cursor: Option<usize>, // [ag] Older clients only saved the text.
     pub(super) text: String,
     pub(super) command_prefix: CommandPrefixHandling,
@@ -237,25 +237,20 @@ impl ThreadComposerState {
 }
 
 // [ag] The private restart payload stores local form edits separately from the input queue.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ThreadInputState {
-    #[serde(skip)]
     pub(super) restart_forms: Vec<crate::bottom_pane::RestartForm>,
     pub(crate) provider_error: Option<codex_app_server_protocol::ModelProviderError>,
-    #[serde(default)]
     pub(crate) questions: Option<crate::bottom_pane::QuestionState>,
     pub(crate) pending_thread_settings:
         Option<codex_app_server_protocol::ThreadSettingsUpdatedNotification>,
     pub(super) initial_user_message: Option<UserMessage>,
-    #[serde(skip)]
     pub(super) startup_submission: Option<super::startup_submission::StartupSubmission>,
     pub(super) composer: Option<ThreadComposerState>,
     // [ag] Stashed drafts belong to the chat even when the composer is empty.
-    #[serde(default)]
     pub(super) stashed_draft: Option<crate::bottom_pane::ComposerDraft>,
     pub(super) safety_buffering_prompt: Option<UserMessage>,
     pub(super) safety_buffering_source: UserMessageSource,
-    #[serde(skip)]
     pub(crate) pending_steers: VecDeque<PendingSteer>,
     pub(super) rejected_steers_queue: VecDeque<UserMessage>,
     pub(super) rejected_steer_sources: VecDeque<UserMessageSource>,
@@ -270,7 +265,6 @@ pub(crate) struct ThreadInputState {
     pub(super) pending_user_message_client_id: Option<String>,
     pub(super) submit_pending_steers_after_interrupt: bool,
     pub(super) current_collaboration_mode: CollaborationMode,
-    #[serde(with = "super::cli_restart::collaboration_mask")]
     pub(super) active_collaboration_mask: Option<CollaborationModeMask>,
     pub(super) effort_before_persistent: HashMap<super::ModeKind, ReasoningEffortConfig>,
     pub(super) plan_mode_reasoning_effort: Option<ReasoningEffortConfig>,

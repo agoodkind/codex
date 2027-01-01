@@ -2,10 +2,77 @@
 //! message IDs even when all questions are closed, to prevent replay on resume.
 
 use super::AsyncQuestions;
+use super::PendingQuestion;
 use super::QuestionState;
 use codex_question_policy::answers;
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
+
+const VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Record {
+    #[serde(default)]
+    version: u32,
+    pending: Vec<PendingQuestion>,
+    #[serde(default)]
+    current_idx: serde_json::Value,
+    #[serde(default)]
+    expanded: serde_json::Value,
+    seen_ids: HashSet<String>,
+    async_turn_id: Option<String>,
+    async_turn_started_at: Option<i64>,
+    answered_ids: HashSet<String>,
+    completed_turn: Option<String>,
+}
+
+impl From<QuestionState> for Record {
+    fn from(state: QuestionState) -> Self {
+        Self {
+            version: VERSION,
+            pending: state.pending,
+            current_idx: state.current_idx.into(),
+            expanded: state.expanded.into(),
+            seen_ids: state.seen_ids,
+            async_turn_id: state.async_turn_id,
+            async_turn_started_at: state.async_turn_started_at,
+            answered_ids: state.answered_ids,
+            completed_turn: state.completed_turn,
+        }
+    }
+}
+
+impl TryFrom<Record> for QuestionState {
+    type Error = &'static str;
+
+    fn try_from(record: Record) -> Result<Self, Self::Error> {
+        if record.version > VERSION {
+            return Err("Codex cannot read this saved question version");
+        }
+        let selected = record
+            .current_idx
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|index| answers::valid_selection(record.pending.len(), *index));
+        let expanded = record.expanded.as_bool();
+        if selected.is_none() || expanded.is_none() {
+            tracing::warn!(
+                "Codex could not restore the question view. Review the saved answers before submitting."
+            );
+        }
+        Ok(Self {
+            pending: record.pending,
+            current_idx: selected.unwrap_or_default(),
+            expanded: selected.is_some() && expanded == Some(true),
+            seen_ids: record.seen_ids,
+            async_turn_id: record.async_turn_id,
+            async_turn_started_at: record.async_turn_started_at,
+            answered_ids: record.answered_ids,
+            completed_turn: record.completed_turn,
+        })
+    }
+}
 
 impl AsyncQuestions {
     pub(crate) fn save_pending_answer(&mut self) {
@@ -22,29 +89,28 @@ impl AsyncQuestions {
         self.save_current_draft();
         self.persist();
         self.storage = path;
+        self.storage_blocked = true;
         self.state = QuestionState::default();
         self.expanded = false;
         self.submission = None;
         self.restore_current_draft();
-        if let Some(path) = &self.storage {
-            let bytes = match std::fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // Enable writes only after reading the previous answers successfully.
+        // Otherwise a replay or Drop could overwrite an unreadable draft.
+        if let Some(file) = &self.storage {
+            match std::fs::read(file) {
+                Ok(bytes) => self.restore(serde_json::from_slice(&bytes)?),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => return Err(err),
-            };
-            let saved: QuestionState = serde_json::from_slice(&bytes)?;
-            if !answers::valid_selection(saved.pending.len(), saved.current_idx) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid selected question",
-                ));
             }
-            self.restore(saved);
         }
+        self.storage_blocked = false;
         Ok(())
     }
 
     pub(super) fn persist(&mut self) {
+        if self.storage_blocked {
+            return;
+        }
         let Some(path) = &self.storage else { return };
         if !answers::should_save(&self.state.seen_ids, &self.state.answered_ids) {
             return;

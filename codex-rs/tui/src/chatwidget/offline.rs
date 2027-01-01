@@ -246,13 +246,13 @@ impl ChatWidget {
         if action == Persistence::Unchanged {
             return Ok(());
         }
-        local.dirty = false;
-        local.last_draft = Some(draft.clone());
         if action == Persistence::Clear {
             if let Some(store) = local.store.as_mut() {
                 store.clear()?;
                 local.store = None;
             }
+            local.dirty = false;
+            local.last_draft = Some(draft);
             return Ok(());
         }
         if local.store.is_none() {
@@ -273,7 +273,7 @@ impl ChatWidget {
             .ok_or_else(|| io::Error::other("Cannot capture offline messages"))?;
         let state = persistence::queue(state);
         let input = self
-            .snapshot_for_restart(state, Some(draft), Vec::new())?
+            .snapshot_for_restart(state, Some(draft.clone()), Vec::new())?
             .ok_or_else(|| io::Error::other("Cannot preserve the pending attachments"))?;
         let local = &mut self.fork.offline;
         local
@@ -295,6 +295,8 @@ impl ChatWidget {
                 .map_err(io::Error::other)?;
             local.persisted = true;
         }
+        local.dirty = false;
+        local.last_draft = Some(draft);
         Ok(())
     }
 

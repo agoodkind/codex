@@ -63,6 +63,7 @@ struct PendingQuestion {
 
 /// Locally retained async questions; replayed message IDs cannot resurrect handled answers.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "storage::Record", into = "storage::Record")]
 pub(crate) struct QuestionState {
     pending: Vec<PendingQuestion>,
     current_idx: usize,
@@ -85,6 +86,7 @@ pub(crate) struct AsyncQuestions {
     app_event_tx: AppEventSender,
     state: QuestionState,
     storage: Option<std::path::PathBuf>,
+    storage_blocked: bool,
     pub(crate) expanded: bool,
     pub(crate) has_queued_messages: bool,
     pub(crate) delivery_enabled: bool,
@@ -126,6 +128,7 @@ impl AsyncQuestions {
             app_event_tx,
             state: QuestionState::default(),
             storage: None,
+            storage_blocked: false,
             expanded: false,
             has_queued_messages: false,
             delivery_enabled: true,
