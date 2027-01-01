@@ -83,10 +83,10 @@ pub(super) fn selection_view_params(
                 dismiss_on_select: true,
                 ..Default::default()
             },
-            // [ag] Start in this chat after Codex validates the pair.
+            // [ag] Let the operator choose the team and coordination level before submission.
             SelectionItem {
-                name: "Implement plan with subagents".into(),
-                description: Some("Switch to Delegation and start coding".into()),
+                name: "Implement Plan With Subagents".into(),
+                description: Some("Choose a team and coordination level".into()),
                 actions: vec![Box::new(|tx| {
                     tx.send(AppEvent::FollowTranscript);
                     tx.send(AppEvent::ForkSetting(codex_settings::subagent::event(

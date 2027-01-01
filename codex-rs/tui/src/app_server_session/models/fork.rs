@@ -3,6 +3,15 @@
 use super::*;
 use crate::app_event::PickerProvider;
 
+enum PickerScope {
+    Conversation {
+        active: String,
+        replace_missing: bool,
+    },
+    Settings,
+    Team,
+}
+
 impl AppServerSession {
     pub(crate) fn picker_eligible(
         provider: &codex_app_server_protocol::ModelProviderSummary,
@@ -45,13 +54,28 @@ impl AppServerSession {
         replace_missing: bool,
         tx: AppEventSender,
     ) {
-        self.discover_picker_models(request_id, Some((active.to_owned(), replace_missing)), tx);
+        self.fetch_model_picker_catalogs(
+            request_id,
+            PickerScope::Conversation {
+                active: active.to_owned(),
+                replace_missing,
+            },
+            tx,
+        );
     }
 
-    pub(crate) fn discover_picker_models(
+    pub(crate) fn fetch_team_model_providers(&self, request_id: Uuid, tx: AppEventSender) {
+        self.fetch_model_picker_catalogs(request_id, PickerScope::Team, tx);
+    }
+
+    pub(crate) fn fetch_settings_model_providers(&self, request_id: Uuid, tx: AppEventSender) {
+        self.fetch_model_picker_catalogs(request_id, PickerScope::Settings, tx);
+    }
+
+    fn fetch_model_picker_catalogs(
         &self,
         request_id: Uuid,
-        conversation: Option<(String, bool)>,
+        scope: PickerScope,
         tx: AppEventSender,
     ) {
         use tokio::time::timeout;
@@ -65,7 +89,7 @@ impl AppServerSession {
             .await;
             let mut labels = Vec::new();
             if let Ok(Ok(page)) = providers
-                && page.supports_provider_switch
+                && (page.supports_provider_switch || matches!(scope, PickerScope::Team))
             {
                 for provider in page.data {
                     if Self::picker_eligible(&provider) {
@@ -80,7 +104,11 @@ impl AppServerSession {
                         });
                     }
                 }
-                if let Some((active, replace_missing)) = &conversation {
+                if let PickerScope::Conversation {
+                    active,
+                    replace_missing,
+                } = &scope
+                {
                     labels = codex_settings::picker::selectable_providers(
                         labels,
                         active,
@@ -90,10 +118,9 @@ impl AppServerSession {
             }
             let others = labels
                 .iter()
-                .filter(|entry| {
-                    conversation
-                        .as_ref()
-                        .is_none_or(|(active, _)| &entry.id != active)
+                .filter(|entry| match &scope {
+                    PickerScope::Conversation { active, .. } => &entry.id != active,
+                    PickerScope::Settings | PickerScope::Team => true,
                 })
                 .map(|entry| entry.id.clone())
                 .collect::<Vec<_>>();

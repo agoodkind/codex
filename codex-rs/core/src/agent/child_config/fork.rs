@@ -4,6 +4,8 @@ use super::*;
 use codex_child_policy::account;
 use codex_child_policy::account::Preference;
 use codex_config::config_toml::SubagentModelMode;
+use codex_config::config_toml::delegation::Member;
+use codex_config::config_toml::delegation::TeamTarget;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::SharedModelsManager;
 use std::sync::Arc;
@@ -13,6 +15,115 @@ pub(crate) fn forced(config: &Config) -> bool {
         .subagent_model
         .as_ref()
         .is_some_and(|choice| choice.mode == SubagentModelMode::Force)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SpawnRoute {
+    Plaintext,
+    Native,
+    Shared,
+}
+
+pub(crate) fn team_members(config: &Config, route: SpawnRoute) -> impl Iterator<Item = &Member> {
+    config
+        .active_team
+        .iter()
+        .flat_map(|team| &team.roster.subagents)
+        .filter(move |member| {
+            let provider = &member.target.provider;
+            let shared =
+                provider != &config.model_provider_id || config.model_provider.env_key.is_some();
+            let visible = match route {
+                SpawnRoute::Plaintext => true,
+                SpawnRoute::Native => !shared,
+                SpawnRoute::Shared => shared,
+            };
+            visible
+                && eligible(config, provider)
+                && config.model_providers[provider].api_key().is_ok()
+        })
+}
+
+fn team_target<'a>(
+    config: &'a Config,
+    route: SpawnRoute,
+    member: Option<&str>,
+    has_override: bool,
+) -> Result<Option<&'a TeamTarget>, String> {
+    if config.active_team.is_none() {
+        if member.is_some() {
+            return Err("team_member requires an active Agent Team.".to_owned());
+        }
+        return Ok(None);
+    }
+    if has_override {
+        return Err(
+            "Use team_member to select the provider, model, and reasoning effort.".to_owned(),
+        );
+    }
+    let mut members = team_members(config, route);
+    let member = if let Some(id) = member {
+        members.find(|member| member.id == id).ok_or_else(|| {
+            format!("Agent Team member `{id}` is unavailable for this spawn tool. Choose a listed team_member.")
+        })?
+    } else {
+        let member = members.next().ok_or_else(|| {
+            "This spawn tool cannot use any member of the active Agent Team.".to_owned()
+        })?;
+        if members.next().is_some() {
+            return Err("Specify team_member to choose an Agent Team member.".to_owned());
+        }
+        member
+    };
+    Ok(Some(&member.target))
+}
+
+pub(crate) struct ModelSelection<'a> {
+    pub(crate) route: SpawnRoute,
+    pub(crate) team_member: Option<&'a str>,
+    pub(crate) provider: Option<&'a str>,
+    pub(crate) model: Option<&'a str>,
+    pub(crate) effort: Option<ReasoningEffort>,
+}
+
+pub(crate) struct PreparedModel {
+    pub(crate) catalog: SharedModelsManager,
+    pub(crate) overrides: Option<(String, Option<ReasoningEffort>)>,
+}
+
+pub(crate) async fn prepare_model(
+    session: &Session,
+    step: &StepContext,
+    config: &mut Config,
+    selection: ModelSelection<'_>,
+) -> Result<PreparedModel, String> {
+    let turn = &step.turn;
+    let target = team_target(
+        &turn.config,
+        selection.route,
+        selection.team_member,
+        selection.model.is_some() || selection.provider.is_some() || selection.effort.is_some(),
+    )?;
+    let (model, effort) = if let Some(target) = target {
+        select_account(config, &target.provider)?;
+        (Some(target.model.as_str()), target.reasoning_effort.clone())
+    } else {
+        (
+            select(config, turn, selection.provider, selection.model)?,
+            selection.effort,
+        )
+    };
+    let catalog = catalog(session, turn, config)?;
+    let overrides =
+        resolve_spawn_agent_model_overrides(&catalog, step, config, model, effort).await?;
+    Ok(PreparedModel { catalog, overrides })
+}
+
+pub(super) fn default_effort(config: &Config) -> Option<ReasoningEffort> {
+    if config.active_team.is_some() {
+        return None;
+    }
+    config.agent_default_subagent_reasoning_effort.clone()
 }
 
 fn allowed(config: &Config, id: &str) -> bool {

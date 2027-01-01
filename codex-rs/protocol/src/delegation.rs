@@ -44,10 +44,10 @@ impl CoordinationLevel {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Delegate => "Delegate everything",
-            Self::Review => "Verify and review",
-            Self::Help => "Help with the work",
-            Self::Share => "Share the work",
+            Self::Delegate => "Delegate Everything",
+            Self::Review => "Verify and Review",
+            Self::Help => "Help with the Work",
+            Self::Share => "Share the Work",
         }
     }
 

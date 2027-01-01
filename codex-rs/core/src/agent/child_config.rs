@@ -46,9 +46,7 @@ pub(crate) struct SpawnConfigOptions<'a> {
     pub(crate) version: SpawnConfigVersion,
     pub(crate) full_history_fork: bool,
     pub(crate) role_name: Option<&'a str>,
-    pub(crate) model: Option<&'a str>,
-    pub(crate) model_provider: Option<&'a str>,
-    pub(crate) reasoning_effort: Option<ReasoningEffort>,
+    pub(crate) selection: fork::ModelSelection<'a>, // [ag]
     pub(crate) service_tier: Option<String>,
 }
 
@@ -72,17 +70,9 @@ pub(crate) async fn prepare_agent_spawn_config(
     if options.version == SpawnConfigVersion::V1 && options.full_history_fork {
         reject_full_fork_agent_type_override(options.role_name)?;
     }
-    let requested = fork::select(&mut config, turn, options.model_provider, options.model)?;
-    let catalog = fork::catalog(session, turn, &config)?;
-    if let Some((model, effort)) = resolve_spawn_agent_model_overrides(
-        &catalog,
-        step_context,
-        &config,
-        requested,
-        options.reasoning_effort,
-    )
-    .await?
-    {
+    let fork::PreparedModel { catalog, overrides } =
+        fork::prepare_model(session, step_context, &mut config, options.selection).await?;
+    if let Some((model, effort)) = overrides {
         config.model = Some(model);
         config.model_reasoning_effort = effort;
     }
@@ -264,8 +254,8 @@ pub(crate) async fn resolve_spawn_agent_model_overrides(
 ) -> Result<Option<(String, Option<ReasoningEffort>)>, String> {
     let turn = step_context.turn.as_ref();
     let requested_model = requested_model.or(turn.config.agent_default_subagent_model.as_deref());
-    let requested_reasoning_effort = requested_reasoning_effort
-        .or_else(|| turn.config.agent_default_subagent_reasoning_effort.clone());
+    let requested_reasoning_effort =
+        requested_reasoning_effort.or_else(|| fork::default_effort(&turn.config));
 
     if let Some(requested_model) = requested_model {
         let available_models = if config.model_provider_id == turn.config.model_provider_id {
@@ -363,6 +353,11 @@ async fn apply_spawn_agent_role(
     let previous_model = config.model.clone();
     let previous_reasoning_effort = config.model_reasoning_effort.clone();
     apply_role_to_config(config, role_name).await?;
+    if config.active_team.is_some() {
+        config.model = previous_model;
+        config.model_reasoning_effort = previous_reasoning_effort;
+        return Ok(());
+    }
     if fork::forced(config) {
         config.model.clone_from(&previous_model);
     }

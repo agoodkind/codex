@@ -7,13 +7,33 @@ use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use codex_config::config_toml::delegation::Access;
 use codex_config::config_toml::delegation::Selection;
+use codex_config::config_toml::delegation::Team;
 use codex_protocol::delegation::CoordinationLevel;
+use codex_settings::subagent::Action;
+use codex_settings::subagent::event;
+
+#[derive(Clone)]
+enum Destination {
+    Global,
+    Chat,
+    Plan(ThreadId, Option<Team>, Option<Access>),
+}
 
 impl ChatWidget {
     pub(crate) fn coordination_choice(&self) -> ModeKind {
         self.fork
             .coordination
             .unwrap_or_else(|| self.local_settings.delegation.access.mode())
+    }
+
+    pub(crate) fn reopen_plan_implementation(&mut self) {
+        let mut view = plan_implementation::selection_view_params(
+            collaboration_modes::default_mode_mask(&self.model_catalog),
+            self.transcript.latest_proposed_plan_markdown.as_deref(),
+            self.plan_implementation_context_usage_label().as_deref(),
+        );
+        view.initial_selected_idx = Some(1);
+        self.bottom_pane.show_selection_view(view);
     }
 
     pub(crate) fn implement_with_subagents(&mut self) {
@@ -72,11 +92,11 @@ impl ChatWidget {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(saved) => self.fork.delegation_pair = saved,
                 Err(error) => {
-                    self.add_error_message(format!("Cannot read the saved pair. {error}"))
+                    self.add_error_message(format!("Cannot read the saved team. {error}"))
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => self.add_error_message(format!("Cannot read the saved pair. {error}")),
+            Err(error) => self.add_error_message(format!("Cannot read the saved team. {error}")),
         }
         match std::fs::read(path) {
             Ok(bytes) => match serde_json::from_slice::<ModeKind>(&bytes) {
@@ -135,38 +155,70 @@ impl ChatWidget {
     }
 
     pub(crate) fn open_coordination_levels(&mut self, global: bool) {
-        let default = self.local_settings.delegation.access;
-        let current = if global {
-            default
+        self.show_levels(if global {
+            Destination::Global
         } else {
-            self.coordination_choice().coordination().unwrap_or(default)
+            Destination::Chat
+        });
+    }
+
+    pub(crate) fn open_plan_coordination(
+        &mut self,
+        thread_id: ThreadId,
+        team: Option<Team>,
+        selected: Option<Access>,
+    ) {
+        self.show_levels(Destination::Plan(thread_id, team, selected));
+    }
+
+    fn show_levels(&mut self, destination: Destination) {
+        let default = self.local_settings.delegation.access;
+        let (title, current, back) = match &destination {
+            Destination::Global => (
+                "Default Coordination Level",
+                Some(default),
+                Some(Action::Root(3)),
+            ),
+            Destination::Chat => (
+                "Coordination Level for This Chat",
+                self.coordination_choice().coordination(),
+                None,
+            ),
+            Destination::Plan(thread, team, selected) => (
+                "Choose a Coordination Level",
+                *selected,
+                Some(Action::ReturnToPlan(*thread, team.clone(), *selected)),
+            ),
         };
         let mut items = CoordinationLevel::ALL
             .into_iter()
             .map(|level| {
-                let active = level == current.level;
-                let value = if active { current } else { level.suggested() };
+                let selected = current.filter(|access| access.level == level);
+                let value = selected.unwrap_or_else(|| level.suggested());
+                let action = match &destination {
+                    Destination::Plan(id, team, _) => Action::PlanAccess(*id, team.clone(), value),
+                    Destination::Global => Action::Customize(true, value),
+                    Destination::Chat => Action::Customize(false, value),
+                };
                 SelectionItem {
                     name: value.label(),
                     description: Some(level.instructions().to_owned()),
-                    is_current: active,
+                    is_current: selected.is_some(),
                     actions: vec![Box::new(move |tx| {
-                        tx.send(AppEvent::ForkSetting(codex_settings::subagent::event(
-                            codex_settings::subagent::Action::Customize(global, value),
-                        )));
+                        tx.send(AppEvent::ForkSetting(event(action.clone())));
                     })],
-                    dismiss_on_select: true,
+                    dismiss_parent_on_child_accept: true,
                     ..Default::default()
                 }
             })
             .collect::<Vec<_>>();
-        if !global
+        if matches!(destination, Destination::Chat)
             && let Some(thread_id) = self.thread_id
             && let Some(mask) =
                 collaboration_modes::mask_for_kind(&self.model_catalog, default.mode())
         {
             items.push(SelectionItem {
-                name: format!("Use global default ({})", default.label()),
+                name: format!("Use Global Default ({})", default.label()),
                 actions: vec![Box::new(move |tx| {
                     tx.send(AppEvent::ClearCoordination {
                         thread_id,
@@ -177,12 +229,14 @@ impl ChatWidget {
                 ..Default::default()
             });
         }
+        items.push(SelectionItem::back());
         self.bottom_pane.show_selection_view(SelectionViewParams {
-            title: Some(if global {
-                "Default coordination level".into()
-            } else {
-                "Coordination level for this chat".into()
-            }),
+            title: Some(title.into()),
+            on_cancel: Some(Box::new(move |tx| {
+                if let Some(action) = &back {
+                    tx.send(AppEvent::ForkSetting(event(action.clone())));
+                }
+            })),
             initial_selected_idx: items.iter().position(|item| item.is_current),
             items,
             ..SelectionViewParams::picker()
@@ -190,22 +244,42 @@ impl ChatWidget {
     }
 
     pub(crate) fn open_access_checkboxes(&mut self, global: bool, access: Access) {
-        let items = [
+        self.show_access(
+            if global {
+                Destination::Global
+            } else {
+                Destination::Chat
+            },
+            access,
+        );
+    }
+
+    pub(crate) fn open_plan_access_checkboxes(
+        &mut self,
+        thread_id: ThreadId,
+        team: Option<Team>,
+        access: Access,
+    ) {
+        self.show_access(Destination::Plan(thread_id, team, None), access);
+    }
+
+    fn show_access(&mut self, destination: Destination, access: Access) {
+        let mut items = [
             (
                 "files",
-                "Inspect files",
+                "Inspect Files",
                 "Read files, list directories and search text.",
                 access.inspect,
             ),
             (
                 "web",
-                "Search the web",
+                "Search the Web",
                 "Search when the provider supports it.",
                 access.web,
             ),
             (
                 "commands",
-                "Run commands and edit files",
+                "Run Commands and Edit Files",
                 "Commands can also read files. Workspace restrictions still apply.",
                 access.commands,
             ),
@@ -218,7 +292,12 @@ impl ChatWidget {
             enabled,
             ..Default::default()
         })
-        .collect();
+        .collect::<Vec<_>>();
+        items.push(MultiSelectItem {
+            name: "Back".into(),
+            cancel_on_select: true,
+            ..Default::default()
+        });
         let thread = self.thread_id;
         let catalog = self.model_catalog.clone();
         let picker = MultiSelectPicker::builder(
@@ -235,10 +314,14 @@ impl ChatWidget {
                 web: ids.iter().any(|id| id == "web"),
                 commands: ids.iter().any(|id| id == "commands"),
             };
-            if global {
-                tx.send(AppEvent::ForkSetting(codex_settings::subagent::event(
-                    codex_settings::subagent::Action::SetAccess(access),
-                )));
+            if let Destination::Plan(id, team, _) = &destination {
+                tx.send(AppEvent::ForkSetting(event(Action::PlanMenu(
+                    *id,
+                    team.clone(),
+                    Some(access),
+                ))));
+            } else if matches!(destination, Destination::Global) {
+                tx.send(AppEvent::ForkSetting(event(Action::SetAccess(access))));
             } else if let Some(thread_id) = thread
                 && let Some(mask) = collaboration_modes::mask_for_kind(&catalog, access.mode())
             {
@@ -246,7 +329,7 @@ impl ChatWidget {
             }
         })
         .build()
-        .with_item_name_width("Run commands and edit files".len());
+        .with_item_name_width("Run Commands and Edit Files".len());
         self.bottom_pane.show_view(Box::new(picker));
     }
 }

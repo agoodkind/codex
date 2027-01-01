@@ -1,7 +1,9 @@
 //! [ag] Keep the advertised account choices consistent with child creation.
 
 use super::*;
+use crate::agent::child_config::fork::SpawnRoute;
 use crate::agent::child_config::fork::alternatives;
+use crate::agent::child_config::fork::team_members;
 use crate::config::Config;
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler;
 use crate::tools::multi_agent_tool::multi_agent_v2_handler;
@@ -9,6 +11,7 @@ use crate::tools::registry::NativeReview;
 use crate::tools::registry::ToolRegistry;
 use codex_config::config_toml::SubagentModel;
 use codex_config::config_toml::SubagentModelMode;
+use codex_config::config_toml::delegation::Member;
 use codex_tool_policy::spawn::Preference;
 use codex_tool_policy::spawn::Providers;
 use codex_tools::ToolExposure;
@@ -18,6 +21,21 @@ pub(crate) struct Selection {
     pub(super) choice: Option<SubagentModel>,
     pub(crate) providers: Providers,
     pub(crate) shared_task: bool,
+    members: Option<Vec<Member>>,
+    shared_members: Vec<Member>,
+}
+
+impl ToolRegistry {
+    pub(crate) fn add_v1_spawn(
+        &mut self,
+        enabled: bool,
+        handler: crate::tools::handlers::multi_agents::SpawnAgentHandler,
+        exposure: ToolExposure,
+    ) {
+        if enabled {
+            self.add_with_exposure(handler, exposure);
+        }
+    }
 }
 
 impl SpawnAgentToolOptions {
@@ -31,10 +49,7 @@ impl SpawnAgentToolOptions {
         exposure: ToolExposure,
         review: NativeReview,
     ) -> Self {
-        if selection
-            .providers
-            .shared_spawn(spawn_allowed, self.expose_spawn_agent_model_overrides)
-        {
+        if selection.shared_spawn(spawn_allowed, self.expose_spawn_agent_model_overrides) {
             let options = Self {
                 selection: selection.shared(),
                 available_models: Vec::new(),
@@ -54,7 +69,29 @@ impl SpawnAgentToolOptions {
 }
 
 impl Selection {
-    pub(crate) fn new(config: &Config) -> Self {
+    pub(crate) fn new(config: &Config, v2: bool) -> Self {
+        if config.active_team.is_some() {
+            let route = if v2 {
+                SpawnRoute::Native
+            } else {
+                SpawnRoute::Plaintext
+            };
+            return Self {
+                members: Some(team_members(config, route).cloned().collect()),
+                shared_members: if v2 {
+                    team_members(config, SpawnRoute::Shared).cloned().collect()
+                } else {
+                    Vec::new()
+                },
+                providers: Providers::select(
+                    &config.model_provider_id,
+                    config.model_provider.env_key.is_some(),
+                    !alternatives(config).is_empty(),
+                    None,
+                ),
+                ..Default::default()
+            };
+        }
         let choice = config.subagent_model.as_ref().map(|choice| {
             let preference = match choice.mode {
                 SubagentModelMode::Prefer => Preference::Prefer,
@@ -71,13 +108,49 @@ impl Selection {
                 !alternatives(config).is_empty(),
                 choice,
             ),
-            shared_task: false,
+            ..Default::default()
         }
+    }
+
+    pub(crate) fn lookup_enabled(&self, catalog_enabled: bool) -> bool {
+        self.members.is_none() && self.providers.lookup(catalog_enabled)
+    }
+
+    pub(crate) fn native_spawn(&self) -> bool {
+        self.members
+            .as_ref()
+            .map_or(!self.providers.shared_by_default, |members| {
+                !members.is_empty()
+            })
+    }
+
+    pub(crate) fn v1_spawn(&self) -> bool {
+        self.members
+            .as_ref()
+            .is_none_or(|members| !members.is_empty())
+    }
+
+    fn shared_spawn(&self, spawn_allowed: bool, overrides: bool) -> bool {
+        if self.members.is_some() {
+            return spawn_allowed && !self.shared_members.is_empty();
+        }
+        self.providers.shared_spawn(spawn_allowed, overrides)
+    }
+
+    pub(super) fn generic_model_guidance(&self) -> bool {
+        self.members.is_none() && self.choice.is_none()
+    }
+
+    pub(super) fn requires_member(&self) -> bool {
+        self.members
+            .as_ref()
+            .is_some_and(|members| members.len() > 1)
     }
 
     pub(crate) fn native(&self) -> Self {
         Self {
             choice: self.choice.clone().filter(|_| !self.providers.prefer_other),
+            members: self.members.clone(),
             ..Default::default()
         }
     }
@@ -85,6 +158,7 @@ impl Selection {
     pub(crate) fn shared(&self) -> Self {
         Self {
             shared_task: true,
+            members: self.members.as_ref().map(|_| self.shared_members.clone()),
             ..self.clone()
         }
     }
@@ -98,6 +172,41 @@ impl Selection {
             fields.insert("task".to_owned(), JsonSchema::string(Some(
                 "Plain text assignment to share with the selected account. Include only information intended for that provider.".to_owned()
             )));
+        }
+        if let Some(members) = &self.members {
+            fields.remove("model");
+            fields.remove("model_provider");
+            fields.remove("reasoning_effort");
+            let mut description = if self.requires_member() {
+                "Choose an Agent Team member for this task.".to_owned()
+            } else {
+                "This tool uses its sole eligible Agent Team member when team_member is omitted."
+                    .to_owned()
+            };
+            for member in members {
+                let target = &member.target;
+                let effort = target
+                    .reasoning_effort
+                    .as_ref()
+                    .map_or("model default", |effort| effort.as_str());
+                description.push_str(&format!(
+                    "\n`{}` ({}, {} / {}, reasoning effort {}). {}",
+                    member.id,
+                    member.capability.label(),
+                    target.provider,
+                    target.model,
+                    effort,
+                    member.capability.description(),
+                ));
+            }
+            fields.insert(
+                "team_member".to_owned(),
+                JsonSchema::string_enum(
+                    members.iter().map(|member| json!(member.id)).collect(),
+                    Some(description),
+                ),
+            );
+            return None;
         }
         let Some(model) = fields.get_mut("model") else {
             return None;

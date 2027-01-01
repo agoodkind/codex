@@ -121,7 +121,7 @@ The waiting mode disables separate asynchronous messages. Progress updates remai
 
 Choose **Sessions > Startup mode** in `/config` to start new chats in Default, Plan or Delegation. The terminal saves this preference as `tui.startup_mode`. Resuming a chat preserves its saved mode.
 
-After Codex proposes a plan, select **Implement plan with subagents** to start Delegation in the current chat. Codex waits for a valid model pair before submitting the implementation request.
+After Codex proposes a plan, select **Implement Plan With Subagents** to open **Delegation**. Review the team, choose a coordination level and confirm the coordinator’s tools. Select **Implement Plan** to start work in the current chat. **Back** and **Esc** return to the previous menu without starting work.
 
 Press **Shift+Tab** in the composer to cycle from Default to Plan to Delegation and back to Default. During startup, Codex counts each press and shows a pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
 
@@ -133,20 +133,20 @@ An agent can call `enter_plan_mode` to start planning. Only the operator can swi
 
 ### Choose a coordination level
 
-Open **Models > Delegation > Coordination level** in `/config` to set the default for all pairs. Enter `/coordination` to choose a level for this chat or select **Use global default** to clear its override.
+Open **Models > Delegation > Coordination Level** in `/config` to set the default for all teams. Enter `/coordination` to choose a level for this chat or select **Use Global Default** to clear its override.
 
 Each level suggests tools for the coordinator. Press **Space** to change a checkbox and **Enter** to save. The terminal marks a level with **(custom)** when its tools differ from the suggestions.
 
 | Level | Coordinator responsibilities | Suggested tools |
 | --- | --- | --- |
-| Delegate everything | Assign substantive work to subagents and summarize their results. | Coordination only |
-| Verify and review | Check the changes and ask subagents to correct problems. | File inspection |
-| Help with the work | Delegate most tasks and handle smaller changes directly. | File inspection, commands and editing |
-| Share the work | Take a substantial part of the task and assign independent parts to subagents. | File inspection, commands and editing |
+| Delegate Everything | Assign substantive work to subagents and summarize their results. | Coordination only |
+| Verify and Review | Check the changes and ask subagents to correct problems. | File inspection |
+| Help with the Work | Delegate most tasks and handle smaller changes directly. | File inspection, commands and editing |
+| Share the Work | Take a substantial part of the task and assign independent parts to subagents. | File inspection, commands and editing |
 
-The coordinator can manage subagents, update the plan and ask questions. **Search the web** adds web search when the provider supports it. **Run commands and edit files** also allows reading files through commands. Workspace restrictions and approval settings still apply.
+The coordinator can manage subagents, update the plan and ask questions. **Search the Web** adds web search when the provider supports it. **Run Commands and Edit Files** also allows reading files through commands. Workspace restrictions and approval settings still apply.
 
-The level guides how the coordinator divides work. Codex enforces the selected tool permissions. Switching model pairs preserves both choices.
+The level guides how the coordinator divides work. Codex enforces the selected tool permissions. Switching teams preserves both choices.
 
 ## Choose a provider and model
 
@@ -234,13 +234,24 @@ The terminal shows the worker's nickname and job, such as **Turing** (UI planner
 
 Codex chooses new nicknames from a list of historical figures unless the role supplies its own choices. Saved workers keep their nicknames.
 
-### Choose Delegation model pairs
+### Create an agent team
 
-Open **Models > Delegation > Model pairs** in `/config`. Select **Create pair** and choose a coordinator and a subagent model. The coordinator starts with the current chat model. Each model can use a different account. Select a saved pair to edit, move or delete it.
+A team has one coordinator and one or more subagents. The coordinator chooses a team member for each assignment. Each member can use a different account, model and reasoning effort.
 
-Entering Delegation selects the first pair. If the list is empty, save a pair to enter Delegation or cancel to keep the current mode. If a provider or model becomes unavailable, repair the pair or select another one.
+1. Open **Models > Delegation > Agent Teams** in `/config` and select **New Team**.
+2. Enter a unique name. **Coordinator** starts with the current chat model and reasoning effort. Select that row to change either setting.
+3. Select **Add Subagent**. Choose an account, a model and a reasoning effort when the model offers a choice.
+4. Choose a capability. **Speed** suits quick lookups and simple edits. **Balanced** suits implementation and review. **Deep** suits complex investigations. This choice guides task assignment without changing the model’s reasoning effort.
+5. Add more subagents as needed. Multiple members can share a capability or use one model with different reasoning efforts.
+6. Select **Save Team**. Codex saves the team in `delegation.teams`. Older model pairs open as teams with one Balanced subagent.
 
-During Delegation, `/model` selects a pair for this chat. New subagents, including nested subagents, use the pair’s subagent model. Existing workers keep their models. Leaving Delegation restores the previous account, model and reasoning effort.
+### Choose a team for each provider
+
+Codex uses the first saved team as the global default. Select **Global Default** under **Delegation** to change `delegation.default_team`. Reordering teams preserves that choice.
+
+Open **Provider Overrides** and select an account. Choose any saved team or select **Use Global Default** to remove that account’s preference from `delegation.provider_overrides`. Codex checks the chat’s account when entering Delegation. For example, a Gemini chat can select a team with an OpenAI coordinator.
+
+During Delegation, `/model` selects a team for this chat. Existing workers keep their models. Leaving Delegation restores the previous account, model and reasoning effort. If a team member becomes unavailable, edit the team or choose another team.
 
 Codex ignores the retired `[subagent_model]` setting. Default and Plan modes use ordinary subagent selection.
 
@@ -966,7 +977,7 @@ Fork Rust tests:
 | Settings validation and selection | `ag_compaction_and_hooks_validate_input_before_writing`, `ag_menu_selects_the_configured_accept_key` |
 | Provider history during compaction | `ag_compaction_keeps_local_reasoning_and_the_current_trigger` |
 | Model commands and selection in Configuration | `ag_model_commands_open_the_picker_with_one_enter`, `ag_current_model_returns_to_the_opening_command`, `ag_disconnect_disables_current_model_in_an_open_panel`, `ag_side_chat_picker_only_offers_supported_session_choices` |
-| Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_feature_models_override_shared_settings_independently`, `ag_feature_picker_search_saves_the_account_without_changing_chat`, `ag_delegation_picker_updates_only_the_selected_role`, `ag_obsolete_fork_overrides_identify_the_replacement` |
+| Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_feature_models_override_shared_settings_independently`, `ag_feature_picker_search_saves_the_account_without_changing_chat`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | [Emoji completion](../codex-rs/emoji-completion/src/tests.rs) | The tests check byte offsets, protected input elements and the order of matching emoji. |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
 | [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They check that text reactions keep the bottom edge flat in the transcript and terminal scrollback after resizing. The macOS graphics test checks that the emoji crosses the edge in light and dark themes. |
@@ -1214,8 +1225,13 @@ Fork Rust tests:
 | [Status clicks and text selection](../codex-rs/tui/src/app/owned_transcript_tests.rs) | `ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text` |
 | [Tool availability](../codex-rs/tool-policy/src/tests.rs) | The tests check which tools, model overrides and question modes each session can use. |
 | [Delegation tools](../codex-rs/core/src/tools/spec_plan/delegation/tests.rs) | `ag_delegation_limits_the_registry_even_with_code_mode` |
-| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat`, `ag_delegation_checkboxes_select_files_and_web_independently`, `ag_delegation_access_preserves_the_coordinator`, `ag_preferred_startup_mode_only_affects_fresh_chats`, `ag_plan_picker_requests_delegation_before_submission` |
-| [Delegation settings](../codex-rs/tui/src/app/fork_settings/model_preference_tests.rs) | `ag_delegation_saves_pairs_and_access` |
+| [Agent team preferences](../codex-rs/config/src/config_toml/delegation/tests.rs) | `ag_legacy_pair_preserves_chat_key_and_effort`, `ag_team_preferences_survive_reordering_and_explicit_overrides`, `ag_invalid_team_never_silently_replaces_a_missing_preference` |
+| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat`, `ag_delegation_checkboxes_select_files_and_web_independently`, `ag_delegation_access_preserves_the_coordinator`, `ag_preferred_startup_mode_only_affects_fresh_chats`, `ag_plan_picker_requests_delegation_before_submission`, `ag_plan_back_returns_to_levels_without_applying_permissions`, `ag_delegation_model_command_opens_teams_without_changing_access` |
+| [Delegation settings](../codex-rs/tui/src/app/fork_settings/delegation/tests.rs) | `ag_agent_teams_save_and_replace_referenced_global_default`, `ag_agent_teams_render_the_full_roster_on_separate_lines`, `ag_empty_team_menu_separates_capabilities_at_tablet_width`, `ag_plan_delegation_waits_for_an_explicit_level` |
+| [Team menus](../codex-rs/settings/src/subagent/tests.rs) | `ag_team_picker_lists_every_member_and_uses_provider_display_names`, `ag_plan_requires_access_confirmation_before_enabling_implementation`, `ag_provider_overrides_identify_the_inherited_team`, `ag_empty_team_preferences_open_the_editor_with_their_own_return_destination`, `ag_team_edits_preserve_permissions_and_the_original_chat` |
+| [Team name entry](../codex-rs/tui/src/bottom_pane/custom_prompt_view_tests.rs) | `ag_prompt_back_cancels_without_submitting_the_draft` |
+| [Team model picker](../codex-rs/tui/src/chatwidget/tests/team_model_picker.rs) | `ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort`, `ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effort_unset` |
+| [Team member selection](../codex-rs/core/tests/suite/agent_teams.rs) | `ag_team_members_configure_children_and_nested_spawns`, `ag_team_config_reload_preserves_selection_until_a_team_switch` |
 | [Startup mode selection](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_startup_shift_tab_applies_to_first_turn_in_restored_mode`, `ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft` |
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |

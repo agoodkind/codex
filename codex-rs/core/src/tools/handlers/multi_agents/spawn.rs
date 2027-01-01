@@ -3,6 +3,8 @@ use crate::agent::api::AgentInput;
 use crate::agent::api::SpawnRequest;
 use crate::agent::child_config::SpawnConfigOptions;
 use crate::agent::child_config::SpawnConfigVersion;
+use crate::agent::child_config::fork::ModelSelection;
+use crate::agent::child_config::fork::SpawnRoute;
 use crate::agent::child_config::prepare_agent_spawn_config;
 use crate::agent::control::render_input_preview;
 use crate::agent::exceeds_thread_spawn_depth_limit;
@@ -98,9 +100,13 @@ async fn handle_spawn_agent(
             version: SpawnConfigVersion::V1,
             full_history_fork: args.fork_context,
             role_name,
-            model: args.model.as_deref(),
-            model_provider: args.model_provider.as_deref(),
-            reasoning_effort: args.reasoning_effort.clone(),
+            selection: ModelSelection {
+                route: SpawnRoute::Plaintext,
+                team_member: args.team_member.as_deref(),
+                model: args.model.as_deref(),
+                provider: args.model_provider.as_deref(),
+                effort: args.reasoning_effort.clone(),
+            },
             service_tier: args.service_tier,
         },
     )
@@ -247,6 +253,7 @@ struct SpawnAgentArgs {
     message: Option<String>,
     items: Option<Vec<UserInput>>,
     agent_type: Option<String>,
+    team_member: Option<String>, // [ag]
     model: Option<String>,
     model_provider: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,

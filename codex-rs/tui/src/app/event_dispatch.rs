@@ -1578,6 +1578,11 @@ impl App {
             AppEvent::SyncModelCatalog => {
                 self.model_catalog = self.chat_widget.model_catalog();
             }
+            AppEvent::FetchTeamModelProviders { request_id } => {
+                if self.chat_widget.team_model_picker_is_current(request_id) {
+                    app_server.fetch_team_model_providers(request_id, self.chat_widget.event_sender().clone());
+                }
+            }
             AppEvent::FetchModels { request_id } => {
                 if self.chat_widget.model_popup_request_is_current(request_id) {
                     self.model_catalog = self.chat_widget.model_catalog();
@@ -1614,6 +1619,9 @@ impl App {
             }
             AppEvent::ProviderReasoning { provider, model, advanced } => {
                 self.open_picker_reasoning(provider, model, advanced);
+            }
+            AppEvent::TeamModelReasoning { request_id, parent, provider, model, advanced } => {
+                self.chat_widget.open_team_model_reasoning(request_id, parent, provider, model, advanced);
             }
             AppEvent::OpenReasoningPopup { model } => {
                 self.chat_widget.open_reasoning_popup(model);

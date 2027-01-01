@@ -7,6 +7,9 @@ mod picker;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
+use crossterm::event::MouseButton;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
@@ -15,6 +18,7 @@ use ratatui::widgets::Clear;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::StatefulWidgetRef;
 use ratatui::widgets::Widget;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::time::Instant;
 
@@ -45,12 +49,19 @@ pub(crate) struct CustomPromptView {
     submit_label: &'static str,
     preserve_whitespace: bool,
     dismiss_after_child_accept: bool,
+    back_button: Option<BackButton>,
 
     // UI state
     textarea: TextArea,
     textarea_state: RefCell<TextAreaState>,
     paste_burst: PasteBurst,
     completion: Option<ViewCompletion>,
+}
+
+#[derive(Default)]
+struct BackButton {
+    area: Cell<Rect>,
+    focused: bool,
 }
 
 impl CustomPromptView {
@@ -75,11 +86,18 @@ impl CustomPromptView {
             submit_label: "submit",
             preserve_whitespace: false,
             dismiss_after_child_accept: false,
+            back_button: None,
             textarea,
             textarea_state: RefCell::new(TextAreaState::default()),
             paste_burst: PasteBurst::default(),
             completion: None,
         }
+    }
+
+    /// Add a Back button that accepts both taps and keyboard focus.
+    pub(crate) fn with_back_button(mut self) -> Self {
+        self.back_button = Some(BackButton::default());
+        self
     }
 
     /// Keep the prompt open while its submission opens a child view.
@@ -107,6 +125,19 @@ impl CustomPromptView {
     }
 
     fn handle_key_event_at(&mut self, key_event: KeyEvent, now: Instant) {
+        if let Some(button) = &mut self.back_button {
+            match key_event.code {
+                KeyCode::Tab | KeyCode::BackTab if !has_ctrl_or_alt(key_event.modifiers) => {
+                    button.focused = !button.focused;
+                    return;
+                }
+                KeyCode::Enter if button.focused && key_event.modifiers == KeyModifiers::NONE => {
+                    self.on_ctrl_c();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.textarea.is_vim_operator_pending() {
             self.textarea.input(key_event);
             return;
@@ -200,6 +231,21 @@ impl BottomPaneView for CustomPromptView {
         CancellationEvent::Handled
     }
 
+    fn selectable_area(&self) -> Option<Rect> {
+        let area = self.back_button.as_ref()?.area.get();
+        (!area.is_empty()).then_some(area)
+    }
+
+    fn handle_rendered_mouse(&mut self, mouse: MouseEvent) {
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && self
+                .selectable_area()
+                .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+        {
+            self.on_ctrl_c();
+        }
+    }
+
     fn prefer_esc_to_handle_key_event(&self) -> bool {
         self.textarea
             .should_handle_vim_insert_escape(KeyEvent::from(KeyCode::Esc))
@@ -239,10 +285,19 @@ impl Renderable for CustomPromptView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         if !area.is_empty() {
             self.render_picker(area, buf);
+        } else if let Some(button) = &self.back_button {
+            button.area.set(Rect::default());
         }
     }
 
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
+        if self
+            .back_button
+            .as_ref()
+            .is_some_and(|button| button.focused)
+        {
+            return None;
+        }
         self.picker_cursor_pos(area)
     }
 

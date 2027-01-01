@@ -586,7 +586,7 @@ pub(super) async fn prepare_forked_history(
             .unwrap_or_else(|| {
                 session_usage_hints(
                     &parent_thread.session,
-                    &config.multi_agent_v2,
+                    config,
                     ResolvedMultiAgentMessages::for_roles(multi_agent_version, /*model*/ None),
                     !config.update_plan_enabled,
                     /*config_tools_enabled*/ false,

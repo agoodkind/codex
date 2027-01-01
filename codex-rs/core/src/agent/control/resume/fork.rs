@@ -77,6 +77,9 @@ impl LocalAgentControl {
         crate::agent::child_config::fork::select_account(&mut config, &settings.model_provider_id)
             .map_err(CodexErr::InvalidRequest)?;
         config.model = Some(settings.model.clone());
+        if config.active_team.is_some() {
+            config.model_reasoning_effort = settings.collaboration_mode.reasoning_effort();
+        }
         config.base_instructions = None;
         config.developer_instructions = developer_instructions;
         let limit = self.runtime.subagent_limit(&config, version);

@@ -369,6 +369,11 @@ impl BottomPane {
     pub(crate) fn handle_rendered_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
         if let Some(view) = self.view_stack.last_mut() {
             view.handle_rendered_mouse(mouse);
+            if view.is_complete() {
+                let completion = view.completion();
+                self.pop_active_view_with_completion(completion);
+                self.request_redraw();
+            }
         }
     }
 }

@@ -199,6 +199,7 @@ pub(crate) struct SelectionItem {
     /// Footer hint shown instead while on-demand search is active.
     pub search_footer_hint: Option<Line<'static>>,
     pub dismiss_on_select: bool,
+    pub cancel_on_select: bool,
     /// Require an explicit accept key after a direct shortcut highlights this sensitive item.
     pub require_explicit_confirmation: bool,
     pub dismiss_parent_on_child_accept: bool,
@@ -206,6 +207,16 @@ pub(crate) struct SelectionItem {
     pub disabled_reason: Option<String>,
     /// Optional marker rendered in place of the number for a disabled row.
     pub disabled_gutter_marker: Option<&'static str>,
+}
+
+impl SelectionItem {
+    pub(crate) fn back() -> Self {
+        Self {
+            name: "Back".to_owned(),
+            cancel_on_select: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Construction-time configuration for [`ListSelectionView`].
@@ -716,9 +727,11 @@ impl ListSelectionView {
                 .active_items()
                 .iter()
                 .positions(|item| {
-                    item.search_value
-                        .as_ref()
-                        .is_some_and(|v| v.to_lowercase().contains(&query_lower))
+                    item.cancel_on_select
+                        || item
+                            .search_value
+                            .as_ref()
+                            .is_some_and(|v| v.to_lowercase().contains(&query_lower))
                 })
                 .collect();
         } else {
@@ -1011,6 +1024,10 @@ impl ListSelectionView {
         }
         if let Some(item) = selected_actual_idx.and_then(|idx| self.active_items().get(idx)) {
             if item.is_disabled || item.disabled_reason.is_some() {
+                return;
+            }
+            if item.cancel_on_select && matches!(kind, SelectionActionKind::Primary) {
+                self.on_ctrl_c();
                 return;
             }
             match kind {

@@ -104,13 +104,30 @@ impl CustomPromptView {
             key_hint::plain(KeyCode::Esc).into(),
             cancel_label.dim(),
         ]);
+        let mut footer = areas.footer;
+        if let Some(button) = &self.back_button {
+            let label = if button.focused {
+                "[ Back ]".bold().reversed()
+            } else {
+                "[ Back ]".bold()
+            };
+            let width = (label.width() as u16).min(footer.width);
+            let area = Rect {
+                x: footer.right().saturating_sub(width),
+                width,
+                ..footer
+            };
+            button.area.set(area);
+            Line::from(label).render(area, buf);
+            footer.width = footer.width.saturating_sub(width + 1);
+        }
         let vim_mode = self.textarea.vim_mode_indicator_span().map(Line::from);
-        Paragraph::new(hint.clone()).render(areas.footer, buf);
+        Paragraph::new(hint.clone()).render(footer, buf);
         if let Some(mode) = vim_mode
-            && max_left_width_for_right(areas.footer, mode.width() as u16)
+            && max_left_width_for_right(footer, mode.width() as u16)
                 .is_some_and(|width| usize::from(width) >= hint.width())
         {
-            render_context_right(areas.footer, buf, &mode);
+            render_context_right(footer, buf, &mode);
         }
     }
 

@@ -1955,6 +1955,16 @@ pub(crate) enum AppEvent {
         model: ModelPreset,
         advanced: bool,
     },
+    FetchTeamModelProviders {
+        request_id: uuid::Uuid,
+    },
+    TeamModelReasoning {
+        request_id: uuid::Uuid,
+        parent: &'static str,
+        provider: String,
+        model: ModelPreset,
+        advanced: bool,
+    },
     SelectProviderModel {
         provider: String,
         model: String,

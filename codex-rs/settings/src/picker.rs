@@ -16,7 +16,6 @@ pub struct PickerProvider {
 pub enum Destination {
     Feature(super::Page),
     Preferences,
-    Delegation(Box<super::subagent::Draft>, bool),
 }
 
 #[derive(Clone, Debug)]

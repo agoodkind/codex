@@ -68,6 +68,7 @@ use super::selection_popup_common::wrap_styled_line;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+use crate::bottom_pane::bottom_pane_view::ViewCompletion;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::render_rows_single_line_with_col_width_mode;
@@ -141,6 +142,13 @@ pub(crate) struct MultiSelectItem {
     pub section_break_after: bool,
     /// An action row opens its child on Enter and has no checkbox.
     pub on_activate: Option<ActionCallback>,
+    pub cancel_on_select: bool, // [ag] Back cancels pending edits.
+}
+
+impl MultiSelectItem {
+    fn is_action(&self) -> bool {
+        self.cancel_on_select || self.on_activate.is_some()
+    }
 }
 
 impl Default for MultiSelectItem {
@@ -153,6 +161,7 @@ impl Default for MultiSelectItem {
             orderable: true,
             section_break_after: false,
             on_activate: None,
+            cancel_on_select: false,
         }
     }
 }
@@ -182,6 +191,7 @@ pub(crate) struct MultiSelectPicker {
 
     /// Whether the picker has been closed (confirmed or cancelled).
     pub(crate) complete: bool,
+    completion: Option<ViewCompletion>, // [ag] Preserve the parent menu on cancellation.
 
     /// Channel for sending application events.
     app_event_tx: AppEventSender,
@@ -265,7 +275,10 @@ impl MultiSelectPicker {
             let mut matches: Vec<(usize, i32)> = Vec::new();
             for (idx, item) in self.items.iter().enumerate() {
                 let display_name = item.name.as_str();
-                if let Some((_indices, score)) = match_item(filter, display_name, &item.name) {
+                if item.cancel_on_select {
+                    matches.push((idx, i32::MAX));
+                } else if let Some((_indices, score)) = match_item(filter, display_name, &item.name)
+                {
                     matches.push((idx, score));
                 }
             }
@@ -310,7 +323,7 @@ impl MultiSelectPicker {
             .state
             .selected_idx
             .and_then(|index| self.filtered_indices.get(index))
-            .is_some_and(|index| self.items[*index].on_activate.is_some());
+            .is_some_and(|index| self.items[*index].is_action());
         let hint = if action {
             &self.action_footer_hint
         } else {
@@ -344,7 +357,7 @@ impl MultiSelectPicker {
             visible_to_row.push(rows.len());
             let is_selected = self.state.selected_idx == Some(visible_idx);
             let prefix = if is_selected { '›' } else { ' ' };
-            let name = if item.on_activate.is_some() {
+            let name = if item.is_action() {
                 format!("{prefix} {}", item.name)
             } else {
                 let marker = if item.enabled { 'x' } else { ' ' };
@@ -398,7 +411,7 @@ impl MultiSelectPicker {
             return;
         };
 
-        if item.on_activate.is_some() {
+        if item.is_action() {
             return;
         }
         item.enabled = !item.enabled;
@@ -413,12 +426,16 @@ impl MultiSelectPicker {
     /// Collects the IDs of all enabled items and passes them to the
     /// `on_confirm` callback. Does nothing if already complete.
     fn confirm_selection(&mut self, activation_key: KeyBinding) {
-        if let Some(action) = self
+        let item = self
             .state
             .selected_idx
             .and_then(|index| self.filtered_indices.get(index))
-            .and_then(|index| self.items[*index].on_activate.as_deref())
-        {
+            .map(|index| &self.items[*index]);
+        if item.is_some_and(|item| item.cancel_on_select) {
+            self.close();
+            return;
+        }
+        if let Some(action) = item.and_then(|item| item.on_activate.as_deref()) {
             action(&self.app_event_tx, activation_key);
             return;
         }
@@ -428,6 +445,7 @@ impl MultiSelectPicker {
             return;
         }
         self.complete = true;
+        self.completion = Some(ViewCompletion::Accepted);
 
         if let Some(on_confirm) = &self.on_confirm {
             let selected_ids: Vec<String> = self
@@ -522,6 +540,7 @@ impl MultiSelectPicker {
             return;
         }
         self.complete = true;
+        self.completion = Some(ViewCompletion::Cancelled);
         if let Some(on_cancel) = &self.on_cancel {
             on_cancel(&self.app_event_tx);
         }
@@ -529,6 +548,10 @@ impl MultiSelectPicker {
 }
 
 impl BottomPaneView for MultiSelectPicker {
+    fn completion(&self) -> Option<ViewCompletion> {
+        self.completion
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
@@ -852,7 +875,12 @@ impl MultiSelectPickerBuilder {
                 )));
                 spans.push(" reorder".dim());
             }
-            for (action, label) in [(ListAction::Accept, "save"), (ListAction::Cancel, "cancel")] {
+            let cancel = if self.items.iter().any(|item| item.cancel_on_select) {
+                "back"
+            } else {
+                "cancel"
+            };
+            for (action, label) in [(ListAction::Accept, "save"), (ListAction::Cancel, cancel)] {
                 if let Some(hint) = self.keymap.primary_hint(action) {
                     spans.push(" · ".dim());
                     spans.extend(hint.spans());
@@ -868,6 +896,7 @@ impl MultiSelectPickerBuilder {
             items: self.items,
             state: ScrollState::new(),
             complete: false,
+            completion: None,
             app_event_tx: self.app_event_tx,
             header: Box::new(header),
             footer_hint: Line::from(instructions),

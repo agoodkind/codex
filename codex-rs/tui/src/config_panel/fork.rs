@@ -47,7 +47,7 @@ impl PanelPage for Page {
             Status {
                 question_mode: status.question_mode,
                 keep_recent_percent: status.keep_recent_percent,
-                pair_count: status.pair_count,
+                team_count: status.team_count,
             },
         )
     }
@@ -66,7 +66,8 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
                 let event = item.event;
                 SelectionItem {
                     name: item.name,
-                    description: item.description,
+                    is_disabled: item.disabled_reason.is_some(),
+                    description: item.disabled_reason.or(item.description),
                     search_value: item.search_value,
                     is_current: item.is_current,
                     dismiss_on_select: item.dismiss_on_select,
@@ -81,8 +82,45 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
         allow_input_when_disconnected: true,
         is_searchable: menu.is_searchable,
         subtitle: menu.subtitle,
+        on_cancel: menu
+            .on_cancel
+            .map(|event| -> crate::bottom_pane::SelectionAction {
+                Box::new(move |tx| tx.send(AppEvent::ForkSetting(event.clone())))
+            }),
         ..SelectionViewParams::picker()
     }
+}
+
+pub(crate) fn delegation_view(menu: Menu) -> SelectionViewParams {
+    let mut params = view(menu);
+    if params
+        .subtitle
+        .as_deref()
+        .is_some_and(|text| text.contains('\n'))
+    {
+        use ratatui::style::Stylize;
+        use ratatui::text::Line;
+        use ratatui::widgets::Paragraph;
+        use ratatui::widgets::Wrap;
+
+        let mut lines = Vec::new();
+        if let Some(title) = params.title.take() {
+            lines.push(Line::from(title.bold()));
+        }
+        if let Some(subtitle) = params.subtitle.take() {
+            lines.extend(
+                subtitle
+                    .lines()
+                    .map(|line| Line::from(line.to_owned().dim())),
+            );
+        }
+        params.header = Box::new(Paragraph::new(lines).wrap(Wrap { trim: false }));
+    }
+    params.description_layout = crate::bottom_pane::SelectionDescriptionLayout::Columns;
+    if let Some(last) = params.items.last_mut() {
+        *last = SelectionItem::back();
+    }
+    params
 }
 
 pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams {

@@ -106,7 +106,7 @@ pub(crate) struct ConfigPanelStatus {
     pub(crate) right_click_paste: Result<bool, &'static str>,
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
-    pub(crate) pair_count: usize,
+    pub(crate) team_count: usize,
     pub(crate) custom_notification_filters: bool,
     #[cfg(target_os = "macos")]
     pub(crate) keychain_access: bool,

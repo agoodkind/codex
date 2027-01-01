@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::child_config::fork::SpawnRoute;
 use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::types::SpawnAgentForkMode;
 use crate::codex_thread::ThreadConfigSnapshot;
@@ -143,6 +144,12 @@ async fn handle_spawn_agent(
         ThreadSpawnRequest {
             task_name: args.task_name,
             message,
+            route: if shared_task {
+                SpawnRoute::Shared
+            } else {
+                SpawnRoute::Native
+            },
+            team_member: args.team_member,
             fork_mode: fork_mode.clone(),
             agent_type: args.agent_type.clone(),
             model: args.model,
@@ -223,6 +230,7 @@ struct SpawnAgentArgs {
     task: Option<String>,
     task_name: String,
     agent_type: Option<String>,
+    team_member: Option<String>, // [ag]
     model: Option<String>,
     model_provider: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,

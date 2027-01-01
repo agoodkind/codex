@@ -40,6 +40,7 @@ pub struct Choice {
     pub search_value: Option<String>,
     pub event: Event,
     pub is_current: bool,
+    pub disabled_reason: Option<String>,
     pub dismiss_on_select: bool,
     pub dismiss_parent_on_child_accept: bool,
 }
@@ -51,6 +52,7 @@ pub struct Menu {
     pub initial_selected_idx: Option<usize>,
     pub items: Vec<Choice>,
     pub is_searchable: bool,
+    pub on_cancel: Option<Event>,
 }
 
 #[derive(Debug, Clone)]
@@ -86,6 +88,7 @@ fn row(name: impl Into<String>, event: Event, selected: bool, dismiss: bool) -> 
         search_value: None,
         event,
         is_current: selected,
+        disabled_reason: None,
         dismiss_on_select: dismiss,
         dismiss_parent_on_child_accept: false,
     }
@@ -110,6 +113,7 @@ fn view(page: Page, items: Vec<Choice>) -> Menu {
         initial_selected_idx: items.iter().position(|item| item.is_current),
         items,
         is_searchable: false,
+        on_cancel: None,
     }
 }
 
