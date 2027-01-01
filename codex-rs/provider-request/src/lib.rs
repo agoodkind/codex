@@ -131,3 +131,14 @@ impl<Client, Catalog> ProviderOwner<Client, Catalog> {
         updated.unwrap_or_else(default)
     }
 }
+
+/// Resolve a coordinator's model pair without overriding a descendant's inherited selection.
+pub fn coordinator_pair(
+    source_has_parent: bool,
+    mode: codex_protocol::config_types::ModeKind,
+) -> Option<[u8; 16]> {
+    if source_has_parent {
+        return None;
+    }
+    mode.pair_key()
+}

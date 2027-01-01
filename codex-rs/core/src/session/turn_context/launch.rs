@@ -34,8 +34,11 @@ impl TurnEnvironment {
         snapshot: &ShellSnapshotFile,
         broker_enabled: bool,
     ) -> bool {
-        &snapshot.shell_environment_policy == self.shell_environment_policy()
-            && self.snapshot_broker_matches(snapshot, broker_enabled)
+        codex_protocol::launch_environment::shell::snapshot_matches(
+            &snapshot.shell_environment_policy == self.shell_environment_policy(),
+            broker_enabled,
+            || snapshot.is_brokered_for(self.shell_environment_policy()),
+        )
     }
 
     pub(super) fn snapshot_broker_matches(

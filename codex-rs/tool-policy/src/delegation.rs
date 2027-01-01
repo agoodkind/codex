@@ -67,3 +67,30 @@ impl Coordinator {
 pub fn valid_web_query(text: &str) -> bool {
     !text.trim().is_empty()
 }
+
+pub fn model_allows_delegation(
+    has_agent_path: bool,
+    model_version: Option<MultiAgentVersion>,
+) -> bool {
+    !has_agent_path || model_version.is_some_and(MultiAgentVersion::uses_v2_runtime)
+}
+
+pub fn native_agent_tools(
+    runtime: MultiAgentVersion,
+    has_agent_path: bool,
+    model_version: Option<MultiAgentVersion>,
+    disabled: bool,
+    legacy_depth_allowed: impl FnOnce() -> bool,
+) -> bool {
+    match runtime {
+        MultiAgentVersion::Disabled => false,
+        MultiAgentVersion::V1 => legacy_depth_allowed(),
+        MultiAgentVersion::V2 => {
+            !disabled && model_allows_delegation(has_agent_path, model_version)
+        }
+        MultiAgentVersion::V3 => {
+            // Even workers without delegation support need to report results and stop themselves.
+            !disabled && (!has_agent_path || model_version != Some(MultiAgentVersion::Disabled))
+        }
+    }
+}

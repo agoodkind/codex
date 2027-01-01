@@ -40,3 +40,16 @@ pub fn select<'provider, 'model: 'provider>(
 pub fn resumed_model<E>(model: Option<String>, effort: Option<E>) -> Option<(String, Option<E>)> {
     model.map(|model| (model, effort))
 }
+
+pub fn provider_eligible(
+    allowed: bool,
+    current: bool,
+    builtin_account: bool,
+    has_api_key: impl FnOnce() -> bool,
+) -> bool {
+    allowed && (current || builtin_account || has_api_key())
+}
+
+pub fn reuses_catalog(child_provider: &str, parent_provider: &str) -> bool {
+    child_provider == parent_provider
+}

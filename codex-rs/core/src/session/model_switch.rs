@@ -213,16 +213,18 @@ impl Session {
                 running.kind == TurnKind::Regular
                     && matches!(running.admission, TurnAdmission::Granted { .. })
             })
-            .filter(|running| Arc::ptr_eq(&running.turn_context, turn))
-            .filter(|_| !turn.generation.finishing.load(Ordering::Acquire))
+            .filter(|running| {
+                switching::validate_replacement_generation(
+                    Arc::ptr_eq(&running.turn_context, turn),
+                    turn.generation.finishing.load(Ordering::Acquire),
+                )
+            })
             .ok_or_else(|| invalid("This turn is no longer available for model changes."))?;
-        if !Arc::ptr_eq(current, &turn.next_step_settings())
-            || super::cyber_fallback::is_retrying(turn)
-        {
-            return Err(invalid(
-                "The turn settings changed. Select the model again.",
-            ));
-        }
+        switching::validate_replacement_settings(
+            Arc::ptr_eq(current, &turn.next_step_settings()),
+            || super::cyber_fallback::is_retrying(turn),
+        )
+        .map_err(invalid)?;
         let mut rejection = None;
         let commit = self
             .update_settings_if(updates, |_, updated| {

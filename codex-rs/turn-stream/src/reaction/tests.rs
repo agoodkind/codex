@@ -25,3 +25,28 @@ fn ag_only_successful_standalone_reaction_matches() {
     mixed.result(Some("call"), true);
     assert!(!mixed.matches("call"));
 }
+
+#[test]
+fn ag_reaction_preference_removes_only_its_private_key() {
+    let mut replacement = Some(std::collections::HashMap::from([(
+        "reaction".to_string(),
+        "true".to_string(),
+    )]));
+    let mut patch = Some(std::collections::HashMap::from([
+        ("reaction".to_string(), "false".to_string()),
+        ("client".to_string(), "terminal".to_string()),
+    ]));
+    assert!(!super::take_preference(
+        "reaction",
+        &mut replacement,
+        &mut patch
+    ));
+    assert_eq!(replacement, None);
+    assert_eq!(
+        patch,
+        Some(std::collections::HashMap::from([(
+            "client".to_string(),
+            "terminal".to_string(),
+        )]))
+    );
+}

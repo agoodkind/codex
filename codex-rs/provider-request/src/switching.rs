@@ -85,3 +85,37 @@ pub fn restore_efforts(
     let live = live.unwrap_or_else(|| chat.clone());
     (chat, live)
 }
+
+pub fn validate_mode_actor(
+    agent: bool,
+    mode: codex_protocol::config_types::ModeKind,
+) -> Result<(), &'static str> {
+    if agent && mode != codex_protocol::config_types::ModeKind::Plan {
+        return Err("Only the operator can leave Plan mode.");
+    }
+    Ok(())
+}
+
+pub fn validate_mode_execution(
+    current_execution: bool,
+    mode_changed: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    if !current_execution || mode_changed() {
+        return Err("The operator changed modes. Follow the current mode.");
+    }
+    Ok(())
+}
+
+pub fn validate_replacement_settings(
+    settings_current: bool,
+    retry_in_progress: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    if !settings_current || retry_in_progress() {
+        return Err("The turn settings changed. Select the model again.");
+    }
+    Ok(())
+}
+
+pub fn validate_replacement_generation(same_generation: bool, finishing: bool) -> bool {
+    same_generation && !finishing
+}

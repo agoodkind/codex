@@ -73,11 +73,8 @@ impl Session {
         mode: ModeKind,
         agent_step: Option<&StepContext>,
     ) -> CodexResult<()> {
-        if agent_step.is_some() && mode != ModeKind::Plan {
-            return Err(CodexErr::InvalidRequest(
-                "Only the operator can leave Plan mode.".into(),
-            ));
-        }
+        codex_provider_request::switching::validate_mode_actor(agent_step.is_some(), mode)
+            .map_err(|message| CodexErr::InvalidRequest(message.into()))?;
         let _guard = thread_settings::acquire_persistence_lock(self).await;
         let mut active = self.active_turn.lock().await;
         let running = active
@@ -87,12 +84,12 @@ impl Session {
             .filter(|task| task.turn_context.sub_id == expected_turn_id)
             .ok_or_else(|| CodexErr::InvalidRequest("This turn is no longer active.".into()))?;
         let turn = &running.turn_context;
-        if let Some(step) = agent_step
-            && (!Arc::ptr_eq(&step.turn, turn) || step.collaboration_mode_changed())
-        {
-            return Err(CodexErr::InvalidRequest(
-                "The operator changed modes. Follow the current mode.".into(),
-            ));
+        if let Some(step) = agent_step {
+            codex_provider_request::switching::validate_mode_execution(
+                Arc::ptr_eq(&step.turn, turn),
+                || step.collaboration_mode_changed(),
+            )
+            .map_err(|message| CodexErr::InvalidRequest(message.into()))?;
         }
         let current = turn.next_step_settings();
         let live = current.selected_collaboration_mode();

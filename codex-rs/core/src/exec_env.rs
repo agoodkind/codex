@@ -5,6 +5,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::launch_environment::ShellEnvironment;
+use codex_protocol::launch_environment::shell::replace_shell_metadata;
 use codex_protocol::models::ActivePermissionProfile;
 #[cfg(test)]
 use codex_protocol::shell_environment;
@@ -44,12 +45,11 @@ pub fn create_env(
 /// Exposes the shared root-session identity and harness version to shell commands.
 pub(crate) fn inject_session_env(env: &mut HashMap<String, String>, session_id: SessionId) {
     env.insert(CODEX_SESSION_ID_ENV_VAR.to_string(), session_id.to_string());
-    if cfg!(windows) {
-        env.retain(|key, _| !key.eq_ignore_ascii_case(CODEX_VERSION_ENV_VAR));
-    }
-    env.insert(
-        CODEX_VERSION_ENV_VAR.to_string(),
-        codex_build_info::runtime_version().to_string(),
+    replace_shell_metadata(
+        env,
+        CODEX_VERSION_ENV_VAR,
+        Some(codex_build_info::runtime_version().to_string()),
+        cfg!(windows),
     );
 }
 
@@ -61,17 +61,12 @@ pub(crate) fn inject_permission_profile_env(
     env: &mut HashMap<String, String>,
     active_permission_profile: Option<&ActivePermissionProfile>,
 ) {
-    if cfg!(windows) {
-        env.retain(|key, _| !key.eq_ignore_ascii_case(CODEX_PERMISSION_PROFILE_ENV_VAR));
-    } else {
-        env.remove(CODEX_PERMISSION_PROFILE_ENV_VAR);
-    }
-    if let Some(active_permission_profile) = active_permission_profile {
-        env.insert(
-            CODEX_PERMISSION_PROFILE_ENV_VAR.to_string(),
-            active_permission_profile.id.clone(),
-        );
-    }
+    replace_shell_metadata(
+        env,
+        CODEX_PERMISSION_PROFILE_ENV_VAR,
+        active_permission_profile.map(|profile| profile.id.clone()),
+        cfg!(windows),
+    );
 }
 
 /// Enables line-ending preservation for older standalone patch executables,

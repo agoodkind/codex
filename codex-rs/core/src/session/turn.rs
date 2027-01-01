@@ -3429,7 +3429,9 @@ async fn try_run_sampling_request(
                     // Stop upstream polling, but keep receiving until any completion already
                     // observed by the mapper has finished accounting.
                     wait_for_bill_only =
-                        streaming || !stream.settlement_started.load(Ordering::Acquire);
+                        codex_turn_stream::await_accounting_only(streaming, || {
+                            stream.settlement_started.load(Ordering::Acquire)
+                        });
                     stream.consumer_dropped.cancel();
                 } else if !stream.settlement_started.load(Ordering::Acquire)
                     && let Some(interrupt) = stream.interrupt.take()
@@ -3708,7 +3710,9 @@ async fn try_run_sampling_request(
                         }
                     } else {
                         wait_for_bill_only =
-                            streaming || !stream.settlement_started.load(Ordering::Acquire);
+                            codex_turn_stream::await_accounting_only(streaming, || {
+                                stream.settlement_started.load(Ordering::Acquire)
+                            });
                         stream.consumer_dropped.cancel();
                     }
                     // Keep the response ID and terminal decision. Later tools receive a denial.

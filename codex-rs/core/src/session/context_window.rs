@@ -57,10 +57,6 @@ impl ContextWindowTokenStatus {
     }
 }
 
-fn tokens_remaining(limit: Option<i64>, used: i64) -> Option<i64> {
-    limit.map(|limit| limit.saturating_sub(used).max(0))
-}
-
 pub(crate) async fn context_window_token_status(
     sess: &Session,
     turn_context: &TurnContext,
@@ -124,41 +120,18 @@ async fn context_window_token_status_with_config(
             }
         };
 
-    // The model's full context window is a hard cap, independent of the auto-compaction scope.
-    let full_context_window_limit = model_info.resolved_context_window().map(|context_window| {
-        context_window.saturating_mul(model_info.effective_context_window_percent) / 100
-    });
-
-    // Report remaining tokens against the base (unbuffered) window, capped by the full context.
-    let base_window_tokens_remaining = [
-        tokens_remaining(auto_compact_scope_limit, auto_compact_scope_tokens),
-        tokens_remaining(full_context_window_limit, active_context_tokens),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
-
-    // Only reserve the fallback buffer when there is a fallback prompt to use it.
-    let auto_compact_fallback_buffer_tokens = config
-        .token_budget
-        .as_ref()
-        .map_or(0, crate::config::TokenBudgetConfig::fallback_buffer_tokens);
-    let buffered_auto_compact_limit = auto_compact_scope_limit
-        .map(|limit| limit.saturating_add(auto_compact_fallback_buffer_tokens));
-
-    // Force compaction once the buffered window or the model's full context window is reached.
-    let full_context_window_limit_reached =
-        full_context_window_limit.is_some_and(|limit| active_context_tokens >= limit);
-    let token_limit_reached = buffered_auto_compact_limit
-        .is_some_and(|limit| auto_compact_scope_tokens >= limit)
-        || full_context_window_limit_reached;
-    let post_turn_percent = config.model_post_turn_compact_threshold_percent;
-    let turn_end_compaction_threshold_reached = post_turn_percent > 0
-        && (token_limit_reached
-            || full_context_window_limit.is_some_and(|limit| {
-                i128::from(active_context_tokens) * 100
-                    >= i128::from(limit) * i128::from(post_turn_percent)
-            }));
+    let limits = codex_compaction_policy::WindowLimits::calculate(
+        active_context_tokens,
+        model_info.resolved_context_window(),
+        model_info.effective_context_window_percent,
+        auto_compact_scope_tokens,
+        auto_compact_scope_limit,
+        config
+            .token_budget
+            .as_ref()
+            .map_or(0, crate::config::TokenBudgetConfig::fallback_buffer_tokens),
+        config.model_post_turn_compact_threshold_percent,
+    );
 
     // Instructions injected just before the prompt belong to this turn. Don't let
     // the prompt estimate trigger a summary before the model sees them together.
@@ -171,7 +144,7 @@ async fn context_window_token_status_with_config(
                         if name == "proposed_plan"
                 )
         });
-    let input_scope_limit = buffered_auto_compact_limit;
+    let input_scope_limit = limits.buffered_auto_compact_limit;
 
     let pending_input_policy = match (can_compact_for_input, input_scope_limit) {
         (false, _) => PendingInputPolicy::Ignore,
@@ -183,11 +156,11 @@ async fn context_window_token_status_with_config(
         active_context_tokens,
         auto_compact_scope_tokens,
         auto_compact_scope_limit,
-        full_context_window_limit,
-        base_window_tokens_remaining,
+        full_context_window_limit: limits.full_context_window_limit,
+        base_window_tokens_remaining: limits.base_window_tokens_remaining,
         auto_compact_window_prefill_tokens,
-        full_context_window_limit_reached,
-        token_limit_reached,
-        turn_end_compaction_threshold_reached,
+        full_context_window_limit_reached: limits.full_context_window_limit_reached,
+        token_limit_reached: limits.token_limit_reached,
+        turn_end_compaction_threshold_reached: limits.turn_end_compaction_threshold_reached,
     }
 }

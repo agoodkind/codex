@@ -13,13 +13,16 @@ pub(super) struct RecordedTurnInput;
 impl RunningTurn {
     /// A flush can capture this turn's startup input even while later mail is in flight.
     pub(super) fn is_recovery_candidate(&self) -> bool {
-        self.kind == TurnKind::Regular
-            && !self.cancellation_token.is_cancelled()
-            && self
-                .turn_context
-                .extension_data
-                .get::<RecordedTurnInput>()
-                .is_some()
+        codex_suspension_policy::recovery_candidate(
+            self.kind == TurnKind::Regular,
+            || self.cancellation_token.is_cancelled(),
+            || {
+                self.turn_context
+                    .extension_data
+                    .get::<RecordedTurnInput>()
+                    .is_some()
+            },
+        )
     }
 }
 
@@ -55,7 +58,7 @@ impl Session {
         let environments = self.services.turn_environments.snapshot_now();
         // Remote identities/configuration are not persisted across daemon restarts.
         // TODO(anp): Persist and restore the full selection when recovering interrupted turns.
-        if environments.registrations().len() != 1 {
+        if !codex_suspension_policy::recoverable_environment(environments.registrations().len()) {
             return None;
         }
         let environment = environments.single_local_environment()?.selection();

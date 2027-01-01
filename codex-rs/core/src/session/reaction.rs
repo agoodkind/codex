@@ -32,23 +32,14 @@ use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
 pub(super) fn take_preference(metadata: &mut ResponsesApiClientMetadataUpdate) -> bool {
-    fn take(map: &mut Option<HashMap<String, String>>) -> Option<String> {
-        let values = map.as_mut()?;
-        let value = values.remove(METADATA_KEY)?;
-        if values.is_empty() {
-            *map = None;
-        }
-        Some(value)
-    }
-    let replacement = take(&mut metadata.replacement);
-    codex_turn_stream::reaction::enabled(
-        take(&mut metadata.patch).as_deref(),
-        replacement.as_deref(),
+    codex_turn_stream::reaction::take_preference(
+        METADATA_KEY,
+        &mut metadata.replacement,
+        &mut metadata.patch,
     )
 }
 

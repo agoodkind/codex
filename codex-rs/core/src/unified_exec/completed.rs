@@ -159,6 +159,19 @@ impl Transfer {
         self.snapshot.invalidate();
     }
 
+    fn claim(&mut self, command: &Arc<CompletedCommand>) -> Result<(), UnifiedExecError> {
+        let process_id = command.process_id;
+        if !self
+            .completed
+            .get(&process_id)
+            .is_some_and(|current| Arc::ptr_eq(current, command))
+        {
+            return Err(UnifiedExecError::UnknownProcessId { process_id });
+        }
+        self.remove(process_id);
+        Ok(())
+    }
+
     fn remove(&mut self, id: i32) {
         self.snapshot.invalidate();
         self.completed.remove(&id);
@@ -320,7 +333,6 @@ impl UnifiedExecProcessManager {
         if !request.input.is_empty() {
             return Err(UnifiedExecError::StdinClosed);
         }
-        let process_id = command.process_id;
         let mut store = self.process_store.lock().await;
         if store.fork.snapshot.transferred()
             || context.cancellation_token.is_cancelled()
@@ -328,15 +340,7 @@ impl UnifiedExecProcessManager {
         {
             return Err(UnifiedExecError::Cancelled);
         }
-        if !store
-            .fork
-            .completed
-            .get(&process_id)
-            .is_some_and(|current| Arc::ptr_eq(current, command))
-        {
-            return Err(UnifiedExecError::UnknownProcessId { process_id });
-        }
-        store.fork.remove(process_id);
+        store.fork.claim(command)?;
         drop(store);
         context
             .session

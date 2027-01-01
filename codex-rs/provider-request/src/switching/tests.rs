@@ -42,3 +42,13 @@ fn ag_only_effective_changes_restart_sampling() {
     };
     assert_eq!(low.requires_restart(&current, false, false), Ok(true));
 }
+
+#[test]
+fn ag_stale_or_finishing_replacement_is_rejected() {
+    assert!(validate_replacement_settings(true, || false).is_ok());
+    assert!(validate_replacement_settings(false, || unreachable!()).is_err());
+    assert!(validate_replacement_settings(true, || true).is_err());
+    assert!(validate_replacement_generation(true, false));
+    assert!(!validate_replacement_generation(true, true));
+    assert!(!validate_replacement_generation(false, false));
+}

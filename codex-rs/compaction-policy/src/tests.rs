@@ -192,3 +192,19 @@ fn downshift_obeys_full_window_and_total_scope_boundaries() {
     assert!(!requires_downshift(false, 200, 100, 100, None));
     assert!(!requires_downshift(true, 100, 100, 100, None));
 }
+
+#[test]
+fn ag_window_limits_keep_buffered_and_full_thresholds_independent() {
+    let limits = WindowLimits::calculate(170, Some(200), 90, 45, Some(40), 10, 90);
+    assert_eq!(limits.full_context_window_limit, Some(180));
+    assert_eq!(limits.base_window_tokens_remaining, Some(0));
+    assert_eq!(limits.buffered_auto_compact_limit, Some(50));
+    assert!(!limits.token_limit_reached);
+    assert!(!limits.full_context_window_limit_reached);
+    assert!(limits.turn_end_compaction_threshold_reached);
+
+    let hard_limit = WindowLimits::calculate(180, Some(200), 90, 0, Some(40), 10, 0);
+    assert!(hard_limit.token_limit_reached);
+    assert!(hard_limit.full_context_window_limit_reached);
+    assert!(!hard_limit.turn_end_compaction_threshold_reached);
+}

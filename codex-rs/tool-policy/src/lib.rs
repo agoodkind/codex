@@ -76,3 +76,26 @@ impl Questions {
 pub fn can_ask_in_background(questions: &[RequestUserInputQuestion]) -> bool {
     !questions.iter().any(|question| question.is_secret)
 }
+
+pub fn violates_sandbox_requirement<'a, Environments>(
+    required: bool,
+    turn: impl FnOnce() -> codex_protocol::models::PermissionProfile,
+    environments: impl FnOnce() -> Environments,
+) -> bool
+where
+    Environments: Iterator<Item = &'a codex_protocol::models::PermissionProfile>,
+{
+    use codex_protocol::models::PermissionProfile;
+
+    required
+        && (!matches!(turn(), PermissionProfile::Managed { .. })
+            || environments().any(|profile| !matches!(profile, PermissionProfile::Managed { .. })))
+}
+
+pub fn allows_nested_tool(
+    namespace_excluded: bool,
+    strict_third_party: impl FnOnce() -> bool,
+    third_party_tool: impl FnOnce() -> bool,
+) -> bool {
+    !namespace_excluded || (strict_third_party() && third_party_tool())
+}

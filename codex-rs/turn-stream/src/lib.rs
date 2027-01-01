@@ -142,3 +142,8 @@ impl Completion {
 pub fn resume_after_replacement(response_replaced: bool, turn_cancelled: bool) -> bool {
     response_replaced && !turn_cancelled
 }
+
+/// Keep the accounting channel open while streaming or until settlement begins.
+pub fn await_accounting_only(streaming: bool, settlement_started: impl FnOnce() -> bool) -> bool {
+    streaming || !settlement_started()
+}

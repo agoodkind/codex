@@ -3,6 +3,10 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
+mod window;
+
+pub use window::WindowLimits;
+
 #[cfg(test)]
 mod tests;
 

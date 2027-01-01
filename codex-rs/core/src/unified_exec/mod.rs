@@ -55,6 +55,7 @@ mod oneshot;
 pub(crate) mod output;
 mod process;
 mod process_manager;
+mod pruning; // [ag]
 pub(crate) use process_manager::exec_env_policy_from_shell_policy;
 mod process_state;
 mod shell_snapshot;
