@@ -8,9 +8,7 @@ use super::DoctorCheck;
 use super::DoctorIssue;
 use super::find_codex_home;
 
-const GIB: u64 = 1024 * 1024 * 1024;
-const FAIL_THRESHOLD: u64 = GIB;
-const WARNING_THRESHOLD: u64 = 5 * GIB;
+mod capacity; // [ag]
 
 pub(super) fn check(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     let home = config
@@ -27,96 +25,15 @@ fn check_with_paths(
     measure: impl Fn(&Path) -> io::Result<u64>,
 ) -> DoctorCheck {
     let home = home.and_then(|path| std::path::absolute(path).ok());
-    let mut check = DoctorCheck::new(
-        "system.disk",
-        "disk",
-        CheckStatus::Ok,
-        "sufficient free disk space",
-    )
-    .detail(format!(
-        "warning threshold: {}",
-        format_capacity(WARNING_THRESHOLD)
-    ))
-    .detail(format!(
-        "failure threshold: {}",
-        format_capacity(FAIL_THRESHOLD)
-    ));
-    let mut lowest = None;
-
-    for (label, path) in [("CODEX_HOME", home.as_deref()), ("worktree", Some(cwd))] {
-        let field = format!("{label} available");
-        let available = path
-            .and_then(|path| path.ancestors().find(|ancestor| ancestor.is_dir()))
-            .map(&measure)
-            .unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()));
-        match available {
-            Ok(available) => {
-                let measured = format_capacity(available);
-                check = check.detail(format!("{field}: {measured}"));
-                lowest = Some(lowest.map_or(available, |lowest: u64| lowest.min(available)));
-
-                let status = match available {
-                    0..FAIL_THRESHOLD => CheckStatus::Fail,
-                    FAIL_THRESHOLD..WARNING_THRESHOLD => CheckStatus::Warning,
-                    WARNING_THRESHOLD.. => CheckStatus::Ok,
-                };
-                if status != CheckStatus::Ok {
-                    check.status = check.status.max(status);
-                    check = check.issue(
-                        DoctorIssue::new(status, format!("{label} has insufficient disk space"))
-                            .measured(measured)
-                            .expected(format!("at least {}", format_capacity(WARNING_THRESHOLD)))
-                            .remedy("Free disk space or move the worktree to a larger volume.")
-                            .field(field),
-                    );
-                }
-            }
-            Err(error) => {
-                check.status = check.status.max(CheckStatus::Warning);
-                check = check
-                    .detail(format!("{field}: unavailable ({:?})", error.kind()))
-                    .issue(
-                        DoctorIssue::new(
-                            CheckStatus::Warning,
-                            format!("disk space for {label} could not be checked"),
-                        )
-                        .measured(format!("{:?}", error.kind()))
-                        .expected("readable filesystem capacity")
-                        .remedy("Check filesystem access and available disk space.")
-                        .field(field),
-                    );
-            }
-        }
-    }
-
-    check.summary = match (check.status, lowest) {
-        (CheckStatus::Fail, Some(available)) => {
-            format!("critically low disk space ({})", format_capacity(available))
-        }
-        (CheckStatus::Warning, Some(available)) if available < WARNING_THRESHOLD => {
-            format!("low disk space ({})", format_capacity(available))
-        }
-        (CheckStatus::Warning, _) => "disk capacity could not be fully verified".to_string(),
-        (CheckStatus::Ok, Some(available)) => {
-            format!(
-                "sufficient free disk space ({})",
-                format_capacity(available)
-            )
-        }
-        (CheckStatus::Ok | CheckStatus::Fail, None) => {
-            "disk capacity could not be verified".to_string()
-        }
-    };
-
-    check
-}
-
-fn format_capacity(bytes: u64) -> String {
-    if bytes >= GIB {
-        format!("{:.1} GiB", bytes as f64 / GIB as f64)
-    } else {
-        format!("{:.1} MiB", bytes as f64 / (1024 * 1024) as f64)
-    }
+    let measurements =
+        [("CODEX_HOME", home.as_deref()), ("worktree", Some(cwd))].map(|(label, path)| {
+            let available = path
+                .and_then(|path| path.ancestors().find(|ancestor| ancestor.is_dir()))
+                .map(&measure)
+                .unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()));
+            (label, available)
+        });
+    capacity::report(measurements)
 }
 
 #[cfg(unix)]
