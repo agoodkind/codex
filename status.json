@@ -1,1 +1,1 @@
-{"upstream":"0.180.0","state":"blocked","updated_at":"2027-01-01T10:40:13.109Z","run":"53117605173","detail":"Release failed during Build / Windows (ARM64) / Build CLI, Build / Windows (x64) / Build CLI","url":"https://github.com/agoodkind/codex/actions/runs/53117605173"}
+{"upstream":"0.180.0","state":"integrating","updated_at":"2027-01-01T19:42:54.880Z","run":"53189628408","detail":"Building 0.180.0+ag.131","url":"https://github.com/agoodkind/codex/actions/runs/53189628408"}
