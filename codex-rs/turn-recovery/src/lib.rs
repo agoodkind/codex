@@ -15,14 +15,21 @@ use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use std::collections::HashSet;
-use std::time::Duration;
 
+mod continuation;
+pub use continuation::ContinuationReport;
+pub use continuation::ContinuationStatus;
+pub use continuation::continuation_report;
+pub use continuation::restored_question_outcome;
+pub use continuation::retry_recovery;
 mod writer;
 pub use writer::Predecessor;
 pub use writer::Saved;
 pub use writer::VerifiedTurn;
 pub use writer::should_register;
 
+#[cfg(test)]
+mod continuation_tests;
 #[cfg(test)]
 mod tests;
 
@@ -227,17 +234,6 @@ pub fn review_context(review: &UpgradeContext) -> String {
     )
 }
 
-pub fn should_record_declined_interruption(
-    outcome: &RecoveryOutcome,
-    saved: &InterruptedTurn,
-) -> bool {
-    saved.upgrade.is_some()
-        && matches!(
-            outcome,
-            RecoveryOutcome::Ineligible | RecoveryOutcome::PermanentFailure
-        )
-}
-
 pub fn interruption_event(
     saved: &InterruptedTurn,
     version: &str,
@@ -267,9 +263,3 @@ pub fn interruption_event(
         duration_ms: None,
     }))
 }
-
-pub const RETRY_DELAYS: [Duration; 3] = [
-    Duration::from_millis(100),
-    Duration::from_millis(250),
-    Duration::from_millis(500),
-];

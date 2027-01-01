@@ -9,7 +9,6 @@ use crate::handoff::VerifiedTurn;
 use codex_app_server_transport::daemon_recovery::InterruptedTurn;
 use codex_app_server_transport::daemon_recovery::UpgradeContext;
 use codex_core::CodexThread;
-use codex_core::NotSubmittedReason;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -19,18 +18,17 @@ use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
 use codex_protocol::ThreadId;
 use codex_rollout::RolloutItem;
+use codex_turn_recovery::ContinuationStatus;
 pub(crate) use codex_turn_recovery::DaemonRecovery;
 use codex_turn_recovery::PendingApprovals;
 use codex_turn_recovery::RecoveryOutcome;
 use codex_turn_recovery::Runtime;
+use codex_turn_recovery::continuation_report;
 use codex_turn_recovery::recovery_context;
-use codex_turn_recovery::should_record_declined_interruption;
+use codex_turn_recovery::restored_question_outcome;
+use codex_turn_recovery::retry_recovery;
 use codex_turn_recovery::unfinished_turn;
 use std::sync::Arc;
-
-#[cfg(test)]
-#[path = "daemon_continuation_tests.rs"]
-mod recovery_tests;
 
 impl ThreadRequestProcessor {
     async fn saved_turn(&self, id: &str, expected: Option<&str>) -> Option<VerifiedTurn> {
@@ -116,6 +114,7 @@ impl ThreadRequestProcessor {
                         || err.message == super::thread_closing_for_resume(&thread_id).message
                 })
             },
+            tokio::time::sleep,
         )
         .await;
         if let Err(err) = result {
@@ -221,22 +220,26 @@ impl ThreadRequestProcessor {
                 )
             },
             |outcome| *outcome == RecoveryOutcome::RetryableFailure,
+            tokio::time::sleep,
         )
         .await;
-        match outcome {
-            RecoveryOutcome::Started { turn_id } => {
+        let report = continuation_report(&outcome, saved);
+        if report.status == ContinuationStatus::Failed {
+            tracing::warn!(%thread_id, ?outcome, "Could not resume the interrupted turn");
+        }
+        if report.record_interruption {
+            let event = interruption_event(saved, interrupted_at_ms);
+            if let Err(err) = thread.append_rollout_items(&[event]).await {
+                tracing::warn!(%thread_id, %err, "Could not record the update interruption");
+            }
+        }
+        match report.status {
+            ContinuationStatus::Started { turn_id } => {
                 tracing::info!(%thread_id, %turn_id, original_turn_id = %saved.turn_id,
                     update_id = saved.upgrade.as_ref().map(|ctx| ctx.update_id.as_str()),
                     "Started a continuation after the daemon restarted");
             }
-            RecoveryOutcome::RetryableFailure | RecoveryOutcome::PermanentFailure => {
-                tracing::warn!(%thread_id, ?outcome, "Could not resume the interrupted turn");
-                if should_record_declined_interruption(&outcome, saved) {
-                    let event = interruption_event(saved, interrupted_at_ms);
-                    if let Err(err) = thread.append_rollout_items(&[event]).await {
-                        tracing::warn!(%thread_id, %err, "Could not record the update interruption");
-                    }
-                }
+            ContinuationStatus::Failed => {
                 crate::extensions::send_thread_warning(
                     &self.outgoing,
                     &self.thread_state_manager,
@@ -246,13 +249,7 @@ impl ThreadRequestProcessor {
                 )
                 .await;
             }
-            _ => {
-                if should_record_declined_interruption(&outcome, saved) {
-                    let event = interruption_event(saved, interrupted_at_ms);
-                    if let Err(err) = thread.append_rollout_items(&[event]).await {
-                        tracing::warn!(%thread_id, %err, "Could not record the update interruption");
-                    }
-                }
+            ContinuationStatus::Skipped => {
                 tracing::debug!(%thread_id, ?outcome, "Skipped recovery continuation");
             }
         }
@@ -466,22 +463,10 @@ impl ThreadRequestProcessor {
                 .recover_turn_if_idle(codex_core::WithTurnExtensionData::new(request, data))
                 .await
             {
-                Ok(codex_core::StartIfIdleSubmission::Started { turn_id, .. }) => {
-                    RecoveryOutcome::Started { turn_id }
-                }
-                Ok(codex_core::StartIfIdleSubmission::NotSubmitted {
-                    reason: NotSubmittedReason::NotIdle,
-                }) => RecoveryOutcome::RetryableFailure,
-                Ok(codex_core::StartIfIdleSubmission::NotSubmitted { .. }) => {
-                    RecoveryOutcome::Superseded
-                }
+                Ok(submission) => restored_question_outcome(submission),
                 Err(err) => {
                     tracing::warn!(%thread_id, %err, "Could not resume the unanswered question");
-                    if err.retry_delay(1).is_some() {
-                        RecoveryOutcome::RetryableFailure
-                    } else {
-                        RecoveryOutcome::PermanentFailure
-                    }
+                    RecoveryOutcome::failure(err.retry_delay(1).is_some())
                 }
             };
         }
@@ -538,18 +523,4 @@ fn interruption_event(saved: &InterruptedTurn, interrupted_at_ms: Option<u64>) -
         interrupted_at_ms,
         chrono::Utc::now().timestamp_millis() as u64,
     )
-}
-
-async fn retry_recovery<T, F: Future<Output = T>>(
-    mut attempt: impl FnMut() -> F,
-    should_retry: impl Fn(&T) -> bool,
-) -> T {
-    for delay in codex_turn_recovery::RETRY_DELAYS {
-        let outcome = attempt().await;
-        if !should_retry(&outcome) {
-            return outcome;
-        }
-        tokio::time::sleep(delay).await;
-    }
-    attempt().await
 }

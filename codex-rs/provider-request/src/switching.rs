@@ -1,5 +1,6 @@
-//! [ag] Check model compatibility before core replaces a live request.
+//! [ag] Resolve model and mode changes before core publishes request settings.
 
+use codex_protocol::config_types::ModeKind;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
 use codex_protocol::openai_models::ModelOrigin;
@@ -61,27 +62,105 @@ pub struct Sampling<'a> {
     pub tier: Option<&'a str>,
 }
 
+#[derive(Default)]
+pub struct RequestChanges {
+    pub model: bool,
+    pub mode: bool,
+    pub subagent: bool,
+    pub requested_tier: bool,
+}
+
 impl Sampling<'_> {
     pub fn requires_restart(
         &self,
         current: &Self,
-        model_changed: bool,
-        requested_tier: bool,
+        changes: RequestChanges,
     ) -> Result<bool, &'static str> {
-        if requested_tier && self.tier.is_none() {
+        if changes.requested_tier && self.tier.is_none() {
             return Err("The selected model does not support this speed.");
         }
-        Ok(model_changed || self != current)
+        Ok(changes.model || changes.mode || changes.subagent || self != current)
     }
 }
 
-/// A saved empty choice clears the default. An absent choice inherits it.
-pub fn restore_efforts(
-    configured: Option<ReasoningEffort>,
-    chat: Option<Option<ReasoningEffort>>,
-    live: Option<Option<ReasoningEffort>>,
-) -> (Option<ReasoningEffort>, Option<ReasoningEffort>) {
-    let chat = chat.unwrap_or(configured);
-    let live = live.unwrap_or_else(|| chat.clone());
-    (chat, live)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeTransition {
+    EnterPlan,
+    LeavePlan,
+    Switch,
+}
+
+impl ModeTransition {
+    pub fn between(previous: ModeKind, next: ModeKind) -> Option<Self> {
+        if previous == next {
+            return None;
+        }
+        if next == ModeKind::Plan {
+            return Some(Self::EnterPlan);
+        }
+        if previous == ModeKind::Plan {
+            return Some(Self::LeavePlan);
+        }
+        Some(Self::Switch)
+    }
+
+    pub fn efforts(
+        self,
+        preset: Option<Option<ReasoningEffort>>,
+        plan_override: Option<ReasoningEffort>,
+        saved: impl FnOnce() -> SavedEfforts,
+    ) -> EffortOverrides {
+        match self {
+            Self::EnterPlan => EffortOverrides::shared(plan_override.map(Some).or(preset)),
+            Self::LeavePlan => saved().restore(),
+            Self::Switch => EffortOverrides::shared(preset),
+        }
+    }
+}
+
+pub struct SavedEfforts {
+    pub configured: Option<ReasoningEffort>,
+    pub chat: Option<Option<ReasoningEffort>>,
+    pub live: Option<Option<ReasoningEffort>>,
+}
+
+impl SavedEfforts {
+    /// A saved empty choice clears the default. An absent choice inherits it.
+    fn restore(self) -> EffortOverrides {
+        let chat = self.chat.unwrap_or(self.configured);
+        let live = self.live.unwrap_or_else(|| chat.clone());
+        EffortOverrides {
+            chat: Some(chat),
+            live: Some(live),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct EffortOverrides {
+    pub chat: Option<Option<ReasoningEffort>>,
+    pub live: Option<Option<ReasoningEffort>>,
+}
+
+impl EffortOverrides {
+    fn shared(effort: Option<Option<ReasoningEffort>>) -> Self {
+        Self {
+            chat: effort.clone(),
+            live: effort,
+        }
+    }
+
+    pub fn with_provider_defaults(
+        mut self,
+        chat: Option<ReasoningEffort>,
+        live: Option<ReasoningEffort>,
+    ) -> Self {
+        if let Some(effort) = chat {
+            self.chat = Some(Some(effort));
+        }
+        if let Some(effort) = live {
+            self.live = Some(Some(effort));
+        }
+        self
+    }
 }
