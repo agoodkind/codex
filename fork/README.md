@@ -871,9 +871,7 @@ The hourly sync does not write generated files because that step compiles upstre
 
 Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml). OpenAI’s [V8 source helper](../.github/scripts/prebuilt_v8_source.py) reads the commit from the lockfile and verifies the source archive against the checksum in the Bazel configuration. Cargo uses the verified crate without downloading Chromium submodules.
 
-Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs persist per-target `sccache` LRU archives (capped at `2500M` per target) in Cloudflare R2, while ThinLTO caches, `cargo-home`, toolchain caches, and fork test `sccache` builds remain in GitHub Actions cache within the repository's 10 GB budget.
-
-The [test cache workflow](../.github/workflows/fork-test-cache.yml) checks that the completed run belongs to the main test workflow and succeeded. It keeps the two newest successful test snapshots per dependency lockfile. It skips snapshots when it cannot verify the test result. Pull requests can restore test caches but cannot delete them.
+Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs save a separate compiler cache for each target in Cloudflare R2. GitHub Actions stores ThinLTO, Cargo download and toolchain caches.
 
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
@@ -883,9 +881,9 @@ The setup caches the finished OpenSSL and libcap libraries for each target. A ch
 
 On pull requests, **Fork Edit Count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
 
-The [pull request workflow](../.github/workflows/fork-check.yml) skips drafts. A new push cancels earlier test runs for that pull request. The required **Fork Tests (x86-64)** job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
+The [pull request workflow](../.github/workflows/fork-check.yml) skips drafts. A new push cancels earlier test runs for that pull request. The required **Fork Tests (x86-64)** job runs Linux-compatible `ag_` unit tests in Rust libraries and the CLI binary. The [test selector](test_packages.py) reads Cargo metadata and scans library source directories for fork tests. The job also checks all six keyboard picker snapshots and runs the CLI, model provider and message board integration targets.
 
-All three test workflows restore Cargo downloads and compiler results before testing. The [main workflow](../.github/workflows/fork-check-main.yml) queues pushes to `main` and saves cache entries after successful tests. Pull requests and [manual runs](../.github/workflows/fork-check-manual.yml) only restore caches, even when a manual run selects `main`.
+Pull requests restore the compiler cache from Cloudflare R2 and save it after the tests pass. Pull requests and [manual runs](../.github/workflows/fork-check-manual.yml) restore Cargo downloads. Pushes to `main` start the release workflow without repeating the fork tests.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. All five packages and the update metadata use that version.
 
@@ -1155,21 +1153,21 @@ Fork Rust tests:
 | [MCP connections](../codex-rs/codex-mcp/src/server_tests.rs) | `ag_mcp_cache_follows_credential_changes_and_ignores_unrelated_exports` |
 | [MCP authentication](../codex-rs/codex-mcp/src/rmcp_client_credential_policy_tests.rs) | `ag_local_mcp_uses_the_turn_bearer_token` |
 | [MCP processes and headers](../codex-rs/rmcp-client/src/utils/tests/fork.rs) | `ag_local_mcp_uses_snapshot_for_stdio_and_headers` |
-| [Update package selection](../codex-rs/daemon-updates/src/tests.rs) | `ag_manifest_selects_only_the_requested_archive` |
+| [Update package selection](../codex-rs/daemon-updates/src/manifest/tests.rs) | `ag_manifest_selects_only_the_requested_archive` |
 | [Notarization](../codex-rs/app-server-daemon/src/fork_release.rs) | `ag_verifies_uncached_notarization_once`, `ag_rejects_failed_notarization_and_invalid_signatures`, `ag_release_verification_preserves_failure_kinds` |
 | [Shared GitHub requests](../codex-rs/app-server-daemon/src/fork_release/shared/tests.rs) | `ag_terminals_and_daemon_share_one_manifest_per_minute`, `ag_failed_checks_share_retry_after_and_recover`, `ag_interrupted_check_releases_lock_but_preserves_attempt` |
 | [Release requests](../codex-rs/app-server-daemon/src/fork_release/request_failure.rs) | `ag_release_check_classifies_transport_errors`, `ag_release_check_honors_retry_after`, `ag_release_check_rejects_invalid_retry_after` |
 | [Release checks](../codex-rs/app-server-daemon/src/update_loop/check_tests.rs) | `ag_fork_schedule_respects_custom_intervals_and_disabled_updates`, `ag_manifest_timeout_backs_off_and_recovers_once`, `ag_only_transient_manifest_failures_schedule_early_checks`, `ag_release_rate_limit_survives_restart`, `ag_thousand_failed_checks_bound_state_and_log_volume`, `ag_release_retry_survives_restart_and_manual_failure` |
 | [Release metadata](../codex-rs/daemon-updates/src/check/metadata/tests.rs) | The tests check retry deadlines and when a manual request can refresh cached metadata. |
 | [Installer selection](../codex-rs/daemon-updates/src/handoff/install/tests.rs) | The tests check the selected release, update channel and automatic installation eligibility. |
-| [Daemon update policy](../codex-rs/daemon-updates/src/tests.rs) | The tests verify revision selection and manifest targets. |
+| [Daemon update policy](../codex-rs/daemon-updates/src/manifest/tests.rs) | The tests verify revision selection and manifest targets. |
 | [Daemon handoff phases](../codex-rs/daemon-cutover/src/tests.rs) | The tests check which process can recover a chat and when to retry or reverse a failed handoff. |
 | [Background server release selection and rollback](../codex-rs/app-server-daemon/src/update_loop/fork.rs) | `ag_reverts_daemon_selection_if_marker_publication_fails`, `ag_restores_previous_daemon_and_threads_after_failed_update`, `ag_manual_updates_use_handoff_without_enabling_scheduled_updates`, `ag_daemon_updates_exclude_a_second_installer_until_release` |
 | [Interrupted daemon updates](../codex-rs/app-server-daemon/src/update_loop/rolling.rs) | `ag_handoff_rechecks_a_replaced_executable_before_reusing_its_digest`, `ag_handoff_rejects_a_retargeted_previous_path_before_confirmation` |
 | [Updater scheduling](../codex-rs/app-server-daemon/src/update_loop_tests.rs) | `ag_recovery_backs_off_after_repeated_failures`, `ag_manual_update_can_run_during_manifest_backoff`, `background_request_advances_first_check_and_coalesces_launches` |
 | [Update diagnostics](../codex-rs/app-server-daemon/src/update_loop/handoff_journal.rs) | `ag_handoff_diagnostics_preserve_first_failure_and_recovery`, `ag_restart_rejects_corrupt_handoff_instead_of_starting_an_update`, `ag_offline_recovery_checks_writer_phase_and_owner` |
 | [Unresponsive daemon on Apple silicon](../codex-rs/app-server-daemon/src/update_loop/offline_live_tests.rs) | `ag_offline_live_update` runs the updater with two isolated packages and a separate client that controls the original daemon. |
-| [CLI installation confirmation](../codex-rs/cli/src/daemon_install_tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
+| [CLI installation confirmation](../codex-rs/cli/src/daemon_install/confirmation/tests.rs) | `ag_cli_update_distinguishes_handoff_from_package_verification` |
 | [Restart confirmation](../codex-rs/app-server-daemon/src/client/tests/fork.rs) | `ag_idle_restart_requires_server_and_updater_agreement`, `ag_update_requires_confirmation_after_active_turns_finish`, `ag_prepares_idle_restart_and_leaves_busy_server_running`, `ag_promote_sends_pid_to_successor_socket` |
 | [macOS daemon scheduling](../codex-rs/arg0/src/macos_qos/tests.rs) | `ag_macos_daemon_workers_run_interactively`, `ag_macos_other_commands_keep_their_priority` |
 | [Scheduled updates](../codex-rs/app-server/src/daemon_update_tests.rs) | `ag_update_waits_for_turns_and_replies_before_restart`, `ag_update_cancellation_restores_admission_and_clears_the_notice`, `ag_rollback_accepts_input_until_the_private_daemon_is_idle` |

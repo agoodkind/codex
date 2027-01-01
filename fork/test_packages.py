@@ -13,7 +13,9 @@ import keymap_snapshots
 
 METADATA = ("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1")
 CARGO_TEST = ("cargo", "test")
-UNIT_OPTIONS = ("--timings", "--lib", "--", "::ag_", "--color", "never")
+# Keep compiling these two test harnesses even though neither declares ag_ cases.
+COMPILE_ONLY = frozenset({"codex-login", "codex-title-history"})
+UNIT_OPTIONS = ("--timings", "--lib", "--bin", "codex", "--", "::ag_", "--color", "never")
 INTEGRATION_TARGETS = {
     "codex-cli": "app_server",
     "codex-model-provider": "provider_environment",
@@ -32,10 +34,10 @@ class CargoTarget(BaseModel):
     name: str
     kind: list[str]
     src_path: Path
-    test: bool
 
     def has_fork_units(self) -> bool:
-        if LIBRARY not in self.kind or not self.test:
+        # Cargo's explicit --lib selection also runs opt-in library targets.
+        if LIBRARY not in self.kind:
             return False
         for source in self.src_path.parent.rglob(RUST_SOURCES):
             if FORK_CASE.search(source.read_bytes()):
@@ -52,7 +54,7 @@ class Workspace(BaseModel):
     packages: list[CargoPackage]
 
     def selected_packages(self) -> list[str]:
-        packages: set[str] = set()
+        packages = set(COMPILE_ONLY)
         integrations: set[str] = set()
         for package in self.packages:
             integration = INTEGRATION_TARGETS.get(package.name)
