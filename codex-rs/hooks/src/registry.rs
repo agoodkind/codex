@@ -1,3 +1,5 @@
+mod launch_environment; // [ag]
+
 use crate::engine::ClaudeHooksEngine;
 use crate::engine::CommandShell;
 use crate::engine::ConfiguredHandler;
@@ -134,13 +136,7 @@ impl Hooks {
         self: &Arc<Self>,
         launch: &codex_protocol::launch_environment::EnvironmentSnapshot,
     ) -> Arc<Self> {
-        if self.environment.len() == launch.vars().len()
-            && self.environment.iter().all(|(key, value)| {
-                key.to_str()
-                    .and_then(|name| launch.vars().get(name))
-                    .is_some_and(|expected| value == std::ffi::OsStr::new(expected))
-            })
-        {
+        if launch_environment::matches(&self.environment, launch.vars()) {
             return Arc::clone(self);
         }
         let mut hooks = self.as_ref().clone();
