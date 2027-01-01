@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn ag_reconnect_retry_requires_an_offline_retryable_target() {
+    let mut retry = Retry {
+        offline: false,
+        failed: true,
+        recovering: false,
+        target: Some(RetryTarget::Overview),
+    };
+    assert!(!retry.available());
+    retry.offline = true;
+    assert!(retry.available());
+    retry.failed = false;
+    assert!(!retry.available());
+    retry.recovering = true;
+    retry.target = Some(RetryTarget::Conversation { has_chat: false });
+    assert!(!retry.available());
+    retry.target = Some(RetryTarget::Conversation { has_chat: true });
+    assert!(retry.available());
+    retry.target = None;
+    assert!(!retry.available());
+}
+
+#[test]
 fn ag_recovery_only_checks_live_chats_on_the_selected_daemon() {
     let local = || Chat {
         live: true,
