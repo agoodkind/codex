@@ -132,16 +132,31 @@ fn shared(
     let key = blake3::hash(url.as_bytes()).to_hex();
     let path = root.join(format!("{key}.json"));
     // Readers can reuse an atomic success while another source refreshes.
-    let previous = MetadataRecord::load(&path)?;
-    if previous.failure.is_none()
-        && let Some(body) = previous.cached(clock(), manual)?
-    {
-        return Ok(body);
+    match MetadataRecord::load(&path) {
+        Ok(previous) => {
+            if previous.failure.is_none()
+                && let Some(body) = previous.cached(clock(), manual)?
+            {
+                return Ok(body);
+            }
+        }
+        Err(error) if error.is::<serde_json::Error>() => {}
+        Err(error) => return Err(error),
     }
     let lock = open_lock_file(&root.join("metadata.lock"))?;
     lock.lock()?;
     // Read after locking. A competing process may have completed the request.
-    let mut record = MetadataRecord::load(&path)?;
+    let mut record = match MetadataRecord::load(&path) {
+        Ok(record) => record,
+        Err(error) if error.is::<serde_json::Error>() => {
+            tracing::warn!(
+                source,
+                "Codex could not read cached release metadata. Checking the release source again."
+            );
+            MetadataRecord::default()
+        }
+        Err(error) => return Err(error),
+    };
     let now = clock();
     if let Some(body) = record.cached(now, manual)? {
         return Ok(body);
