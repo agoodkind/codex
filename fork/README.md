@@ -85,7 +85,7 @@ Codex shows **Keychain access** only in local macOS sessions that use Keychain f
 
 Type `:` at the start of a draft or after a space or newline. The picker shows common emoji above the draft. Type part of a name or shortcode to narrow the list. Use Up and Down to select an emoji. Enter or Tab inserts it without sending the message. Escape keeps the typed text.
 
-When the terminal and server support reactions, the agent can use `react_to_message` to end a turn with one emoji. The reaction badge overlaps the lower right corner of the latest sent user message without adding a row. Reopening a saved chat restores the reaction. Codex displays an ordinary reply containing only an emoji as a separate message.
+When the terminal and server support reactions, the agent can use `react_to_message` to end a turn with one emoji. On macOS, the full-screen transcript in Rex, Ghostty, and Kitty centers the emoji across the flat bottom edge of the latest sent user message when the row below is clear. Native scrollback and terminals without this graphics support show the emoji inside the bottom padding. Neither display adds a row. Reopening a saved chat restores the reaction. Codex displays an ordinary reply containing only an emoji as a separate message.
 
 **Agent reactions** defaults to On. Turn it off to prevent new reactions. The picker and saved reactions remain visible.
 
@@ -964,7 +964,7 @@ Fork Rust tests:
 | Configuration | `ag_fork_settings_save_and_reopen`, `ag_agent_reactions_update_open_chats_and_persist`, `ag_background_model_defaults_are_independent`, `ag_obsolete_fork_overrides_identify_the_replacement` |
 | [Emoji completion](../codex-rs/emoji-completion/src/tests.rs) | The tests check byte offsets, protected input elements and the order of matching emoji. |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
-| [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They compare badge placement and background colors in the transcript and terminal scrollback after resizing in light and dark themes. |
+| [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They check that text reactions keep the bottom edge flat in the transcript and terminal scrollback after resizing. The macOS graphics test checks that the emoji crosses the edge in light and dark themes. |
 | [Subagent labels](../codex-rs/tui/src/multi_agents/identity/tests.rs) | `ag_nested_activity_refresh_keeps_the_job_link_and_thread_color` |
 | [Agent reactions](../codex-rs/app-server/tests/suite/v2/turn_reactions.rs) | The tests check whether each message permits reactions and whether a reaction ends the turn without a reply. |
 | [Pending questions](../codex-rs/tui/src/chatwidget/tests/question_turn_end_tests/fork.rs) | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn`, `ag_last_skip_does_not_send_or_queue_earlier_drafts` |

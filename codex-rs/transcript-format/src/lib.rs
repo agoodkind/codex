@@ -25,22 +25,15 @@ pub fn style_blocked_hook(line: &mut Line<'_>) {
 
 pub fn reaction_edge(emoji: &'static str, prompt: Style, width: u16) -> Option<Line<'static>> {
     let glyph = Span::styled(emoji, prompt);
-    // Reserve two corners and one column between the badge and the right edge.
     let left = usize::from(width).checked_sub(glyph.width() + 3)?;
-    let (before, after, edge) = match prompt.bg {
-        None | Some(Color::Reset) => (" ".repeat(left + 1), "  ", Style::reset()),
-        // Both corners fill the upper half and extend toward the emoji below it.
-        Some(fill) => (
-            format!("{}▜", "▀".repeat(left)),
-            "▛▀",
-            Style::reset().fg(fill),
-        ),
-    };
-    Some(Line::from(vec![
-        Span::styled(before, edge),
-        glyph,
-        Span::styled(after, edge),
-    ]))
+    Some(
+        Line::from(vec![
+            Span::raw(" ".repeat(left + 1)),
+            glyph,
+            Span::raw("  "),
+        ])
+        .style(prompt),
+    )
 }
 
 pub fn update_notice(version: Option<&str>, elapsed_ms: Option<u64>) -> Line<'static> {

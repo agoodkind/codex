@@ -46,7 +46,7 @@ fn reaction_item_with_emoji(id: &str, emoji: &str) -> ThreadItemPayload {
 }
 
 #[test]
-fn ag_replayed_reaction_uses_the_bottom_edge_after_wrapping_and_resize() {
+fn ag_text_reaction_keeps_the_bottom_edge_flat_after_wrapping_and_resize() {
     for emoji in ["🎉", EMOJI, "👩‍💻"] {
         for (fg, bg) in [
             ((224, 224, 224), (20, 20, 20)),
@@ -88,14 +88,8 @@ fn assert_reaction_badge(emoji: &str) {
         assert_eq!(glyph.bg, fill);
         for x in (0..width - 4).chain(width - 2..width) {
             let cell = &buffer[(x, bottom)];
-            let symbol = match width - x {
-                5 => "▜",
-                2 => "▛",
-                _ => "▀",
-            };
-            assert_eq!(cell.symbol(), symbol);
-            assert_eq!(cell.fg, fill);
-            assert_eq!(cell.bg, ratatui::style::Color::Reset);
+            assert_eq!(cell.symbol(), " ");
+            assert_eq!(cell.bg, fill);
         }
         let lines = cells[1].display_lines(width);
         assert_eq!(lines.len(), cells[0].display_lines(width).len());
