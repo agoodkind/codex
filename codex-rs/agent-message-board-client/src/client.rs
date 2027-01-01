@@ -56,28 +56,8 @@ use std::time::Duration;
 use url::Url;
 
 // [ag] Look up a configured token again for each turn, including notification retries.
-#[derive(Clone)]
-enum BoardToken {
-    Fixed(AccessToken),
-    Environment(String),
-}
-
-impl BoardToken {
-    fn resolve(&self) -> Result<AccessToken> {
-        match self {
-            Self::Fixed(token) => Ok(token.clone()),
-            Self::Environment(name) => {
-                let value = codex_protocol::launch_environment::var(name).map_err(|_| {
-                    CodexErr::InvalidRequest(
-                        "message-board credential environment variable is missing or invalid"
-                            .into(),
-                    )
-                })?;
-                AccessToken::new(value).map_err(|err| CodexErr::InvalidRequest(err.to_string()))
-            }
-        }
-    }
-}
+mod board_auth;
+use board_auth::BoardToken;
 
 /// A client for one session's board. Use the shared HTTP client's configured
 /// proxy and CA policy.

@@ -17,7 +17,6 @@ use codex_protocol::ResponseUsageMetadata;
 use codex_protocol::error::ResponseIncompleteError;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::ModelVerification;
-use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TurnModerationMetadataEvent;
 use codex_protocol::turn_input::CyberAccessProgram;
 use eventsource_stream::Eventsource;
@@ -126,52 +125,8 @@ struct ResponseCompleted {
     end_turn: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ResponseCompletedUsage {
-    input_tokens: i64,
-    input_tokens_details: Option<ResponseCompletedInputTokensDetails>,
-    output_tokens: i64,
-    output_tokens_details: Option<ResponseCompletedOutputTokensDetails>,
-    total_tokens: i64,
-    #[serde(default)]
-    codex_rollout_budget_units: Option<serde_json::Number>,
-}
-
-impl From<ResponseCompletedUsage> for TokenUsage {
-    fn from(val: ResponseCompletedUsage) -> Self {
-        let input = val.input_tokens_details.unwrap_or_default();
-        let reasoning = val
-            .output_tokens_details
-            .and_then(|details| details.reasoning_tokens);
-        TokenUsage {
-            by_model: None,
-            reported_details: Some(codex_protocol::protocol::ReportedTokenDetails {
-                cached: input.cached_tokens.is_some(),
-                written: input.cache_write_tokens.is_some(),
-                reasoning: reasoning.is_some(),
-            }),
-            input_tokens: val.input_tokens,
-            cached_input_tokens: input.cached_tokens.unwrap_or_default(),
-            cache_write_input_tokens: input.cache_write_tokens.unwrap_or_default(),
-            output_tokens: val.output_tokens,
-            reasoning_output_tokens: reasoning.unwrap_or_default(),
-            total_tokens: val.total_tokens,
-            codex_rollout_budget_units: val.codex_rollout_budget_units,
-        }
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ResponseCompletedInputTokensDetails {
-    cached_tokens: Option<i64>,
-    #[serde(default)]
-    cache_write_tokens: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ResponseCompletedOutputTokensDetails {
-    reasoning_tokens: Option<i64>,
-}
+mod usage; // [ag]
+use usage::ResponseCompletedUsage;
 
 #[derive(Deserialize, Debug)]
 pub struct ResponsesStreamEvent {
@@ -1042,41 +997,6 @@ mod tests {
             }
             other => panic!("unexpected third event: {other:?}"),
         }
-    }
-
-    #[test]
-    fn parses_cache_write_token_usage() {
-        let usage: ResponseCompletedUsage = serde_json::from_value(json!({
-            "input_tokens": 100,
-            "input_tokens_details": {
-                "cached_tokens": 40,
-                "cache_write_tokens": 60
-            },
-            "output_tokens": 10,
-            "output_tokens_details": { "reasoning_tokens": 5 },
-            "total_tokens": 110,
-            "codex_rollout_budget_units": 2.5
-        }))
-        .expect("valid response usage");
-
-        assert_eq!(
-            TokenUsage::from(usage),
-            TokenUsage {
-                input_tokens: 100,
-                cached_input_tokens: 40,
-                cache_write_input_tokens: 60,
-                output_tokens: 10,
-                reasoning_output_tokens: 5,
-                total_tokens: 110,
-                by_model: None,
-                reported_details: Some(codex_protocol::protocol::ReportedTokenDetails {
-                    cached: true,
-                    written: true,
-                    reasoning: true,
-                }),
-                codex_rollout_budget_units: serde_json::Number::from_f64(2.5),
-            }
-        );
     }
 
     #[tokio::test]

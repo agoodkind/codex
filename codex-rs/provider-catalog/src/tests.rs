@@ -4,7 +4,7 @@ use codex_model_provider_info::ModelReasoningSettings;
 use codex_protocol::openai_models::ReasoningEffort;
 use serde_json::json;
 
-fn resolve(id: &str) -> ModelInfo {
+pub(super) fn resolve(id: &str) -> ModelInfo {
     let body = json!({"models": [{
         "slug": id,
         "display_name": "Catalog label",
@@ -24,19 +24,6 @@ fn resolve(id: &str) -> ModelInfo {
     )
     .unwrap()
     .remove(0)
-}
-
-#[test]
-fn ag_public_list_requires_opt_in_and_excludes_non_text_models() {
-    let body = br#"{"data":[{"id":"a/whisper-1"},{"id":"code"},{"id":"text-embedding-3"}]}"#;
-    assert!(decode_provider_models(body, false, resolve).is_err());
-    let models = decode_provider_models(body, true, resolve).unwrap();
-    assert_eq!(models.len(), 1);
-    assert_eq!(models[0].slug, "code");
-    assert_eq!(models[0].display_name, "code");
-    assert_eq!(models[0].priority, 0);
-    assert!(!models[0].supports_reasoning_effort_updates);
-    assert!(!models[0].use_responses_lite);
 }
 
 #[test]

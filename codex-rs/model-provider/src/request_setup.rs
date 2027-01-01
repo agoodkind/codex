@@ -84,27 +84,9 @@ pub(crate) async fn resolve_request_auth(
     tokio::spawn(codex_protocol::launch_environment::scope(resolve)).await?
 }
 
-/// Capture the selected source's owner before starting work such as a turn or classification.
-/// Request preparation returns the owner it actually used so callers can detect a source change.
-pub fn request_auth_owner(provider: &dyn ModelProvider) -> Option<AuthOwner> {
-    let credentials = provider.auth_manager();
-    let owner = match provider.runtime_auth() {
-        Some((runtime, _)) => {
-            crate::select_runtime_provider(provider.info(), credentials.as_ref(), runtime)
-                .ok()
-                .map(|binding| binding.auth_owner())
-        }
-        None => credentials.map(|manager| manager.auth_owner()),
-    }?;
-    if let Ok(Some(gateway)) = provider.gateway_auth_manager() {
-        let bindings = gateway
-            .oauth_sessions()
-            .map(|session| session.binding())
-            .collect();
-        return Some(owner.with_oauth(bindings));
-    }
-    Some(owner)
-}
+mod identity; // [ag]
+use identity::command_revision;
+pub use identity::request_auth_owner;
 
 pub struct ResolvedProviderRequest {
     pub auth: Option<CodexAuth>,
@@ -145,42 +127,6 @@ impl ResolvedProviderRequest {
 }
 
 // [ag] Reuse a socket only when the helper still selects the same credentials.
-fn command_revision(
-    provider: &dyn ModelProvider,
-    auth: Option<&CodexAuth>,
-    revision: Option<u64>,
-) -> Result<Option<u64>> {
-    use std::hash::BuildHasher;
-    use std::hash::RandomState;
-    use std::sync::LazyLock;
-
-    let info = provider.info();
-    let export = info
-        .gateway_oauth
-        .as_ref()
-        .is_some_and(GatewayOAuthConfig::uses_credential_export);
-    if (!info.has_command_auth() && !export)
-        || codex_protocol::launch_environment::snapshot().is_none()
-    {
-        return Ok(revision);
-    }
-
-    let bearer = if info.has_command_auth() {
-        auth.and_then(CodexAuth::api_key)
-    } else {
-        None
-    };
-    let gateway = if export {
-        provider
-            .gateway_auth_manager()?
-            .and_then(|manager| manager.cached_export())
-    } else {
-        None
-    };
-    static HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
-    Ok(Some(HASHER.hash_one((revision, bearer, gateway))))
-}
-
 /// Resolve one attempt, including any workspace route, without mixing credential revisions.
 /// The supplied factory retains the caller's proxy/TLS settings; runtime requests bind its
 /// application policy to the same selected account used to sign the request.
