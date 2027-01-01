@@ -39,3 +39,23 @@ fn ag_picker_uses_the_first_supported_effort() {
     );
     assert_eq!(default_effort(&[], None, None, &Low), None);
 }
+
+#[test]
+fn ag_provider_recovery_excludes_the_missing_active_provider() {
+    let providers = ["active", "alternate"]
+        .map(|id| PickerProvider {
+            id: id.into(),
+            name: id.into(),
+            account: None,
+        })
+        .to_vec();
+    assert!(selectable_providers(providers.clone(), "missing", false).is_empty());
+    assert_eq!(
+        selectable_providers(providers.clone(), "active", true),
+        providers[1..]
+    );
+    assert_eq!(
+        selectable_providers(providers.clone(), "active", false),
+        providers
+    );
+}

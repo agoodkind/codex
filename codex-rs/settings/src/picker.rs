@@ -117,3 +117,39 @@ impl Providers<'_> {
         }
     }
 }
+
+pub fn selectable_providers(
+    mut providers: Vec<PickerProvider>,
+    active: &str,
+    replace_missing: bool,
+) -> Vec<PickerProvider> {
+    if replace_missing {
+        providers.retain(|entry| entry.id != active);
+    } else if !providers.iter().any(|entry| entry.id == active) || providers.len() < 2 {
+        providers.clear();
+    }
+    providers
+}
+
+pub enum Discovery {
+    Models,
+    Empty,
+    Failed,
+}
+
+impl Discovery {
+    pub fn from_result<Model>(
+        result: &Result<Vec<Model>, String>,
+        visible: impl Fn(&Model) -> bool,
+    ) -> Self {
+        match result {
+            Ok(models) if models.iter().any(visible) => Self::Models,
+            Ok(_) => Self::Empty,
+            Err(_) => Self::Failed,
+        }
+    }
+
+    pub fn wait_for_providers(self, loading: bool, providers_pending: bool) -> bool {
+        loading && providers_pending && !matches!(self, Self::Models)
+    }
+}

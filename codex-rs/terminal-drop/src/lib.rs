@@ -6,10 +6,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use std::io;
-use std::path::PathBuf;
-use url::Url;
 
+mod files;
 pub mod framing;
+pub use files::FileBudget;
+pub use files::local_files;
 
 #[cfg(test)]
 mod tests;
@@ -292,47 +293,6 @@ impl<S: Storage> Transfer<S> {
             .checked_sub(decoded.len() as u64)
             .context("drop exceeds the input size limit")?;
         self.storage.append(&decoded)?;
-        Ok(())
-    }
-}
-
-pub fn local_files(list: &str) -> impl Iterator<Item = anyhow::Result<PathBuf>> + '_ {
-    list.lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            let url = Url::parse(line)?;
-            ensure!(
-                url.scheme() == "file" && url.host().is_none(),
-                "expected a local file URL"
-            );
-            url.to_file_path()
-                .map_err(|()| anyhow::anyhow!("expected a local file URL"))
-        })
-}
-
-/// The larger of the original file and its staged copy counts against the input limit.
-pub struct FileBudget {
-    remaining: u64,
-}
-
-impl FileBudget {
-    pub fn new(limit: u64) -> Self {
-        Self { remaining: limit }
-    }
-
-    pub fn check(&self, original: u64) -> anyhow::Result<()> {
-        ensure!(
-            original <= self.remaining,
-            "images exceed the 1 GiB input limit"
-        );
-        Ok(())
-    }
-
-    pub fn record(&mut self, original: u64, staged: u64) -> anyhow::Result<()> {
-        self.remaining = self
-            .remaining
-            .checked_sub(original.max(staged))
-            .context("images exceed the 1 GiB input limit")?;
         Ok(())
     }
 }

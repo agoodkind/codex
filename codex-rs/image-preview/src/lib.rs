@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod controls;
+mod draft_navigation;
 mod sizing;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,8 @@ mod viewer;
 pub use controls::Corners;
 pub use controls::Lightbox;
 pub use controls::TRASH;
+pub use draft_navigation::DraftNavigation;
+pub use draft_navigation::draft_navigation;
 pub use sizing::Layout;
 pub use sizing::PreviewRows;
 pub use sizing::Surface;

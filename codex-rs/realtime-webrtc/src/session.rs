@@ -78,6 +78,13 @@ impl std::fmt::Debug for StartedRealtimeWebrtcSession {
     }
 }
 
+mod availability;
+mod controls;
+mod failure;
+use availability::package_has_runtime;
+use controls::startup_controls;
+use failure::report_failure;
+
 pub struct RealtimeWebrtcSession;
 
 impl RealtimeWebrtcSession {
@@ -178,19 +185,6 @@ impl RealtimeWebrtcSession {
             .map_err(|_| anyhow::anyhow!("voice startup failed"))??;
         Ok(StartedRealtimeWebrtcSession { offer_sdp, handle })
     }
-}
-
-// Availability is not proof of runtime integrity, device access, or session connectivity.
-fn package_has_runtime(package: &std::path::Path) -> bool {
-    let voice = package.join("codex-resources/voice");
-    let (helper, runtime) = if cfg!(target_os = "macos") {
-        ("bin/codex-voice-host", "lib/libgstreamer-1.0.0.dylib")
-    } else if cfg!(windows) {
-        ("bin/codex-voice-host.exe", "bin/gstreamer-1.0-0.dll")
-    } else {
-        ("bin/codex-voice-host", "lib/libgstreamer-1.0.so.0")
-    };
-    voice.join(helper).is_file() && voice.join(runtime).is_file()
 }
 
 impl RealtimeWebrtcSessionHandle {
@@ -352,55 +346,6 @@ async fn run(
             }
         }
     }
-}
-
-// Keep diagnostics bounded and independent of untyped native, SDP, or device error text.
-fn report_failure<T>(stage: ConnectionError, result: Result<T>) -> Result<T> {
-    result.map_err(|error| {
-        let kind = if error.is::<tokio::time::error::Elapsed>() {
-            "timeout"
-        } else if let Some(error) = error.downcast_ref::<std::io::Error>() {
-            match error.kind() {
-                std::io::ErrorKind::UnexpectedEof
-                | std::io::ErrorKind::BrokenPipe
-                | std::io::ErrorKind::ConnectionReset => "closed",
-                std::io::ErrorKind::InvalidData => "protocol",
-                _ => "io",
-            }
-        } else {
-            "other"
-        };
-        tracing::warn!(?stage, kind, "voice session operation failed");
-        let failure = error
-            .downcast_ref::<ConnectionError>()
-            .copied()
-            .unwrap_or(stage);
-        // Replace the original error instead of retaining a potentially sensitive source chain.
-        anyhow::Error::new(failure)
-    })
-}
-
-// Devices are still disabled. The snapshot and request enqueue share the setters' lock;
-// later setters remain ordered after this request without waiting for its acknowledgement.
-fn startup_controls<T>(
-    commands: &mut mpsc::Receiver<Command>,
-    controls: &Mutex<AudioControls>,
-    dispatch: impl FnOnce(AudioControls) -> Result<T>,
-) -> Result<T> {
-    let controls = controls
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for _ in 0..commands.max_capacity() {
-        match commands.try_recv() {
-            Ok(Command::Controls(_)) => {}
-            Err(mpsc::error::TryRecvError::Empty) => return dispatch(*controls),
-            Ok(Command::Answer(..)) | Err(mpsc::error::TryRecvError::Disconnected) => {
-                anyhow::bail!("voice startup control sequence invalid");
-            }
-        }
-    }
-    anyhow::ensure!(commands.is_empty(), "voice startup controls overloaded");
-    dispatch(*controls)
 }
 
 #[cfg(test)]

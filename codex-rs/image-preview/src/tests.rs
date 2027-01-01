@@ -127,3 +127,29 @@ fn ag_preview_rows_wrap_and_share_the_blank_collapse_target() {
         [(0, blank), (1, blank)]
     );
 }
+
+#[test]
+fn ag_draft_preview_keys_enter_from_the_last_attachment_and_leave_the_last_row() {
+    use crossterm::event::KeyCode;
+
+    let area = ratatui::layout::Rect::new(0, 0, 1, 1);
+    let images = [crate::Hit {
+        owner: None,
+        area,
+        attachment: crate::Attachment::Data("image".into()),
+        action: crate::Action::Toggle,
+        hover: area,
+    }];
+    assert_eq!(
+        crate::draft_navigation(&images, None, KeyCode::Up, true, |_| false),
+        crate::DraftNavigation::Focus(Some(0)),
+    );
+    assert_eq!(
+        crate::draft_navigation(&images, Some(0), KeyCode::Down, true, |_| false),
+        crate::DraftNavigation::Focus(None),
+    );
+    assert_eq!(
+        crate::draft_navigation(&images, Some(0), KeyCode::Enter, true, |_| true),
+        crate::DraftNavigation::Activate(0, crate::Action::External),
+    );
+}

@@ -228,11 +228,9 @@ impl ChatWidget {
     fn apply_model_list(&mut self, result: Result<Vec<ModelPreset>, String>) -> bool {
         let loading = self.bottom_pane.active_view_id() == Some(MODEL_LOADING_VIEW_ID);
         // Another provider may still be usable when the current one fails.
-        if loading
-            && self.fork.provider_picker.waiting_for_providers()
-            && !result
-                .as_ref()
-                .is_ok_and(|models| models.iter().any(|m| m.show_in_picker))
+        let discovery =
+            codex_settings::picker::Discovery::from_result(&result, |model| model.show_in_picker);
+        if discovery.wait_for_providers(loading, self.fork.provider_picker.waiting_for_providers())
         {
             return false;
         }

@@ -1,10 +1,8 @@
 //! [ag] Formatting and byte-budget bounding for daemon-owned chat tool responses.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 use codex_app_server_protocol::AudioReference;
-use codex_app_server_protocol::FunctionCallOutputKind;
 use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::ImageReference;
 use codex_app_server_protocol::PatchChangeKind;
@@ -13,207 +11,28 @@ use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::UserInput;
-use codex_protocol::models::FunctionCallOutputBody;
 use codex_utils_path_uri::EnvironmentPathUri;
 use codex_utils_path_uri::LegacyAppPathString;
 use serde_json::Value;
 use serde_json::json;
 
-use super::NAMESPACE;
+mod budget;
+mod delegation;
+mod pagination;
+use budget::output_summary;
+pub use budget::serialize;
+pub use budget::truncate;
+pub use delegation::delegated_prompt;
+pub(crate) use delegation::envelope;
+use delegation::marked_delegation_text;
+pub(crate) use delegation::parse_delegated_prompt;
+use delegation::parse_delegated_tool_output;
+pub use pagination::page;
 
 pub const DEFAULT_OUTPUT_CHARS: usize = 2_000;
 pub const READ_ITEMS_PER_TURN: u32 = 20;
 pub const MAX_ERROR_CHARS: usize = 248;
 pub const MAX_RESPONSE_BYTES: usize = 8_000;
-
-pub fn serialize(mut value: Value) -> Result<String, String> {
-    let text = value.to_string();
-    if text.len() <= MAX_RESPONSE_BYTES {
-        return Ok(text);
-    }
-
-    value["truncated"] = Value::Bool(true);
-    if let Some(turns) = value.get_mut("turns").and_then(Value::as_array_mut) {
-        for turn in turns {
-            let answer = turn["items"]
-                .as_array()
-                .and_then(|items| items.iter().rfind(|item| item["type"] == "agentMessage"));
-            *turn = json!({
-                "id": turn["id"],
-                "status": turn["status"],
-                "error": turn["error"].as_object().map(|error| json!({"message": error["message"]})),
-                "items": answer.cloned().into_iter().collect::<Vec<_>>(),
-                "truncated": true
-            });
-        }
-        value["thread"] = json!({
-            "id": value["thread"]["id"],
-            "status": value["thread"]["status"]
-        });
-    } else if let Some(polls) = value.get_mut("polls").and_then(Value::as_array_mut) {
-        for poll in polls {
-            *poll = json!({
-                "schemaVersion": poll["schemaVersion"],
-                "thread": poll["thread"],
-                "cursor": poll["cursor"],
-                "changed": poll["changed"],
-                "latestTurn": poll["latestTurn"].as_object().map(|turn| json!({
-                    "id": turn["id"],
-                    "status": turn["status"],
-                    "error": turn.get("error").and_then(Value::as_object).map(|error| json!({"message": error["message"]}))
-                })),
-                "latestAssistantMessage": poll["latestAssistantMessage"],
-                "truncated": true
-            });
-        }
-    } else if let Some(threads) = value.get_mut("threads").and_then(Value::as_array_mut) {
-        for thread in threads {
-            *thread = json!({
-                "id": thread["id"],
-                "kind": thread["kind"],
-                "title": thread["title"],
-                "summary": thread["summary"],
-                "status": thread["status"],
-                "truncated": true
-            });
-        }
-    }
-
-    let text = value.to_string();
-    if text.len() <= MAX_RESPONSE_BYTES {
-        return Ok(text);
-    }
-
-    let mut low = 0;
-    let mut high = MAX_RESPONSE_BYTES;
-    let mut best = None;
-    while low <= high {
-        let limit = low + (high - low) / 2;
-        let mut candidate = value.clone();
-        truncate_content(&mut candidate, limit);
-        let text = candidate.to_string();
-        if text.len() <= MAX_RESPONSE_BYTES {
-            best = Some(text);
-            low = limit + 1;
-        } else if limit == 0 {
-            break;
-        } else {
-            high = limit - 1;
-        }
-    }
-    best.ok_or_else(|| "Task response metadata exceeds the output budget".to_string())
-}
-
-fn truncate_content(value: &mut Value, limit: usize) {
-    match value {
-        Value::Object(object) => {
-            let mut truncated = false;
-            for (key, value) in object.iter_mut() {
-                if matches!(key.as_str(), "text" | "title" | "summary" | "message")
-                    && let Some(text) = value.as_str()
-                    && text.chars().count() > limit
-                {
-                    *value = Value::String(text.chars().take(limit).collect());
-                    truncated = true;
-                } else {
-                    truncate_content(value, limit);
-                }
-            }
-            if truncated {
-                object.insert("truncated".to_string(), Value::Bool(true));
-            }
-        }
-        Value::Array(values) => {
-            for value in values {
-                truncate_content(value, limit);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-}
-
-pub fn delegated_prompt(source_thread_id: &str, prompt: &str) -> String {
-    envelope(source_thread_id, prompt, None)
-}
-
-pub(crate) fn envelope(source_thread_id: &str, prompt: &str, source_chat: Option<&str>) -> String {
-    let escape = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let relation = source_chat
-        .map(|role| format!("  <source_chat>{}</source_chat>\n", escape(role)))
-        .unwrap_or_default();
-    format!(
-        "<codex_delegation>\n  <source_thread_id>{}</source_thread_id>\n{relation}  <input>{}</input>\n</codex_delegation>",
-        escape(source_thread_id),
-        escape(prompt)
-    )
-}
-
-pub(crate) fn parse_delegated_prompt(prompt: &str) -> Option<(String, String)> {
-    let delegation = prompt.strip_prefix("<codex_delegation>\n  <source_thread_id>")?;
-    let (source, fields) = delegation.split_once("</source_thread_id>\n  ")?;
-    let (_, input) = codex_protocol::chat_relation::split_source_chat(fields);
-    let delegated = input.strip_prefix("<input>")?;
-    let delegated = delegated.strip_suffix("</input>\n</codex_delegation>")?;
-    let unescape = |value: &str| {
-        value
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&")
-    };
-    Some((unescape(source), unescape(delegated)))
-}
-
-fn parse_delegated_tool_output(item: &ThreadItemPayload) -> Option<(String, String)> {
-    let ThreadItemPayload::FunctionCallOutput {
-        name,
-        namespace,
-        output,
-        kind,
-        ..
-    } = item
-    else {
-        return None;
-    };
-    if !matches!(
-        namespace.as_deref(),
-        Some(NAMESPACE | "codex_tui" | "codex_app")
-    ) || !matches!(name.as_str(), "create_thread" | "send_message_to_thread")
-    {
-        return None;
-    }
-    match (kind, output) {
-        (Some(FunctionCallOutputKind::Delegation), FunctionCallOutputBody::Text(text)) => {
-            parse_delegated_prompt(text)
-        }
-        (None, _) => parse_delegated_prompt(output.to_text().as_deref()?),
-        (Some(FunctionCallOutputKind::Delegation), FunctionCallOutputBody::ContentItems(_))
-        | (Some(FunctionCallOutputKind::Automation | FunctionCallOutputKind::ToolResult), _) => {
-            None
-        }
-    }
-}
-
-fn marked_delegation_text(
-    item: &ThreadItemPayload,
-    display_input: fn(&str) -> Option<String>,
-) -> Option<Cow<'_, str>> {
-    let ThreadItemPayload::FunctionCallOutput {
-        kind: Some(FunctionCallOutputKind::Delegation),
-        output: FunctionCallOutputBody::Text(text),
-        ..
-    } = item
-    else {
-        return None;
-    };
-    let prompt = display_input(text)
-        .map(Cow::Owned)
-        .unwrap_or(Cow::Borrowed(text.as_str()));
-    (!prompt.trim().is_empty()).then_some(prompt)
-}
 
 fn thread_summary(thread: &Thread) -> Value {
     json!({
@@ -549,29 +368,6 @@ fn summarize_turn(
     })
 }
 
-fn output_summary(text: &str, limit: usize) -> Value {
-    let original_chars = text.chars().count();
-    if original_chars <= limit {
-        json!({"text": text, "truncated": false})
-    } else {
-        json!({
-            "text": text.chars().take(limit).collect::<String>(),
-            "truncated": true,
-            "originalChars": original_chars
-        })
-    }
-}
-
-pub fn truncate(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    if limit == 0 {
-        return String::new();
-    }
-    format!("{}…", text.chars().take(limit - 1).collect::<String>())
-}
-
 pub fn list(threads: &[Thread], archived: bool, next_cursor: Option<String>) -> Value {
     let threads = threads.iter().map(thread_summary).collect::<Vec<_>>();
     let navigation_hint = "Link to a returned thread in Markdown as [title](codex://threads/<id>); clicking opens it in the TUI.";
@@ -591,32 +387,6 @@ pub fn list(threads: &[Thread], archived: bool, next_cursor: Option<String>) -> 
         "unavailableHosts": [],
         "unavailableSources": []
     })
-}
-
-pub fn page(
-    history: &[Turn],
-    cursor: Option<&str>,
-    turn_limit: u32,
-) -> Result<(Vec<Turn>, Option<String>), String> {
-    let end = match cursor {
-        Some(cursor) => history
-            .iter()
-            .position(|turn| turn.id == cursor)
-            .ok_or_else(|| format!("Unknown cursor: {cursor}"))?,
-        None => history.len(),
-    };
-    let turns: Vec<_> = history[..end]
-        .iter()
-        .rev()
-        .take(turn_limit as usize)
-        .cloned()
-        .collect();
-    let next_cursor = if end > turns.len() {
-        turns.last().map(|turn| turn.id.clone())
-    } else {
-        None
-    };
-    Ok((turns, next_cursor))
 }
 
 pub fn read(

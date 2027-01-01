@@ -74,11 +74,8 @@ impl AppServerSession {
                         });
                     }
                 }
-                if replace_missing {
-                    labels.retain(|entry| entry.id != active);
-                } else if !labels.iter().any(|entry| entry.id == active) || labels.len() < 2 {
-                    labels.clear();
-                }
+                labels =
+                    codex_settings::picker::selectable_providers(labels, &active, replace_missing);
             }
             let others = labels
                 .iter()
