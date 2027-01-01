@@ -3,6 +3,16 @@
 use super::*;
 
 impl ChatWidget {
+    pub(in crate::chatwidget) fn shows_goal_status(
+        &self,
+        mode: Option<CollaborationModeIndicator>,
+    ) -> bool {
+        mode.is_none()
+            || (matches!(mode, Some(CollaborationModeIndicator::Delegation(_)))
+                && self.config.features.enabled(Feature::Goals)
+                && self.current_goal_status.is_some())
+    }
+
     pub(in crate::chatwidget) fn apply_provider_reasoning(&self, mask: &mut CollaborationModeMask) {
         let Some(mode) = mask.mode else { return };
         if mode != ModeKind::Plan && self.active_mode_kind() != ModeKind::Plan {

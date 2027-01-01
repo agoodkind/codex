@@ -303,7 +303,9 @@ impl ChatComposer {
                 .into_iter()
                 .flatten(),
             );
-        } else {
+        }
+        // [ag] A coordinator can pursue a goal while Delegation is active.
+        if self.footer.goal_status_indicator.is_some() {
             hints.has_persistent_indicator = self.footer.has_persistent_indicator();
             hints.add(
                 Goal,

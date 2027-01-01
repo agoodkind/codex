@@ -612,12 +612,12 @@ pub(crate) fn status_line_right_indicator_line(
     ide_context_active: bool,
     show_cycle_hint: bool,
 ) -> Option<Line<'static>> {
-    let primary_indicator = mode_indicator_line(collaboration_mode_indicator, show_cycle_hint)
-        .or_else(|| goal_status_indicator_line(goal_status_indicator));
+    let primary_indicator = mode_indicator_line(collaboration_mode_indicator, show_cycle_hint);
+    let goal_indicator = goal_status_indicator_line(goal_status_indicator);
     let ide_context_indicator = ide_context_active.then(|| Line::from(vec!["IDE context".cyan()]));
     let mut line: Option<Line<'static>> = None;
 
-    for indicator in [primary_indicator, ide_context_indicator]
+    for indicator in [primary_indicator, goal_indicator, ide_context_indicator]
         .into_iter()
         .flatten()
     {
