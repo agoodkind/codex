@@ -1,5 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  isDirectChild,
+  matchesCheckpoint,
+  sameContents,
+  sameIgnoringCase,
+  type NameSemantics,
+  type Snapshot,
+} from "./fileCheckpointPolicy";
 
 import type { FileUpdateChange } from "./items";
 import type { RunResult } from "./thread";
@@ -15,15 +23,6 @@ export type FileCheckpoint = {
   /** Recheck each file and restore only those that still match the completed turn. */
   restore(): { restored: string[]; conflicts: string[] };
 };
-
-type Snapshot = {
-  spelling: string;
-  bytes: Buffer;
-  mode: number;
-  version: string;
-} | null;
-
-type NameSemantics = { ignoresCase: boolean; normalizes: boolean };
 
 // Learn from selected, single-link files in this directory. Temporary files
 // and deletions may have no surviving identity to query after the turn.
@@ -55,11 +54,6 @@ function observeName(file: string, stat: fs.BigIntStats, names: NameSemantics) {
   names.normalizes ||= isAlias(name.normalize("NFD")) || isAlias(name.normalize("NFC"));
 }
 
-// Use Unicode simple case folding so a single letter cannot expand into two.
-function sameIgnoringCase(a: string, b: string) {
-  return new RegExp("^" + a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "iu").test(b);
-}
-
 function version(stat: fs.BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.ctimeNs}`;
 }
@@ -70,16 +64,6 @@ function directoryId(directory: string): string {
     throw new Error("Checkpoint paths must be inside existing, non-symlink directories");
   }
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
-}
-
-function isDirectChild(name: string) {
-  return !(
-    !name ||
-    name === "." ||
-    name === ".." ||
-    /[\\/:]/.test(name) ||
-    (process.platform === "win32" && /[. ]$|^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name))
-  );
 }
 
 // Node does not expose portable directory-relative filesystem operations.
@@ -226,12 +210,6 @@ function indexFiles(root: string, selected: Entry[], checkRoot: () => void, name
     const id = identify(name);
     return id ? current.get(id) : missing.find((entry) => entry.matchesMissing(name));
   };
-}
-
-function sameContents(a: Snapshot, b: Snapshot): boolean {
-  return a && b
-    ? a.spelling === b.spelling && a.mode === b.mode && a.bytes.equals(b.bytes)
-    : a === b;
 }
 
 function replaceBytes(fd: number, bytes: Buffer) {
@@ -404,10 +382,7 @@ export async function runWithFileCheckpoint(
 
     function matches(saved: Snapshot, listing: Listing): boolean {
       if (unsafeToRestore) return false;
-      const current = inspect(listing);
-      return (
-        current !== undefined && current?.version === saved?.version && sameContents(current, saved)
-      );
+      return matchesCheckpoint(inspect(listing), saved);
     }
 
     pending.set(name, {

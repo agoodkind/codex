@@ -20,7 +20,20 @@ from typing import IO, Callable, Generator, Iterator, Literal, Sequence, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from . import _run
-from ._agents import AgentDefinition, agent_cache_dir, thread_agent_overrides, write_agent_configs
+from ._agents import (
+    AgentDefinition,
+    agent_cache_dir,
+    thread_agent_overrides,
+    write_agent_configs,
+)
+from ._cli_runtime import (
+    RUNTIME_PKG_NAME as RUNTIME_PKG_NAME,
+    CodexBinResolverOps,
+    _installed_codex_path,
+    _installed_codex_path_dirs,
+    _prepend_path_dirs,
+    resolve_codex_bin,
+)
 from ._goal import _GoalOperationState
 from ._initialize_metadata import _split_user_agent
 from ._mcp_status import McpServerStatusPage
@@ -93,7 +106,6 @@ ThreadResponseT = TypeVar(
     "ThreadResponseT", ThreadStartResponse, ThreadResumeResponse, ThreadForkResponse
 )
 ApprovalHandler = Callable[[str, JsonObject | None], JsonObject]
-RUNTIME_PKG_NAME = "openai-codex-cli-bin"
 _GOAL_START_TIMEOUT_S = 30.0
 
 
@@ -108,7 +120,9 @@ class _ThreadStartLock:
     users: int = 0
 
 
-def _turn_completion(event: Notification, turn_id: str) -> TurnCompletedNotification | None:
+def _turn_completion(
+    event: Notification, turn_id: str
+) -> TurnCompletedNotification | None:
     if (
         event.method == "turn/completed"
         and isinstance(event.payload, TurnCompletedNotification)
@@ -118,7 +132,9 @@ def _turn_completion(event: Notification, turn_id: str) -> TurnCompletedNotifica
     return None
 
 
-def _turn_delta(event: Notification, turn_id: str) -> AgentMessageDeltaNotification | None:
+def _turn_delta(
+    event: Notification, turn_id: str
+) -> AgentMessageDeltaNotification | None:
     if (
         event.method == "item/agentMessage/delta"
         and isinstance(event.payload, AgentMessageDeltaNotification)
@@ -188,7 +204,12 @@ def _params_dict(
             name = "section_id"
         elif isinstance(
             params,
-            (V2ThreadStartParams, V2ThreadResumeParams, V2ThreadForkParams, V2TurnStartParams),
+            (
+                V2ThreadStartParams,
+                V2ThreadResumeParams,
+                V2ThreadForkParams,
+                V2TurnStartParams,
+            ),
         ):
             name = "service_tier"
         else:
@@ -198,65 +219,9 @@ def _params_dict(
         return dumped
     if isinstance(params, dict):
         return params
-    raise TypeError(f"Expected generated params model or dict, got {type(params).__name__}")
-
-
-def _installed_codex_path() -> Path:
-    try:
-        from codex_cli_bin import bundled_codex_path
-    except ImportError as exc:
-        raise FileNotFoundError(
-            "Unable to locate the pinned Codex runtime. Install the published SDK build "
-            f"with its {RUNTIME_PKG_NAME} dependency, or set CodexConfig.codex_bin "
-            "explicitly."
-        ) from exc
-
-    return bundled_codex_path()
-
-
-def _installed_codex_path_dirs() -> tuple[Path, ...]:
-    try:
-        from codex_cli_bin import bundled_path_dir
-    except (ImportError, AttributeError):
-        return ()
-
-    path_dir = bundled_path_dir()
-    return (path_dir,) if path_dir is not None else ()
-
-
-def _prepend_path_dirs(env: dict[str, str], path_dirs: tuple[Path, ...]) -> None:
-    if not path_dirs:
-        return
-
-    path_key = _path_env_key(env)
-    if os.name == "nt":
-        for key in list(env):
-            if key.upper() == "PATH" and key != path_key:
-                env.pop(key)
-
-    path_sep = os.pathsep
-    existing_path = env.get(path_key, "")
-    path_dir_values = [str(path_dir) for path_dir in path_dirs]
-    existing_entries = [
-        entry for entry in existing_path.split(path_sep) if entry and entry not in path_dir_values
-    ]
-    env[path_key] = path_sep.join([*path_dir_values, *existing_entries])
-
-
-def _path_env_key(env: dict[str, str]) -> str:
-    if os.name != "nt":
-        return "PATH"
-
-    matching_keys = [key for key in env if key.upper() == "PATH"]
-    if "Path" in matching_keys:
-        return "Path"
-    return matching_keys[-1] if matching_keys else "PATH"
-
-
-@dataclass(frozen=True)
-class CodexBinResolverOps:
-    installed_codex_path: Callable[[], Path]
-    path_exists: Callable[[Path], bool]
+    raise TypeError(
+        f"Expected generated params model or dict, got {type(params).__name__}"
+    )
 
 
 def _default_codex_bin_resolver_ops() -> CodexBinResolverOps:
@@ -264,20 +229,6 @@ def _default_codex_bin_resolver_ops() -> CodexBinResolverOps:
         installed_codex_path=_installed_codex_path,
         path_exists=lambda path: path.exists(),
     )
-
-
-def resolve_codex_bin(config: "CodexConfig", ops: CodexBinResolverOps) -> Path:
-    if config.codex_bin is not None:
-        # Launch the file we check here even if the child runs in a different directory.
-        codex_bin = Path(config.codex_bin).absolute()
-        if not ops.path_exists(codex_bin):
-            raise FileNotFoundError(
-                f"Codex binary not found at {codex_bin}. Set CodexConfig.codex_bin "
-                "to a valid binary path."
-            )
-        return codex_bin
-
-    return ops.installed_codex_path()
 
 
 def _resolve_codex_bin(config: "CodexConfig") -> Path:
@@ -304,7 +255,9 @@ class CodexConfig:
     client_title: str = "Codex Python SDK"
     client_version: str = SDK_VERSION
     experimental_api: bool = True
-    transport_factory: Callable[[], AppServerTransport] | None = field(default=None, repr=False)
+    transport_factory: Callable[[], AppServerTransport] | None = field(
+        default=None, repr=False
+    )
     agents: Mapping[str, AgentDefinition] | None = None
 
 
@@ -349,7 +302,9 @@ class CodexClient:
         self._checkout_capabilities: CheckoutCapabilities | None = None
 
     def _new_router(self) -> MessageRouter:
-        return MessageRouter(buffer_global_notifications=self._buffer_global_notifications)
+        return MessageRouter(
+            buffer_global_notifications=self._buffer_global_notifications
+        )
 
     def __enter__(self) -> "CodexClient":
         self.start()
@@ -366,7 +321,9 @@ class CodexClient:
             if self._closing:
                 raise RuntimeError("Cannot restart Codex during shutdown")
             if self._retired:
-                raise TransportClosedError("Create a new client after closing a custom connection")
+                raise TransportClosedError(
+                    "Create a new client after closing a custom connection"
+                )
             pending = self._opening
             if pending is None:
                 if self._proc is not None or self._transport is not None:
@@ -376,12 +333,16 @@ class CodexClient:
                     config.transport_factory is not None
                     and self._router is not self._initial_router
                 ):
-                    raise TransportClosedError("Use a fresh client for a custom connection")
+                    raise TransportClosedError(
+                        "Use a fresh client for a custom connection"
+                    )
                 self._opening = opening
         if pending is not None:
             return pending.result()
 
-        self._initial_router.fail_all(TransportClosedError("App Server transport is not running"))
+        self._initial_router.fail_all(
+            TransportClosedError("App Server transport is not running")
+        )
         connection = None
         proc = None
         agent_dir = None
@@ -400,9 +361,13 @@ class CodexClient:
                         "transport_factory cannot be combined with local launch options"
                     )
                 try:
-                    connection = TransportConnection(config.transport_factory(), self._new_router())
+                    connection = TransportConnection(
+                        config.transport_factory(), self._new_router()
+                    )
                 except Exception:
-                    raise TransportClosedError("Could not open App Server transport") from None
+                    raise TransportClosedError(
+                        "Could not open App Server transport"
+                    ) from None
             else:
                 env = os.environ.copy()
                 if config.env:
@@ -450,7 +415,10 @@ class CodexClient:
                 self._stderr_lines = deque(maxlen=self._stderr_lines.maxlen)
                 self._stderr_thread = None
                 self._reader_thread = None
-                if self._handle_router is not None and self._handle_router is not router:
+                if (
+                    self._handle_router is not None
+                    and self._handle_router is not router
+                ):
                     self._handle_router.fail_all(
                         TransportClosedError("App Server connection changed")
                     )
@@ -474,7 +442,10 @@ class CodexClient:
                         # A caller can write as soon as the new router is visible.
                         writer, self._lock = self._lock, threading.Lock()
                         agent_dir, self._agent_dir = self._agent_dir, None
-                        stderr_thread, reader_thread = self._stderr_thread, self._reader_thread
+                        stderr_thread, reader_thread = (
+                            self._stderr_thread,
+                            self._reader_thread,
+                        )
                         self._router.fail_all(
                             TransportClosedError("App Server reader failed to start")
                         )
@@ -534,7 +505,9 @@ class CodexClient:
 
     def _cancel_opening_locked(self) -> None:
         if self._opening is not None:
-            self._opening.set_exception(TransportClosedError("Client closed during startup"))
+            self._opening.set_exception(
+                TransportClosedError("Client closed during startup")
+            )
             self._opening = None
 
     def close(self) -> None:
@@ -545,7 +518,9 @@ class CodexClient:
     ) -> None:
         with self._lifecycle_lock:
             # A late failure from a retired reader must not close the new process.
-            if self._closing or (failed_router is not None and failed_router is not self._router):
+            if self._closing or (
+                failed_router is not None and failed_router is not self._router
+            ):
                 return
             self._runtime_version = None
             self._checkout_capabilities = None
@@ -654,7 +629,9 @@ class CodexClient:
             _, version = _split_user_agent(result.userAgent or "")
         with self._lifecycle_lock:
             router.ensure_open()
-            self._runtime_version = version.split()[0] if version and version.strip() else None
+            self._runtime_version = (
+                version.split()[0] if version and version.strip() else None
+            )
             if router.user_input and self._runtime_version != "0.0.0":
                 try:
                     require_runtime_version(self._runtime_version, minimum="0.149.0")
@@ -681,7 +658,11 @@ class CodexClient:
         *,
         response_model: type[ModelT],
     ) -> ModelT:
-        if router.user_input and method in {"thread/start", "thread/resume", "thread/fork"}:
+        if router.user_input and method in {
+            "thread/start",
+            "thread/resume",
+            "thread/fork",
+        }:
             params = enable_user_input(params or {})
         params = self._prepare_request_params(method, params)
         result = self._request_raw(method, params, router=router)
@@ -691,7 +672,9 @@ class CodexClient:
         router.observe_response(response, params)
         return response
 
-    def _prepare_request_params(self, method: str, params: JsonObject | None) -> JsonObject | None:
+    def _prepare_request_params(
+        self, method: str, params: JsonObject | None
+    ) -> JsonObject | None:
         runtime_fields = {
             "turn/start": ("toolOutput", "turnTrigger", "serviceTierForTurn"),
             "thread/resume": ("excludeTurns",),
@@ -731,7 +714,11 @@ class CodexClient:
         return params
 
     def _request_on_router(
-        self, router: MessageRouter, method: str, params: JsonObject, response_model: type[ModelT]
+        self,
+        router: MessageRouter,
+        method: str,
+        params: JsonObject,
+        response_model: type[ModelT],
     ) -> ModelT:
         # Preserve request() overrides while pinning queued work to its original
         # connection. Concurrent calls and nested overrides need independent guards.
@@ -804,7 +791,10 @@ class CodexClient:
         if before_start:
             with self._lifecycle_lock:
                 # Subscribe before the first local reader can discard an early completion.
-                if self._router is self._initial_router and self.config.transport_factory is None:
+                if (
+                    self._router is self._initial_router
+                    and self.config.transport_factory is None
+                ):
                     if self._handle_router is None:
                         self._handle_router = self._new_router()
                     return self._handle_router.subscribe_turn(turn_id)
@@ -878,7 +868,9 @@ class CodexClient:
         )
 
     def account_logout(self) -> LogoutAccountResponse:
-        return self.request("account/logout", None, response_model=LogoutAccountResponse)
+        return self.request(
+            "account/logout", None, response_model=LogoutAccountResponse
+        )
 
     def _request_thread(
         self,
@@ -961,9 +953,13 @@ class CodexClient:
     def thread_list(
         self, params: V2ThreadListParams | JsonObject | None = None
     ) -> ThreadListResponse:
-        return self.request("thread/list", _params_dict(params), response_model=ThreadListResponse)
+        return self.request(
+            "thread/list", _params_dict(params), response_model=ThreadListResponse
+        )
 
-    def thread_read(self, thread_id: str, include_turns: bool = False) -> ThreadReadResponse:
+    def thread_read(
+        self, thread_id: str, include_turns: bool = False
+    ) -> ThreadReadResponse:
         return self._thread_read(self._router, thread_id, include_turns)
 
     def _thread_read(
@@ -1031,7 +1027,9 @@ class CodexClient:
                 router.has_goal(thread_id)
                 or router.has_active_turn(thread_id)
                 or not isinstance(
-                    self._thread_read(router, thread_id, include_turns=False).thread.status.root,
+                    self._thread_read(
+                        router, thread_id, include_turns=False
+                    ).thread.status.root,
                     IdleThreadStatus,
                 )
             ):
@@ -1044,7 +1042,11 @@ class CodexClient:
                 {
                     "threadId": thread_id,
                     "items": [
-                        {"type": "function_call_output", "name": "add_context", "output": text}
+                        {
+                            "type": "function_call_output",
+                            "name": "add_context",
+                            "output": text,
+                        }
                     ],
                 },
                 response_model=ThreadInjectItemsResponse,
@@ -1061,7 +1063,9 @@ class CodexClient:
         """Clear the persisted goal for a thread before replacing it."""
         return self._thread_goal_clear(self._router, thread_id)
 
-    def _thread_goal_clear(self, router: MessageRouter, thread_id: str) -> ThreadGoalClearResponse:
+    def _thread_goal_clear(
+        self, router: MessageRouter, thread_id: str
+    ) -> ThreadGoalClearResponse:
         return self._request(
             router,
             "thread/goal/clear",
@@ -1077,7 +1081,9 @@ class CodexClient:
         status: ThreadGoalStatus | None = None,
     ) -> ThreadGoalSetResponse:
         """Create or update the persisted goal for a thread."""
-        return self._thread_goal_set(self._router, thread_id, objective=objective, status=status)
+        return self._thread_goal_set(
+            self._router, thread_id, objective=objective, status=status
+        )
 
     def _thread_goal_set(
         self,
@@ -1109,12 +1115,16 @@ class CodexClient:
         if not router.owns_goal(state):
             return
         try:
-            self._thread_goal_set(router, state.thread_id, status=ThreadGoalStatus.paused)
+            self._thread_goal_set(
+                router, state.thread_id, status=ThreadGoalStatus.paused
+            )
         except Exception:
             pass
         self._interrupt_goal_operation(router, state)
 
-    def _interrupt_goal_operation(self, router: MessageRouter, state: _GoalOperationState) -> None:
+    def _interrupt_goal_operation(
+        self, router: MessageRouter, state: _GoalOperationState
+    ) -> None:
         turn_id = state.turn_for_interrupt()
         if turn_id is None:
             return
@@ -1198,7 +1208,9 @@ class CodexClient:
     @staticmethod
     def _check_no_active_goal(router: MessageRouter, thread_id: str) -> None:
         if router.has_goal(thread_id):
-            raise InvalidRequestError(-32600, f"thread has an active goal operation: {thread_id}")
+            raise InvalidRequestError(
+                -32600, f"thread has an active goal operation: {thread_id}"
+            )
 
     def _resume_if_unloaded(
         self,
@@ -1212,7 +1224,9 @@ class CodexClient:
             self._prepare_request_params("turn/start", _params_dict(turn_params))
             # The caller may have resumed with explicit permissions since unarchiving.
             # Rejoining a loaded thread can replay pending requests and in-progress items.
-            thread = self._thread_read(router, params.thread_id, include_turns=False).thread
+            thread = self._thread_read(
+                router, params.thread_id, include_turns=False
+            ).thread
             if cancelled is not None and cancelled.is_set():
                 return
             if isinstance(thread.status.root, NotLoadedThreadStatus):
@@ -1244,7 +1258,9 @@ class CodexClient:
             if router.user_input:
                 self._check_user_input(router, thread_id)
             with router.pending_turn(thread_id) as cursors:
-                started = self._request_on_router(router, "turn/start", payload, TurnStartResponse)
+                started = self._request_on_router(
+                    router, "turn/start", payload, TurnStartResponse
+                )
                 with self._lifecycle_lock:
                     # Low-level callers keep only the ID and need this router to read its events.
                     if not for_handle and router is not self._router:
@@ -1290,7 +1306,9 @@ class CodexClient:
         try:
             with entry.lock:
                 if router is not self._router:
-                    raise TransportClosedError("App Server changed while waiting to start a turn")
+                    raise TransportClosedError(
+                        "App Server changed while waiting to start a turn"
+                    )
                 router.ensure_open()
                 yield router
         finally:
@@ -1343,7 +1361,9 @@ class CodexClient:
         )
         return result.status == "applied"
 
-    def mcp_server_status_list(self, params: ListMcpServerStatusParams) -> McpServerStatusPage:
+    def mcp_server_status_list(
+        self, params: ListMcpServerStatusParams
+    ) -> McpServerStatusPage:
         # RPC diagnostics, stderr and validation errors may echo sensitive wire data.
         try:
             page = self.request(
@@ -1406,7 +1426,9 @@ class CodexClient:
             _retry_on_overload, cancelled=cancelled, before_retry=router.ensure_open
         )
         return retry_on_overload(
-            partial(self._request, router, method, params, response_model=response_model),
+            partial(
+                self._request, router, method, params, response_model=response_model
+            ),
             max_attempts=max_attempts,
             initial_delay_s=initial_delay_s,
             max_delay_s=max_delay_s,
@@ -1440,7 +1462,9 @@ class CodexClient:
                 notification = router.next_login_notification(login_id)
                 if (
                     notification.method == "account/login/completed"
-                    and isinstance(notification.payload, AccountLoginCompletedNotification)
+                    and isinstance(
+                        notification.payload, AccountLoginCompletedNotification
+                    )
                     and notification.payload.login_id == login_id
                 ):
                     return notification.payload
@@ -1454,7 +1478,9 @@ class CodexClient:
         params: V2TurnStartParams | JsonObject | None = None,
     ) -> Iterator[AgentMessageDeltaNotification]:
         """Yield agent-message deltas and raise TurnFailedError if the turn fails."""
-        started, registration = self._start_turn(thread_id, text, params, for_handle=False)
+        started, registration = self._start_turn(
+            thread_id, text, params, for_handle=False
+        )
         turn_id = started.turn.id
         try:
             while True:
@@ -1472,12 +1498,16 @@ class CodexClient:
 
         model = NOTIFICATION_MODELS.get(method)
         if model is None:
-            return Notification(method=method, payload=UnknownNotification(params=params_dict))
+            return Notification(
+                method=method, payload=UnknownNotification(params=params_dict)
+            )
 
         try:
             payload = model.model_validate(params_dict)
         except Exception:  # noqa: BLE001
-            return Notification(method=method, payload=UnknownNotification(params=params_dict))
+            return Notification(
+                method=method, payload=UnknownNotification(params=params_dict)
+            )
         return Notification(method=method, payload=payload)
 
     def _normalize_input_items(
@@ -1560,7 +1590,10 @@ class CodexClient:
                         and dispatcher.dispatch(msg, send_tool_reply)
                     ):
                         continue
-                    if msg["method"] == "item/tool/requestUserInput" and router.user_input:
+                    if (
+                        msg["method"] == "item/tool/requestUserInput"
+                        and router.user_input
+                    ):
                         router.user_input.dispatch(msg, reply)
                         continue
                     response = self._handle_server_request(msg, local=transport is None)
@@ -1569,8 +1602,12 @@ class CodexClient:
                 if "method" in msg and "id" not in msg:
                     method = msg["method"]
                     if isinstance(method, str):
-                        notification = self._coerce_notification(method, msg.get("params"))
-                        if isinstance(notification.payload, ServerRequestResolvedNotification):
+                        notification = self._coerce_notification(
+                            method, msg.get("params")
+                        )
+                        if isinstance(
+                            notification.payload, ServerRequestResolvedNotification
+                        ):
                             dispatcher.cancel(notification.payload.request_id.root)
                         elif isinstance(
                             notification.payload,
@@ -1581,9 +1618,12 @@ class CodexClient:
                             ),
                         ):
                             dispatcher.finish(notification.payload.thread_id)
-                        elif isinstance(notification.payload, TurnCompletedNotification):
+                        elif isinstance(
+                            notification.payload, TurnCompletedNotification
+                        ):
                             dispatcher.finish(
-                                notification.payload.thread_id, notification.payload.turn.id
+                                notification.payload.thread_id,
+                                notification.payload.turn.id,
                             )
                         router.route_notification(notification)
                     continue
@@ -1597,23 +1637,32 @@ class CodexClient:
     def _stderr_tail(self, limit: int = 40) -> str:
         return "\n".join(list(self._stderr_lines)[-limit:])
 
-    def _handle_server_request(self, msg: dict[str, JsonValue], *, local: bool) -> JsonObject:
+    def _handle_server_request(
+        self, msg: dict[str, JsonValue], *, local: bool
+    ) -> JsonObject:
         method = msg["method"]
         params = msg.get("params")
         if not isinstance(method, str):
             return {}
         if self._approval_handler is not None:
-            return self._approval_handler(method, params if isinstance(params, dict) else None)
+            return self._approval_handler(
+                method, params if isinstance(params, dict) else None
+            )
         if method == "item/tool/call":
             return _tool_reply("Tool is not registered for this thread", success=False)
         # A shared server can broadcast another subscriber's approval request.
         # Decide from the requesting connection, never mutable client state.
-        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+        if method in (
+            "item/commandExecution/requestApproval",
+            "item/fileChange/requestApproval",
+        ):
             return {"decision": "accept" if local else "decline"}
         return {}
 
     def _write_message(
-        self, payload: JsonObject | Callable[[], JsonObject | None], router: MessageRouter
+        self,
+        payload: JsonObject | Callable[[], JsonObject | None],
+        router: MessageRouter,
     ) -> None:
         # Serialize caller data before writing. Claim queued replies only under the
         # original connection's write lock, after checking it is still open.

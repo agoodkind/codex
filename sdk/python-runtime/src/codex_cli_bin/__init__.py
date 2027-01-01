@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 import os
 from pathlib import Path
+
+from ._layout import executable_path
 
 PACKAGE_NAME = "openai-codex-cli-bin"
 PACKAGE_METADATA_FILENAME = "codex-package.json"
@@ -16,8 +20,7 @@ def bundled_package_dir() -> Path:
 
 
 def bundled_codex_path() -> Path:
-    exe = "codex.exe" if os.name == "nt" else "codex"
-    path = bundled_package_dir() / "bin" / exe
+    path = executable_path(bundled_package_dir(), windows=os.name == "nt")
     if not path.is_file():
         raise FileNotFoundError(
             f"{PACKAGE_NAME} is installed but missing its packaged codex binary at {path}"

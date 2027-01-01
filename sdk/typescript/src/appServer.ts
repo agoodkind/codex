@@ -1,3 +1,4 @@
+import { startupRequests } from "./appServerCorrelation";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
@@ -193,10 +194,7 @@ function appServerRequests(
   finished: () => boolean,
   fail: (error: unknown) => void,
 ) {
-  // Startup requests are sequential. The server can interleave its own requests at any time.
-  let pending:
-    | { id: string; resolve: (value: unknown) => void; reject: (err: Error) => void }
-    | undefined;
+  const { request, resolve, reject } = startupRequests(finished, send);
 
   function encode(message: unknown) {
     try {
@@ -211,27 +209,6 @@ function appServerRequests(
     if (finished()) return;
     const line = encode(message);
     if (line) connection.child.stdin.write(line);
-  }
-
-  function request(id: string, params: unknown): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      if (finished()) throw new Error("App Server closed during initialization");
-      pending = { id, resolve, reject };
-      send({ method: id, id, params });
-    });
-  }
-
-  function resolve(message: Extract<Message, { result: unknown }>) {
-    if (!pending || message.id !== pending.id) return false;
-    pending.resolve(message.result);
-    pending = undefined;
-    return true;
-  }
-
-  function reject(error?: Error) {
-    // Use the local request ID. Server diagnostics can include sensitive config.
-    pending?.reject(error ?? new Error(`App Server request failed: ${pending.id}`));
-    pending = undefined;
   }
 
   async function initialize() {

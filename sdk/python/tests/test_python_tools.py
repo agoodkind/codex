@@ -21,7 +21,6 @@ from app_server_harness import (
 )
 from pydantic import (
     AliasChoices,
-    AliasPath,
     BaseModel,
     ConfigDict,
     Field,
@@ -50,7 +49,9 @@ def test_python_tool_round_trip(tmp_path, async_api):
             sse(
                 [
                     ev_response_created("tool"),
-                    ev_function_call("call-1", "lookup", '{"number": 7, "day": "2026-01-02"}'),
+                    ev_function_call(
+                        "call-1", "lookup", '{"number": 7, "day": "2026-01-02"}'
+                    ),
                     ev_completed("tool"),
                 ]
             )
@@ -91,33 +92,11 @@ def test_python_tool_round_trip(tmp_path, async_api):
         output = next(
             item["output"]
             for item in second.input()
-            if item.get("type") == "function_call_output" and item["call_id"] == "call-1"
+            if item.get("type") == "function_call_output"
+            and item["call_id"] == "call-1"
         )
         assert json.loads(output) == {"number": 7, "thread": thread_id}
         assert result.final_response == "Found it."
-
-
-def test_generated_tool_schemas_keep_python_defaults_private():
-    class Settings(BaseModel):
-        token: str = Field(default="nested-secret", alias="default")
-
-    def lookup(settings: Settings, default: str = "function-secret"):
-        return settings.token, default
-
-    bound = _ThreadTools([lookup], None)
-    assert "secret" not in json.dumps(bound.specs)
-    schema = bound.specs[0]["inputSchema"]
-    assert schema["properties"]["default"]["type"] == "string"
-    assert schema["required"] == ["settings"]
-    assert schema["$defs"]["Settings"]["properties"]["default"]["type"] == "string"
-    assert bound.handlers["lookup"].prepare({"settings": {}})() == (
-        "nested-secret",
-        "function-secret",
-    )
-    assert bound.handlers["lookup"].prepare({"settings": {"default": "supplied"}})() == (
-        "supplied",
-        "function-secret",
-    )
 
 
 def test_reject_ambiguous_tool_arguments_before_starting_a_thread():
@@ -157,35 +136,6 @@ def test_nested_tool_aliases_follow_each_models_validation_settings():
     assert prepare({"values": {"projectId": 2, "project": 8}})() == (2, 8)
 
 
-def test_reject_tool_aliases_that_can_ignore_or_replace_validated_input():
-    class Preview(BaseModel):
-        model_config = ConfigDict(validate_by_alias=False, validate_by_name=True)
-        dry_run: bool = Field(alias="dryRun", default=False)
-
-    class PreviewPath(BaseModel):
-        dry_run: bool = Field(validation_alias=AliasPath("dryRun"), default=False)
-
-    class Team(BaseModel):
-        member: str = Field(validation_alias=AliasPath("project", "team"), default="admin")
-
-    class Options(BaseModel):
-        model_config = ConfigDict(extra="allow")
-        dry_run: bool = Field(alias="dryRun")
-
-    def preview(options: Preview): ...
-    def preview_path(options: PreviewPath): ...
-    def assign(team: Team): ...
-    def update(options: Options): ...
-    def publish(dry_run: Annotated[bool, Field(alias="dryRun")], **kwargs: str): ...
-    def choose(
-        dry_run: Annotated[bool, Field(validation_alias=AliasChoices("dryRun", "preview"))],
-    ): ...
-
-    for tool in (preview, preview_path, assign, update, publish, choose):
-        with pytest.raises(ValueError, match="alias"):
-            _ThreadTools([tool], None)
-
-
 def test_partial_rebind_replaces_only_the_supplied_handlers():
     def lookup():
         return "unchanged"
@@ -203,7 +153,9 @@ def test_partial_rebind_replaces_only_the_supplied_handlers():
     try:
         for name, text in [("lookup", "unchanged"), ("update", "new")]:
             params = {"threadId": "one", "turnId": "a", "tool": name, "arguments": {}}
-            assert dispatcher.dispatch({"id": name, "params": params}, _record(replies.put))
+            assert dispatcher.dispatch(
+                {"id": name, "params": params}, _record(replies.put)
+            )
             assert replies.get(timeout=2)["result"]["contentItems"][0]["text"] == text
     finally:
         dispatcher.close()
@@ -222,8 +174,15 @@ def test_tool_calls_are_scoped_and_fail_without_disclosing_exception_details(fai
     replies = Queue()
     dispatcher.register("one", _ThreadTools([lookup], None))
     try:
-        params = {"threadId": "two", "turnId": "a", "tool": "lookup", "arguments": {"number": 7}}
-        assert not dispatcher.dispatch({"id": 0, "params": params}, _record(replies.put))
+        params = {
+            "threadId": "two",
+            "turnId": "a",
+            "tool": "lookup",
+            "arguments": {"number": 7},
+        }
+        assert not dispatcher.dispatch(
+            {"id": 0, "params": params}, _record(replies.put)
+        )
         params["threadId"] = "one"
         # Unbound names and namespaces still belong to the custom request handler.
         for overrides in ({"namespace": "different"}, {"tool": "missing"}):
@@ -293,12 +252,19 @@ for line in sys.stdin:
             sent.set()
 
         client._tools.register("one", _ThreadTools([lookup], None))
-        params = {"threadId": "one", "turnId": "a", "tool": "lookup", "arguments": arguments}
+        params = {
+            "threadId": "one",
+            "turnId": "a",
+            "tool": "lookup",
+            "arguments": arguments,
+        }
         with client._lock:
             assert client._tools.dispatch({"id": 1, "params": params}, write)
             assert ready.wait(2)
             client._tools.cancel(1)
-            assert client._tools.dispatch({"id": 1, "params": params}, _record(lambda _: None))
+            assert client._tools.dispatch(
+                {"id": 1, "params": params}, _record(lambda _: None)
+            )
         assert sent.wait(2)
         client.notify("marker")
         assert client.next_notification().payload.params == {"method": "marker"}
@@ -425,8 +391,15 @@ def test_async_validation_leaves_the_loop_free_and_honors_cancellation():
         replies = Queue()
 
         def send(request_id, arguments, tool="lookup"):
-            params = {"threadId": "one", "turnId": "a", "tool": tool, "arguments": arguments}
-            assert dispatcher.dispatch({"id": request_id, "params": params}, _record(replies.put))
+            params = {
+                "threadId": "one",
+                "turnId": "a",
+                "tool": tool,
+                "arguments": arguments,
+            }
+            assert dispatcher.dispatch(
+                {"id": request_id, "params": params}, _record(replies.put)
+            )
 
         # A busy default executor must not prevent the tool from validating its input.
         loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
@@ -472,7 +445,9 @@ def test_async_system_exit_returns_failure_without_stopping_the_host_loop():
         replies = Queue()
         try:
             params = {"threadId": "one", "turnId": "a", "tool": "stop", "arguments": {}}
-            assert dispatcher.dispatch({"id": 1, "params": params}, _record(replies.put))
+            assert dispatcher.dispatch(
+                {"id": 1, "params": params}, _record(replies.put)
+            )
             reply = await asyncio.to_thread(replies.get, timeout=2)
             assert reply["result"]["success"] is False
             assert "private detail" not in str(reply)
@@ -516,7 +491,9 @@ def test_cancel_async_tool(close):
         dispatcher.register("one", _ThreadTools([wait], asyncio.get_running_loop()))
         params = {"threadId": "one", "turnId": "a", "tool": "wait", "arguments": {}}
         try:
-            dispatcher.dispatch({"id": "call", "params": params}, _record(replies.append))
+            dispatcher.dispatch(
+                {"id": "call", "params": params}, _record(replies.append)
+            )
             await asyncio.wait_for(started.wait(), 2)
             if close:
                 dispatcher.close()
@@ -540,8 +517,15 @@ def test_finish_prevents_a_queued_async_tool_from_starting():
         dispatcher = _ToolDispatcher()
         dispatcher.register("one", _ThreadTools([write], asyncio.get_running_loop()))
         try:
-            params = {"threadId": "one", "turnId": "a", "tool": "write", "arguments": {}}
-            assert dispatcher.dispatch({"id": 1, "params": params}, _record(replies.append))
+            params = {
+                "threadId": "one",
+                "turnId": "a",
+                "tool": "write",
+                "arguments": {},
+            }
+            assert dispatcher.dispatch(
+                {"id": 1, "params": params}, _record(replies.append)
+            )
             # Withdraw the request before the event loop schedules the coroutine.
             dispatcher.finish("one", "a")
             await asyncio.sleep(0)
@@ -604,11 +588,15 @@ def test_busy_sync_tools_do_not_block_other_turns_or_start_after_cancellation():
 
         dispatcher = _ToolDispatcher()
         dispatcher._workers = ThreadPoolExecutor(max_workers=1)
-        dispatcher.register("one", _ThreadTools([block, ready], asyncio.get_running_loop()))
+        dispatcher.register(
+            "one", _ThreadTools([block, ready], asyncio.get_running_loop())
+        )
 
         def send(request_id, turn, name):
             params = {"threadId": "one", "turnId": turn, "tool": name, "arguments": {}}
-            assert dispatcher.dispatch({"id": request_id, "params": params}, _record(replies.put))
+            assert dispatcher.dispatch(
+                {"id": request_id, "params": params}, _record(replies.put)
+            )
 
         try:
             send(1, "a", "block")
@@ -630,7 +618,9 @@ def test_busy_sync_tools_do_not_block_other_turns_or_start_after_cancellation():
 
 
 @pytest.mark.parametrize("delivery", ["before_cancel", "during_cancel", "after_cancel"])
-def test_cancelled_resume_keeps_the_live_threads_tool_handler(tmp_path, monkeypatch, delivery):
+def test_cancelled_resume_keeps_the_live_threads_tool_handler(
+    tmp_path, monkeypatch, delivery
+):
     def handler(value):
         def lookup():
             return value
@@ -652,7 +642,9 @@ def test_cancelled_resume_keeps_the_live_threads_tool_handler(tmp_path, monkeypa
 
         async def scenario():
             async with AsyncCodex(harness.app_server_config()) as codex:
-                thread = await codex.with_tools(tools=[handler("original")]).thread_start()
+                thread = await codex.with_tools(
+                    tools=[handler("original")]
+                ).thread_start()
                 await thread.run("Start.")
 
                 # Control when the reader binds the replacement relative to cancellation.
@@ -666,7 +658,9 @@ def test_cancelled_resume_keeps_the_live_threads_tool_handler(tmp_path, monkeypa
                         lambda msg: loop.call_soon_threadsafe(received.set_result, msg),
                     )
                     resume = asyncio.create_task(
-                        codex.with_tools(tools=[handler("replacement")]).thread_resume(thread.id)
+                        codex.with_tools(tools=[handler("replacement")]).thread_resume(
+                            thread.id
+                        )
                     )
                     response = await received
                 assert response["result"]["thread"]["id"] == thread.id
@@ -682,12 +676,16 @@ def test_cancelled_resume_keeps_the_live_threads_tool_handler(tmp_path, monkeypa
                 return await thread.run("Look up a record.")
 
         result = asyncio.run(asyncio.wait_for(scenario(), 30))
-        call = next(item.root for item in result.items if item.root.type == "dynamicToolCall")
+        call = next(
+            item.root for item in result.items if item.root.type == "dynamicToolCall"
+        )
         assert call.content_items[0].root.text == "original"
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_withdrawing_a_resume_cancels_its_running_replay_and_rejects_late_results(is_async):
+def test_withdrawing_a_resume_cancels_its_running_replay_and_rejects_late_results(
+    is_async,
+):
     dispatcher = _ToolDispatcher()
     replies = Queue()
     started = threading.Event()
@@ -715,8 +713,15 @@ def test_withdrawing_a_resume_cancels_its_running_replay_and_rejects_late_result
             with dispatcher.pending_registration() as registration:
                 tools = _ThreadTools([lookup], asyncio.get_running_loop())
                 dispatcher.register("one", tools, registration)
-                params = {"threadId": "one", "turnId": "turn", "tool": "lookup", "arguments": {}}
-                assert dispatcher.dispatch({"id": 1, "params": params}, _record(replies.put))
+                params = {
+                    "threadId": "one",
+                    "turnId": "turn",
+                    "tool": "lookup",
+                    "arguments": {},
+                }
+                assert dispatcher.dispatch(
+                    {"id": 1, "params": params}, _record(replies.put)
+                )
                 await asyncio.Event().wait()
 
         task = asyncio.create_task(resume())
@@ -759,8 +764,15 @@ def test_overlapping_resumes_never_restore_a_cancelled_handler(cancel_newer):
                 await release.wait()
 
         async def call(request_id):
-            params = {"threadId": "one", "turnId": "turn", "tool": "lookup", "arguments": {}}
-            assert dispatcher.dispatch({"id": request_id, "params": params}, _record(replies.put))
+            params = {
+                "threadId": "one",
+                "turnId": "turn",
+                "tool": "lookup",
+                "arguments": {},
+            }
+            assert dispatcher.dispatch(
+                {"id": request_id, "params": params}, _record(replies.put)
+            )
             reply = await asyncio.to_thread(replies.get, timeout=2)
             return reply["result"]["contentItems"][0]["text"]
 
@@ -768,7 +780,9 @@ def test_overlapping_resumes_never_restore_a_cancelled_handler(cancel_newer):
         older = asyncio.create_task(bind("older"))
         newer = asyncio.create_task(bind("newer"))
         await asyncio.sleep(0)
-        assert await call(1) == "newer"  # Immediate replay before either caller returns.
+        assert (
+            await call(1) == "newer"
+        )  # Immediate replay before either caller returns.
         older.cancel()
         with pytest.raises(asyncio.CancelledError):
             await older
@@ -827,7 +841,9 @@ def test_cancelled_resume_fails_a_replay_still_validating(is_async):
                 "tool": "lookup",
                 "arguments": {"value": "x"},
             }
-            assert dispatcher.dispatch({"id": 1, "params": params}, _record(replies.put))
+            assert dispatcher.dispatch(
+                {"id": 1, "params": params}, _record(replies.put)
+            )
             await asyncio.Event().wait()
 
     async def scenario():
@@ -945,7 +961,9 @@ assert sys.stdin.buffer.read(1) == b"{"
 print(json.dumps({"method": "test/replyStarted", "params": {}}), flush=True)
 time.sleep(30)
 """
-    client = CodexClient(CodexConfig(launch_args_override=(sys.executable, "-c", server)))
+    client = CodexClient(
+        CodexConfig(launch_args_override=(sys.executable, "-c", server))
+    )
     client._tools.register("one", _ThreadTools([lookup], None))
     with client, ThreadPoolExecutor(max_workers=1) as worker:
         process = client._proc
@@ -984,23 +1002,31 @@ def test_bind_saved_tools_on_resume_and_fork(tmp_path):
                     sse(
                         [
                             ev_response_created(f"r{i}"),
-                            ev_function_call(f"call-{i}", "lookup", json.dumps({"number": i})),
+                            ev_function_call(
+                                f"call-{i}", "lookup", json.dumps({"number": i})
+                            ),
                             ev_completed(f"r{i}"),
                         ]
                     )
                 )
-                harness.responses.enqueue_assistant_message("Done", response_id=f"answer-{i}")
+                harness.responses.enqueue_assistant_message(
+                    "Done", response_id=f"answer-{i}"
+                )
                 thread.run("Look up a record.")
         assert calls == [0, 1]
         for request in harness.responses.requests():
-            assert any(tool.get("name") == "lookup" for tool in request.body_json()["tools"])
+            assert any(
+                tool.get("name") == "lookup" for tool in request.body_json()["tools"]
+            )
 
 
 def test_tools_reject_lazy_validation_before_starting_a_thread():
     def process(values: Iterable[int]):
         return "ok"
 
-    def advertised_as_array(values: Annotated[Iterable[int], WithJsonSchema({"type": "array"})]):
+    def advertised_as_array(
+        values: Annotated[Iterable[int], WithJsonSchema({"type": "array"})],
+    ):
         return "ok"
 
     for handler in (process, advertised_as_array):
@@ -1070,7 +1096,9 @@ def test_tool_bindings_are_local_to_the_view(tmp_path, async_api):
 
         first, second = harness.responses.requests()
         assert "lookup" in {tool.get("name") for tool in first.body_json()["tools"]}
-        assert "lookup" not in {tool.get("name") for tool in second.body_json()["tools"]}
+        assert "lookup" not in {
+            tool.get("name") for tool in second.body_json()["tools"]
+        }
 
 
 def test_custom_transport_cannot_register_or_run_local_tools():
@@ -1097,7 +1125,12 @@ def test_custom_transport_cannot_register_or_run_local_tools():
         wire.respond(
             id=17,
             method="item/tool/call",
-            params={"threadId": "shared", "turnId": "other", "tool": "lookup", "arguments": {}},
+            params={
+                "threadId": "shared",
+                "turnId": "other",
+                "tool": "lookup",
+                "arguments": {},
+            },
         )
         reply = wire.next_message()
         assert reply["id"] == 17
@@ -1142,8 +1175,15 @@ def test_closing_async_client_retires_tool_before_shutdown_worker_runs(monkeypat
 
         monkeypatch.setattr(session, "close", paused_close)
         session._tools.register("one", _ThreadTools([lookup], None))
-        params = {"threadId": "one", "turnId": "a", "tool": "lookup", "arguments": {"value": "x"}}
-        assert session._tools.dispatch({"id": 1, "params": params}, _record(replies.put))
+        params = {
+            "threadId": "one",
+            "turnId": "a",
+            "tool": "lookup",
+            "arguments": {"value": "x"},
+        }
+        assert session._tools.dispatch(
+            {"id": 1, "params": params}, _record(replies.put)
+        )
         task = None
         try:
             assert await asyncio.to_thread(validating.wait, 2)

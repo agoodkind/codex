@@ -7,20 +7,23 @@ import weakref
 from collections import deque
 from concurrent.futures import Future
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Generator, TypeVar, final
 
 from ._goal import _GoalOperationState
+from ._router_state import NotificationQueueItem, _TurnState, decode_response
 from ._user_input import UserInput
 from .costs import CostTracker
-from .errors import CodexError, TransportClosedError, map_jsonrpc_error
+from .errors import TransportClosedError
 from .generated.notification_registry import notification_turn_id
-from .generated.v2_all import AccountLoginCompletedNotification, ServerRequestResolvedNotification
+from .generated.v2_all import (
+    AccountLoginCompletedNotification,
+    ServerRequestResolvedNotification,
+)
 from .models import JsonObject, JsonValue, Notification, UnknownNotification
 
 ResultT = TypeVar("ResultT")
 ResponseWaiter = Callable[[JsonValue | BaseException], None]
-NotificationQueueItem = Notification | BaseException
 
 
 @final
@@ -34,34 +37,14 @@ class LoginCompletion(Future[AccountLoginCompletedNotification | BaseException])
             self.set_result(item.payload)
 
 
-@dataclass
-class _TurnState:
-    id: str
-    thread_id: str | None = None
-    events: dict[int, NotificationQueueItem] = field(default_factory=dict)
-    first_event: int = 0
-    next_event: int = 0
-    subscribers: dict[object, int] = field(default_factory=dict)
-    completed: bool = False
-    input_thread: str | None = None
-    input_loop: asyncio.AbstractEventLoop | None = None
-    wakeup: Future[None] | None = None
-
-    def wake_async_readers(self) -> None:
-        if self.wakeup is not None:
-            wakeup, self.wakeup = self.wakeup, None
-            wakeup.set_result(None)
-
-
 class _TurnSubscription:
     """One consumer's cursor over shared unread events."""
 
     def __init__(self, router: MessageRouter, state: _TurnState, cursor: int) -> None:
         self._router = router
         self._state = state
-        self._cursor = cursor
         self._token = object()
-        state.subscribers[self._token] = self._cursor
+        state.subscribers[self._token] = cursor
         self._closed = False
         self._release = weakref.finalize(
             self, router._release_turn, weakref.ref(router), state, self._token
@@ -76,13 +59,9 @@ class _TurnSubscription:
         """Advance this cursor under the router lock only when an event is ready."""
         if self._closed:
             raise TransportClosedError("Turn subscription closed")
-        if self._cursor == self._state.next_event:
-            if self._state.completed:
-                raise TransportClosedError("Turn is no longer streaming")
+        item = self._state.next_item(self._token)
+        if item is None:
             return None
-        item = self._state.events[self._cursor]
-        self._cursor += 1
-        self._state.subscribers[self._token] = self._cursor
         self._router._prune_turn_events(self._state)
         if isinstance(item, BaseException):
             raise item
@@ -97,7 +76,10 @@ class _TurnSubscription:
     async def next_async(self) -> Notification:
         # Give cancellation and control calls a turn even when events are buffered.
         with self._router._turn_condition:
-            buffered = self._cursor != self._state.next_event
+            buffered = (
+                self._state.subscribers.get(self._token, self._state.next_event)
+                != self._state.next_event
+            )
         if buffered:
             await asyncio.sleep(0)
         while True:
@@ -270,7 +252,9 @@ class MessageRouter:
                 await asyncio.shield(asyncio.wrap_future(ready))
                 with self._lock:
                     try:
-                        return self._next_notification(self._global_notifications, block=False)
+                        return self._next_notification(
+                            self._global_notifications, block=False
+                        )
                     except queue.Empty:
                         # A synchronous reader or another loop got there first.
                         self.ensure_open()
@@ -337,7 +321,10 @@ class MessageRouter:
         """Buffer events from the point a turn/start request is sent."""
         with self._lock:
             self.ensure_open()
-            cursors = {turn_id: state.next_event for turn_id, state in self._turn_states.items()}
+            cursors = {
+                turn_id: state.next_event
+                for turn_id, state in self._turn_states.items()
+            }
             self._pending_turn_requests[thread_id] = None
         try:
             yield cursors
@@ -354,9 +341,14 @@ class MessageRouter:
     ) -> _TurnRegistration:
         """Attach the requesting handle or the single low-level consumer."""
         with self._lock:
-            state = self._turn_states.setdefault(turn_id, _TurnState(turn_id, thread_id))
+            state = self._turn_states.setdefault(
+                turn_id, _TurnState(turn_id, thread_id)
+            )
             state.thread_id = thread_id
-            if not state.completed and (err := self._pending_turn_requests[thread_id]) is not None:
+            if (
+                not state.completed
+                and (err := self._pending_turn_requests[thread_id]) is not None
+            ):
                 state.events[state.next_event] = err
                 state.next_event += 1
                 state.completed = True
@@ -365,7 +357,9 @@ class MessageRouter:
             if not state.completed:
                 self._active_turns[thread_id] = state
             if not for_handle and turn_id in self._turn_notifications:
-                return _TurnRegistration(self._turn_notifications[turn_id], created=False)
+                return _TurnRegistration(
+                    self._turn_notifications[turn_id], created=False
+                )
             subscription = _TurnSubscription(self, state, cursors.get(turn_id, 0))
             if not for_handle:
                 self._turn_notifications[turn_id] = subscription
@@ -382,7 +376,9 @@ class MessageRouter:
 
     @staticmethod
     def _release_turn(
-        router_ref: weakref.ReferenceType[MessageRouter], state: _TurnState, token: object
+        router_ref: weakref.ReferenceType[MessageRouter],
+        state: _TurnState,
+        token: object,
     ) -> None:
         router = router_ref()
         if router is not None:
@@ -397,24 +393,23 @@ class MessageRouter:
                 router._prune_turn_events(state)
 
     def _prune_turn_events(self, state: _TurnState) -> None:
-        if state.thread_id in self._pending_turn_requests or (
-            state.thread_id is None and self._pending_turn_requests
+        if (
+            state.prune(self._pending_turn_requests)
+            and self._turn_states.get(state.id) is state
         ):
-            return
-        consumed = min(state.subscribers.values(), default=state.next_event)
-        while state.first_event < consumed:
-            del state.events[state.first_event]
-            state.first_event += 1
-        if not state.subscribers and self._turn_states.get(state.id) is state:
             # The active turn can outlive the last reader and its event loop.
             state.input_loop = None
             del self._turn_states[state.id]
 
-    def register_turn(self, turn_id: str, *, allow_new: bool = True) -> _TurnRegistration:
+    def register_turn(
+        self, turn_id: str, *, allow_new: bool = True
+    ) -> _TurnRegistration:
         """Create or reuse the default low-level consumer."""
         with self._lock:
             if turn_id in self._turn_notifications:
-                return _TurnRegistration(self._turn_notifications[turn_id], created=False)
+                return _TurnRegistration(
+                    self._turn_notifications[turn_id], created=False
+                )
             if not allow_new:
                 raise TransportClosedError("App Server transport is not running")
             subscription = self.subscribe_turn(turn_id)
@@ -487,7 +482,9 @@ class MessageRouter:
             yield tracker
         finally:
             with self._lock:
-                self._cost_trackers = tuple(t for t in self._cost_trackers if t is not tracker)
+                self._cost_trackers = tuple(
+                    t for t in self._cost_trackers if t is not tracker
+                )
 
     def observe_response(self, response: object, params: JsonObject | None) -> None:
         """Record model information after a successful RPC has been validated."""
@@ -499,26 +496,7 @@ class MessageRouter:
         """Deliver a JSON-RPC response or error to its request waiter."""
 
         # Keep the waiter reachable by fail_all until decoding has succeeded.
-        item: JsonValue | BaseException = msg.get("result")
-        if "error" in msg:
-            err = msg["error"]
-            item = CodexError("Malformed JSON-RPC error response")
-            if isinstance(err, dict):
-                raw_code = err.get("code", -32000)
-                try:
-                    # Never truncate a malformed code into a retryable queue rejection.
-                    if isinstance(raw_code, float) and raw_code.is_integer():
-                        raw_code = int(raw_code)
-                    code = int(raw_code) if isinstance(raw_code, (int, str)) else None
-                except (ValueError, OverflowError):
-                    code = None
-                if code is not None:
-                    try:
-                        item = map_jsonrpc_error(
-                            code, str(err.get("message", "unknown")), err.get("data")
-                        )
-                    except RecursionError:
-                        item = CodexError("JSON-RPC error response nested too deeply")
+        item = decode_response(msg)
         with self._lock:
             waiter = self._response_waiters.pop(str(msg.get("id")), None)
         if waiter is not None:
@@ -534,15 +512,16 @@ class MessageRouter:
                 notification.payload, ServerRequestResolvedNotification
             ):
                 self.user_input.cancel(
-                    notification.payload.thread_id, request_id=notification.payload.request_id.root
+                    notification.payload.thread_id,
+                    request_id=notification.payload.request_id.root,
                 )
             login_id = self._notification_login_id(notification)
             if login_id is not None:
                 login_queue = self._login_notifications.get(login_id)
                 if login_queue is None:
-                    self._pending_login_notifications.setdefault(login_id, deque()).append(
-                        notification
-                    )
+                    self._pending_login_notifications.setdefault(
+                        login_id, deque()
+                    ).append(notification)
                 else:
                     login_queue.put(notification)
                     if isinstance(login_queue, LoginCompletion) and login_queue.done():
@@ -569,7 +548,9 @@ class MessageRouter:
                 self._global_notifications.put(notification)
                 self._wake_global_readers()
                 return
-            state = self._turn_states.setdefault(turn_id, _TurnState(turn_id, thread_id))
+            state = self._turn_states.setdefault(
+                turn_id, _TurnState(turn_id, thread_id)
+            )
             state.thread_id = thread_id or state.thread_id
             state.events[state.next_event] = notification
             state.next_event += 1
