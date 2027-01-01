@@ -30,11 +30,8 @@ from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 from urllib.parse import quote
 
-from releases import (
-    is_valid_release_version,
-    is_valid_stable_release_version,
-    should_update_version,
-)
+from release_publish_policy import ChannelMetadataError, retryable_download, update_channel
+from releases import is_valid_release_version
 
 BUCKET = "releases"
 PREFIX = "codex"
@@ -46,26 +43,6 @@ MAX_DOWNLOAD_ATTEMPTS = 3
 CRC64_RE = re.compile(r"^[A-Za-z0-9+/]{11}=$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 MISSING_OBJECT_RE = re.compile(r"\((?:404|NoSuchKey|NotFound)\)")
-RETRYABLE_STATUSES = {"500", "502", "503", "504"}
-# gh uses different status prefixes for asset downloads and release lookups.
-DOWNLOAD_STATUS_RE = re.compile(
-    r"(?:HTTP |non-200 OK status code: )([0-9]{3})(?:[: ]|$)"
-)
-DETAIL_STATUS_RE = re.compile(
-    r"\b(?:HTTP(?:[ \t]+Error|/[0-9]+(?:\.[0-9]+)?)?"
-    r"|non-200[ \t]+OK[ \t]+status[ \t]+code:)[ \t]+([0-9]{3})\b"
-)
-TCP_ENDPOINT = r"(?:(?:[0-9]{1,3}\.){3}[0-9]{1,3}|\[[0-9a-fA-F:.]+\]):[0-9]+"
-TCP_RESET = rf"read tcp {TCP_ENDPOINT}->{TCP_ENDPOINT}: read: connection reset by peer"
-READ_ERROR = rf"(?:unexpected EOF|{TCP_RESET})"
-BROKEN_HTTP1 = r"net/http: HTTP/1\.x transport connection broken: "
-DOWNLOAD_TRANSPORT_RE = re.compile(
-    rf"{READ_ERROR}"
-    rf'|Get "https://[^"\s]+": (?:EOF|(?:{BROKEN_HTTP1})?{READ_ERROR})'
-    r"|stream error: stream ID [0-9]+; PROTOCOL_ERROR; received from peer"
-)
-
-
 class PublishError(RuntimeError):
     pass
 
@@ -154,28 +131,9 @@ def get_release_metadata(tag: str, directory: Path, stage: str) -> list[ReleaseA
 
 
 def is_retryable_download(error: Exception) -> bool:
-    if not isinstance(error, subprocess.CalledProcessError) or error.returncode != 1:
+    if not isinstance(error, subprocess.CalledProcessError):
         return False
-    stderr = (error.stderr or "").strip()
-    first, *details = stderr.splitlines() or [""]
-    if DOWNLOAD_TRANSPORT_RE.fullmatch(first):
-        return not details
-    # gh can report only the last failure in a concurrent batch. If a 502
-    # masks an earlier 403, both missing files can be retried.
-    status = DOWNLOAD_STATUS_RE.match(first)
-    if not status or status.group(1) not in RETRYABLE_STATUSES:
-        return False
-    # Upstream statuses can appear anywhere in the message, even on the first line.
-    for detail in DETAIL_STATUS_RE.finditer(stderr):
-        code = detail.group(1)
-        if not code.startswith("2") and code not in RETRYABLE_STATUSES:
-            return False
-    for line in map(str.lstrip, details):
-        if line.startswith(("context canceled", 'Get "', "read tcp ", "stream error:")):
-            return False
-        if line in {"EOF", "unexpected EOF"}:
-            return False
-    return True
+    return retryable_download(error.returncode, error.stderr or "")
 
 
 def download_assets(tag: str, directory: Path, assets: list[ReleaseAsset]) -> None:
@@ -354,25 +312,11 @@ def should_update_channel(endpoint: str, version: str, channel: str) -> bool:
         raise_s3("read", key, error)
 
     try:
-        metadata = json.loads(raw)
-    except json.JSONDecodeError as error:
-        if channel == "latest":
-            raise PublishError(f"invalid channel metadata for {key}") from error
-        return True
-    tag = metadata.get("tag_name") if isinstance(metadata, dict) else None
-    if not isinstance(tag, str) or not tag.startswith("rust-v"):
-        if channel == "latest":
-            raise PublishError(f"invalid channel metadata for {key}")
-        return True
-
-    current = tag.removeprefix("rust-v")
-    if channel == "latest":
-        if not is_valid_stable_release_version(current):
-            raise PublishError(f"invalid stable version in channel metadata for {key}")
-        # Reruns can repair installer writes interrupted before channel finalization.
-        if version == current:
-            return True
-    return should_update_version(version, current)
+        return update_channel(raw, version, channel, key)
+    except ChannelMetadataError as error:
+        if error.__cause__ is None:
+            raise PublishError(str(error)) from None
+        raise PublishError(str(error)) from error.__cause__
 
 
 def publish_installers(endpoint: str, tag: str, assets: list[ReleaseAsset]) -> None:
