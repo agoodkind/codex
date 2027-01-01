@@ -2,6 +2,9 @@ use super::*;
 use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
 
+#[path = "ag_auxiliary_shell.rs"]
+mod ag_auxiliary_shell;
+
 #[tokio::test]
 async fn external_writer_snapshot_freezes_active_command_and_mcp_rows() {
     let mut rendered = Vec::new();

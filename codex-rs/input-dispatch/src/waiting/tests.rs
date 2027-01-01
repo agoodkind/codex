@@ -60,7 +60,7 @@ fn ag_steers_require_delivery_confirmation_before_an_interrupt() {
         steer: true,
         ..running()
     };
-    assert_eq!(waiting.send_now(steer()), Send::Steer);
+    assert_eq!(waiting.send_now(steer()), Send::InterruptSteers);
     assert_eq!(
         waiting.send_now(SendRequest {
             unconfirmed: true,
@@ -156,7 +156,6 @@ fn ag_edit_follow_up_waits_for_image_preparation_and_held_steers() {
 fn ag_queue_can_steer_when_its_first_message_can_combine() {
     let eligible = || SteerRequest {
         running_or_admitted: true,
-        recovered_queue: false,
         recovered_answers: false,
         reviewing: false,
         interrupt_pending: false,
@@ -170,10 +169,6 @@ fn ag_queue_can_steer_when_its_first_message_can_combine() {
     for blocked in [
         SteerRequest {
             running_or_admitted: false,
-            ..eligible()
-        },
-        SteerRequest {
-            recovered_queue: true,
             ..eligible()
         },
         SteerRequest {

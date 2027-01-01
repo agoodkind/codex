@@ -8,6 +8,33 @@ use codex_input_dispatch::recovery;
 use codex_input_dispatch::recovery::Receipt;
 
 impl ChatWidget {
+    pub(super) fn finish_steer_interrupt(
+        &mut self,
+        reason: &TurnAbortReason,
+        turn_id: Option<&str>,
+    ) -> bool {
+        if !self.sending_interrupt_steers()
+            || *reason != TurnAbortReason::Interrupted
+            || self.thread_stream_disconnected
+        {
+            return false;
+        }
+        self.clear_interrupt_input();
+        if self.input_queue.pending_steers.is_empty() {
+            // The model read the last steer before the interruption. Leave Tab input alone.
+            self.show_interrupt(reason.clone(), turn_id, Some("Interrupted."));
+            self.refresh_pending_input_preview();
+        } else {
+            self.show_interrupt(
+                reason.clone(),
+                turn_id,
+                Some("Model interrupted to submit steer instructions."),
+            );
+            self.recover_interrupted_input(true);
+        }
+        true
+    }
+
     pub(crate) fn stashed_draft(&self) -> Option<ComposerDraft> {
         self.bottom_pane.stashed_draft()
     }

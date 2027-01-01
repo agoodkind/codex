@@ -80,6 +80,16 @@ impl codex_input_dispatch::Queue for ChatWidget {
 }
 
 impl ChatWidget {
+    pub(super) fn current_turn_has_committed_user_input(&self) -> bool {
+        self.last_turn_id().is_some_and(|turn_id| {
+            self.turn_lifecycle
+                .fork
+                .last_committed_user_input_turn_id
+                .as_deref()
+                == Some(turn_id)
+        })
+    }
+
     pub(super) fn submit_composer_message(&mut self, message: UserMessage) {
         let preparing = self.pending_image_submission.is_some();
         let accepted = self.submit_prompt(message, UserMessageSource::DirectEnter);

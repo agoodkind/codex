@@ -38,6 +38,7 @@ pub(in crate::chatwidget) struct QueueForkState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InterruptInput {
     Draft,
+    Steers,
     Queue,
 }
 
@@ -243,9 +244,19 @@ impl ChatWidget {
         let send_now = connected
             && !cloud
             && !self.workspace_pending()
-            && !self.input_queue.has_unconfirmed_messages();
-        self.bottom_pane
-            .set_queue_hints(take_back, send_now, edit_last, self.can_steer_queue());
+            && !self.input_queue.has_unconfirmed_messages()
+            && !self.input_queue.submit_pending_steers_after_interrupt;
+        let interrupt_steers = send_now
+            && self.is_user_turn_pending_or_running()
+            && !self.review.is_review_mode
+            && !self.input_queue.pending_steers.is_empty();
+        self.bottom_pane.set_queue_hints(
+            take_back,
+            send_now,
+            edit_last,
+            self.can_steer_queue() && !interrupt_steers,
+            interrupt_steers,
+        );
     }
 
     fn request_steer_withdrawal(&self) {
@@ -313,7 +324,8 @@ impl ChatWidget {
             needs_review: self.queue_needs_review(),
             reviewing: self.review.is_review_mode,
         };
-        match self.waiting_input().send_now(request) {
+        let action = self.waiting_input().send_now(request);
+        match action {
             SendAction::QueueDraft => return self.submit_draft(true),
             SendAction::SubmitDraft => return self.submit_draft(false),
             SendAction::WaitForInterrupt => return,
@@ -349,9 +361,11 @@ impl ChatWidget {
                 }
                 return;
             }
-            SendAction::Interrupt => {}
+            SendAction::InterruptSteers | SendAction::Interrupt => {}
         }
-        let input = if self.composer_is_empty() {
+        let input = if action == SendAction::InterruptSteers {
+            InterruptInput::Steers
+        } else if self.composer_is_empty() {
             InterruptInput::Queue
         } else {
             let queued = self.input_queue.queued_user_messages.len();
@@ -374,8 +388,8 @@ impl ChatWidget {
                 self.input_queue
                     .queued_user_message_history_records
                     .rotate_right(1);
-                self.refresh_pending_input_preview();
             }
+            self.refresh_pending_input_preview();
             self.pause_active_goal_for_interrupt();
         } else {
             self.input_queue.submit_pending_steers_after_interrupt = false;
@@ -400,6 +414,10 @@ impl ChatWidget {
 
     pub(in crate::chatwidget) fn clear_interrupt_input(&mut self) {
         self.input_queue.fork.send_after_interrupt = None;
+    }
+
+    pub(in crate::chatwidget) fn sending_interrupt_steers(&self) -> bool {
+        self.input_queue.fork.send_after_interrupt == Some(InterruptInput::Steers)
     }
 
     pub(in crate::chatwidget) fn sending_interrupt_draft(&self) -> bool {
@@ -447,7 +465,6 @@ impl ChatWidget {
     fn can_steer_queue(&self) -> bool {
         self.waiting_input().can_steer(SteerRequest {
             running_or_admitted: self.turn_lifecycle.is_running_or_admitted(),
-            recovered_queue: self.input_queue.recovered_queue,
             recovered_answers: self.input_queue.recovered_answers,
             reviewing: self.review.is_review_mode,
             interrupt_pending: self.input_queue.submit_pending_steers_after_interrupt,

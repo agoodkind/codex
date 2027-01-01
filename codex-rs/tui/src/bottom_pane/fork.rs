@@ -159,7 +159,9 @@ impl BottomPane {
         send_now: bool,
         edit_last: bool,
         steer: bool,
+        interrupt_steers: bool,
     ) {
+        self.pending_input_preview.queue_hints.interrupt_steers = interrupt_steers;
         self.pending_input_preview.queue_hints.actions = QueueActions {
             take_back,
             send_now,

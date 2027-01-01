@@ -378,7 +378,8 @@ impl ChatWidget {
             submissions_paused: self.input_queue.submissions_paused(),
             model_refresh_pending: self.daybreak_refresh_pending,
             rate_limit_recovery: self.input_queue.rate_limit_recovery_pending,
-            restoring_queue: self.input_queue.recovered_queue,
+            // [ag] Explicit Enter can send unsent messages while automatic delivery waits.
+            restoring_queue: self.input_queue.recovered_queue && !steer,
             restoring_answers: self.input_queue.recovered_answers,
             unconfirmed_messages: self.input_queue.has_unconfirmed_messages(),
             blocked_input: self.blocks_direct_input,
@@ -525,6 +526,7 @@ impl ChatWidget {
 
     pub(super) fn only_user_shell_commands_running(&self) -> bool {
         self.turn_lifecycle.agent_turn_running
+            && !self.current_turn_has_committed_user_input()
             && !self.running_commands.is_empty()
             && self
                 .running_commands

@@ -520,6 +520,10 @@ impl ChatWidget {
             self.request_redraw();
             return;
         }
+        // [ag] Enter interrupts only the steers that still await delivery.
+        if retry_requested && self.finish_steer_interrupt(&reason, turn_id) {
+            return;
+        }
         // [ag] A draft takes priority over all waiting input.
         if codex_input_dispatch::recovery::send_interrupted_draft(
             retry_requested,
