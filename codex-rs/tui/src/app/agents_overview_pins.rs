@@ -18,8 +18,11 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(test)]
 use std::time::Duration;
 use tokio::time::Instant;
+
+mod policy; // [ag]
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OverviewPins {
@@ -42,7 +45,7 @@ struct DevicePins {
     file: PathBuf,
     ids: Vec<ThreadId>,
     // Keep retry order independent of the displayed and persisted pin order.
-    checks: HashMap<ThreadId, Instant>,
+    checks: HashMap<ThreadId, std::time::Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,10 +67,12 @@ impl App {
     pub(super) fn visible_device_pin(&self, owner: BackendId, id: ThreadId) -> bool {
         let rows = &self.threads.overview;
         let listed = rows.listed(id);
-        self.backend_registry.owner(id) == Some(owner)
-            && !rows.archived_threads.contains(&id)
-            && !rows.removed_threads.contains(&id)
-            && listed.is_some_and(|row| supports_pinning(row, /*cloud*/ true))
+        policy::visible_device_pin(
+            self.backend_registry.owner(id) == Some(owner),
+            rows.archived_threads.contains(&id),
+            rows.removed_threads.contains(&id),
+            || listed.is_some_and(|row| supports_pinning(row, /*cloud*/ true)),
+        )
     }
 }
 
@@ -117,7 +122,7 @@ impl OverviewPins {
     }
 
     pub(super) fn pin_check_due(&self) -> bool {
-        let now = Instant::now();
+        let now = Instant::now().into_std();
         self.retry_device_read
             || matches!(self.shared, SharedPins::Unknown)
             || self.device.as_ref().is_some_and(|device| {
@@ -176,8 +181,6 @@ impl OverviewPins {
 }
 
 impl DevicePins {
-    // Reuse the visible inventory poll. Give unstarted IDs priority over timed-out
-    // reads so a batch of slow requests cannot starve the rest of the list.
     async fn resolve<F>(
         &mut self,
         known: HashSet<ThreadId>,
@@ -188,40 +191,30 @@ impl DevicePins {
     ) where
         F: Future<Output = color_eyre::Result<Option<(codex_app_server_protocol::Thread, bool)>>>,
     {
-        const BATCH: usize = 8;
-        const RECHECK: Duration = Duration::from_secs(/*secs*/ 60);
-        const RETRY: Duration = Duration::from_secs(/*secs*/ 10);
-        let now = Instant::now();
-        let deadline = now + Duration::from_secs(/*secs*/ 2);
-        let previous = std::mem::take(&mut self.checks);
-        let mut missing = Vec::new();
-        for &id in &self.ids {
-            if threads.contains_key(&id) {
-                self.checks.insert(id, now + RECHECK);
-                continue;
-            }
-            let due = previous.get(&id).copied().unwrap_or(now);
-            if self.checks.insert(id, due).is_none() && (refresh_older_pins || due <= now) {
-                missing.push(id);
-            }
-        }
-        missing.sort_by_key(|id| (refresh_older_pins && known.contains(id), self.checks[id]));
-        if !refresh_older_pins {
-            missing.truncate(BATCH);
-        }
+        let start = Instant::now();
+        let deadline = start + policy::BUDGET;
+        let now = start.into_std();
+        let missing = policy::lookups(
+            &mut self.checks,
+            &self.ids,
+            &known,
+            |id| threads.contains_key(id),
+            refresh_older_pins,
+            now,
+        );
         let mut reads = futures::stream::iter(missing)
             .take_while(|_| std::future::ready(Instant::now() < deadline))
             .map(|id| {
                 let read = lookup(id);
                 async move { (id, tokio::time::timeout_at(deadline, read).await) }
             })
-            .buffer_unordered(BATCH);
+            .buffer_unordered(policy::BATCH);
         while let Some((id, result)) = reads.next().await {
             let Ok(Ok(row)) = result else {
-                self.checks.insert(id, now + RETRY);
+                self.checks.insert(id, policy::next_check(now, false));
                 continue;
             };
-            self.checks.insert(id, now + RECHECK);
+            self.checks.insert(id, policy::next_check(now, true));
             if let Some((thread, unread)) =
                 row.filter(|(row, _)| supports_pinning(row, /*cloud*/ true))
             {

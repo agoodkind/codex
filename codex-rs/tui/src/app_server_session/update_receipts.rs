@@ -18,6 +18,7 @@ use codex_update_receipts::Turn;
 use codex_update_receipts::TurnState;
 use color_eyre::eyre::Result;
 use color_eyre::eyre::ensure;
+#[cfg(test)]
 use std::collections::HashSet;
 
 impl AppServerSession {
@@ -34,7 +35,6 @@ impl AppServerSession {
         // A queued submission disappears from the server queue when its turn starts.
         // Check the queue first so a newly started turn can still confirm receipt.
         let mut cursor = None;
-        let mut seen = HashSet::new();
         loop {
             let request_id = self.next_request_id();
             let page: ThreadQueueListResponse = self
@@ -54,14 +54,12 @@ impl AppServerSession {
             if queue.all_confirmed() {
                 return Ok(queue.into_receipts());
             }
-            let Some(next) = page.next_cursor else {
+            cursor = queue
+                .next_page(page.next_cursor)
+                .map_err(color_eyre::eyre::Report::msg)?;
+            if cursor.is_none() {
                 break;
-            };
-            ensure!(
-                !next.is_empty() && seen.insert(next.clone()),
-                "Incomplete queue page"
-            );
-            cursor = Some(next);
+            }
         }
 
         let status = self
@@ -76,7 +74,6 @@ impl AppServerSession {
         // Full pages include all item pages for each turn. A viewport, summary or
         // checkpoint cannot establish whether a particular steer was consumed.
         let mut cursor = None;
-        let mut seen = HashSet::new();
         loop {
             let page = self
                 .thread_turns_page_with_view(
@@ -115,17 +112,12 @@ impl AppServerSession {
                     messages,
                 );
             }
-            if !history.needs_more() {
+            cursor = history
+                .next_page(page.next_cursor)
+                .map_err(color_eyre::eyre::Report::msg)?;
+            if cursor.is_none() {
                 break;
             }
-            let Some(next) = page.next_cursor else {
-                break;
-            };
-            ensure!(
-                !next.is_empty() && seen.insert(next.clone()),
-                "Incomplete history page"
-            );
-            cursor = Some(next);
         }
 
         Ok(history.finish())

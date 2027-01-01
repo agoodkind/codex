@@ -564,16 +564,13 @@ impl App {
             }
             // Another Cloud client may have started a turn on the source while we
             // opened this environment. Keep that thread and its local input accessible.
-            if let Some(thread_id) = displayed_thread
-                && cloud_draft.is_none()
-                && !outgoing_has_queue
-                && self.current_displayed_thread_id() == Some(destination_thread)
-                && self
-                    .threads
-                    .overview
-                    .blank_sessions
-                    .contains_key(&thread_id)
-            {
+            if let Some(thread_id) = codex_reconnect_policy::provisional::replaced_blank(
+                displayed_thread,
+                cloud_draft.is_some(),
+                outgoing_has_queue,
+                self.current_displayed_thread_id() == Some(destination_thread),
+                |id| self.threads.overview.blank_sessions.contains_key(id),
+            ) {
                 let source = outgoing_owner.thread(thread_id);
                 let center = &self.agents_overview;
                 if center.cloud_rows.contains(source) {

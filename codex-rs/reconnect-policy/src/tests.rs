@@ -47,6 +47,39 @@ fn ag_recovery_only_checks_live_chats_on_the_selected_daemon() {
 }
 
 #[test]
+fn ag_provisional_cleanup_respects_a_new_owner_and_buffered_requests() {
+    let channel = |original_store| {
+        Some(provisional::Channel {
+            compatible_owner: true,
+            original_store,
+            active: false,
+            live: true,
+        })
+    };
+    let replaced = provisional::cleanup(channel(false), false, true, false, true, false);
+    assert!(!replaced.discard_buffer);
+    assert!(!replaced.unsubscribe);
+    let pending = provisional::cleanup(channel(true), true, true, false, true, true);
+    assert!(pending.discard_buffer);
+    assert!(!pending.unsubscribe);
+    let released = provisional::cleanup(channel(true), true, true, false, true, false);
+    assert!(released.discard_buffer);
+    assert!(released.unsubscribe);
+}
+
+#[test]
+fn ag_blank_reuse_and_replacement_require_an_idle_source_and_an_active_destination() {
+    assert!(!provisional::can_reuse(true, true));
+    assert!(!provisional::untouched_page(true, true));
+    let replaced = |queued, active| {
+        provisional::replaced_blank(Some("source"), false, queued, active, |_| true)
+    };
+    assert_eq!(replaced(true, true), None);
+    assert_eq!(replaced(false, false), None);
+    assert_eq!(replaced(false, true), Some("source"));
+}
+
+#[test]
 fn ag_reconnect_preserves_deferred_launches_and_rejects_stale_forms() {
     let chat = ("local", "chat");
     let other = ("remote", "chat");
@@ -184,4 +217,22 @@ fn ag_recovery_notice_takes_priority_over_retry_and_update() {
         crate::offline_notice(false, || false, || true, true),
         OfflineNotice::Failed
     );
+}
+
+#[test]
+fn ag_cloud_access_rechecks_saved_input_before_releasing_a_send() {
+    assert_eq!(
+        cloud::access(true, || unreachable!()),
+        cloud::Access::SignInRequired
+    );
+    assert_eq!(cloud::access(false, || false), cloud::Access::Reset);
+    assert!(cloud::verify_saved_login(false, true, false));
+    assert!(!cloud::cancel_submission(true, false));
+    assert_eq!(cloud::selection_target(Some("parent"), true, true), None);
+    assert_eq!(cloud::selection_target(Some("task"), false, false), None);
+    assert!(!cloud::confirm_selection(false, true));
+    assert!(!cloud::confirm_selection(true, false));
+    assert!(cloud::confirm_selection(true, true));
+    assert!(cloud::needs_preview(false, false, false));
+    assert!(!cloud::needs_preview(false, true, false));
 }

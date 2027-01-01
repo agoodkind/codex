@@ -562,3 +562,20 @@ async fn browsing_waits_for_a_prompt_outside_the_initial_history_window() -> Res
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
+
+#[test]
+fn ag_review_removal_repairs_only_selections_after_the_hidden_prompt() {
+    use super::policy::selection_after_removal;
+    let cells = [
+        user_cell("first"),
+        user_cell("repeated"),
+        user_cell("repeated"),
+    ];
+    assert_eq!(selection_after_removal(&cells, 0, &[1]), Some(0));
+    assert_eq!(selection_after_removal(&cells, 1, &[1]), None);
+    assert_eq!(selection_after_removal(&cells, 2, &[1]), Some(1));
+    assert_eq!(
+        selection_after_removal(&cells, usize::MAX, &[1]),
+        Some(usize::MAX)
+    );
+}

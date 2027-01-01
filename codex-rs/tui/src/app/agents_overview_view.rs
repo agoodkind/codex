@@ -8,6 +8,9 @@ pub(super) mod command_center;
 #[path = "agents_overview_grouping.rs"]
 mod grouping;
 
+mod ordering; // [ag]
+pub(super) use ordering::pin_ranks;
+
 pub(super) use grouping::AgentsOverviewGrouping;
 use grouping::WorkspaceGroups;
 use grouping::model_name;

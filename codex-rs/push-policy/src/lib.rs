@@ -17,6 +17,10 @@ pub struct Review {
 }
 
 impl Review {
+    pub fn supplements(&self, known: Option<&Self>) -> bool {
+        known.is_none_or(|known| known.url == self.url && known.title.is_empty())
+    }
+
     pub fn valid(&self) -> bool {
         let Some(path) = self.url.strip_prefix("https://github.com/") else {
             return false;
@@ -50,6 +54,22 @@ pub enum Reply {
 pub struct Entry {
     pub expires: i64,
     pub review: Option<Review>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PushLookup {
+    Stored(Option<Review>),
+    Live,
+}
+
+impl PushLookup {
+    pub fn select(snapshot: Option<Entry>, live: bool) -> Self {
+        match snapshot {
+            Some(entry) => Self::Stored(entry.review),
+            None if live => Self::Live,
+            None => Self::Stored(None),
+        }
+    }
 }
 
 pub enum Slot {

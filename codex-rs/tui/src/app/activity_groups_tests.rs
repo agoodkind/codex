@@ -325,3 +325,19 @@ async fn failed_exploration_retains_following_reasoning_at_every_page_split() {
         );
     }
 }
+
+#[test]
+fn ag_delayed_reasoning_requires_a_surviving_reservation() {
+    let position = uuid::Uuid::new_v4();
+    let reservation = |position| {
+        let mut entry = crate::history_cell::InlineReasoning::default();
+        entry.position = Some(position);
+        Arc::new(entry) as Arc<dyn HistoryCell>
+    };
+    let cells = [reservation(position), reservation(uuid::Uuid::new_v4())];
+    assert_eq!(super::reasoning::reserved_index(&cells, position), Some(0));
+    assert_eq!(
+        super::reasoning::reserved_index(&cells[1..], position),
+        None
+    );
+}

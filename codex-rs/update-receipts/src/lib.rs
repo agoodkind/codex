@@ -63,10 +63,31 @@ impl LocalUpdateReceipts {
     }
 }
 
+#[derive(Default)]
+struct Pages {
+    seen: HashSet<String>,
+}
+
+impl Pages {
+    fn advance(
+        &mut self,
+        cursor: Option<String>,
+        error: &'static str,
+    ) -> Result<Option<String>, &'static str> {
+        if let Some(next) = &cursor
+            && (next.is_empty() || !self.seen.insert(next.clone()))
+        {
+            return Err(error);
+        }
+        Ok(cursor)
+    }
+}
+
 pub struct Queue<'a> {
     pending: &'a [(String, Option<String>)],
     wanted: HashSet<&'a str>,
     result: LocalUpdateReceipts,
+    pages: Pages,
 }
 
 impl<'a> Queue<'a> {
@@ -76,6 +97,7 @@ impl<'a> Queue<'a> {
             pending,
             wanted,
             result: LocalUpdateReceipts::default(),
+            pages: Pages::default(),
         }
     }
 
@@ -83,6 +105,10 @@ impl<'a> Queue<'a> {
         if self.wanted.contains(id.as_str()) {
             self.result.confirmed.insert(id);
         }
+    }
+
+    pub fn next_page(&mut self, cursor: Option<String>) -> Result<Option<String>, &'static str> {
+        self.pages.advance(cursor, "Incomplete queue page")
     }
 
     pub fn all_confirmed(&self) -> bool {
@@ -107,6 +133,7 @@ impl<'a> Queue<'a> {
         }
         History {
             queue: self,
+            pages: Pages::default(),
             status,
             unseen,
             needs_idle,
@@ -161,6 +188,7 @@ fn active_continuation(latest: &[Turn]) -> Option<(&str, &str)> {
 
 pub struct History<'a> {
     queue: Queue<'a>,
+    pages: Pages,
     status: ThreadState,
     unseen: HashSet<&'a str>,
     needs_idle: bool,
@@ -190,6 +218,14 @@ impl History<'_> {
         if self.latest.len() < 2 {
             self.latest.push(turn);
         }
+    }
+
+    /// A known turn only needs its own receipt. A new start can appear on any page.
+    pub fn next_page(&mut self, cursor: Option<String>) -> Result<Option<String>, &'static str> {
+        if !self.needs_more() {
+            return Ok(None);
+        }
+        self.pages.advance(cursor, "Incomplete history page")
     }
 
     pub fn needs_more(&self) -> bool {

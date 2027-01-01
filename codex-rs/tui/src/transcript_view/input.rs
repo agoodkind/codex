@@ -22,6 +22,8 @@ use super::*;
 use crate::markdown_render::FileLink;
 use crate::terminal_hyperlinks::ReaderLink;
 
+pub(super) mod click; // [ag]
+
 pub(crate) enum ViewAction {
     Changed,
     ExitSelectMode,
@@ -543,10 +545,13 @@ impl TranscriptView {
                 } else {
                     None
                 };
-                let link = link.filter(|destination| {
-                    self.reader_link_at(event.column, event.row).as_ref() == Some(destination)
-                });
-                if mode == MouseMode::Interactive && link.is_none() && event.modifiers.is_empty() {
+                let release = click::Release::resolve(
+                    mode == MouseMode::Interactive,
+                    event.modifiers.is_empty(),
+                    link,
+                    || self.reader_link_at(event.column, event.row),
+                );
+                if matches!(release, click::Release::Detail) {
                     self.release_detail(point);
                 } else {
                     self.cancel_detail_click();
@@ -556,7 +561,7 @@ impl TranscriptView {
                 if selected.is_none() {
                     self.end_selection(cells);
                 }
-                if let Some(link) = link {
+                if let click::Release::Open(link) = release {
                     return Some(link.into());
                 }
                 if let Some(text) = selected.filter(|text| !text.is_empty()) {
@@ -687,24 +692,28 @@ impl TranscriptView {
         }
         let clicks =
             crate::text_selection::click_count(&mut self.last_click, event.column, event.row);
-        if clicks >= 2 {
-            let column = event.column.saturating_sub(self.area.x);
-            let layout = &visible.layout;
-            let offset = layout.position_at(visible.row, column);
-            let at_row_end = offset == layout.position_at(visible.row, u16::MAX);
-            let can_select_from_padding = at_row_end
-                && clicks == 3
-                && !self.is_select_mode()
-                && layout.table_cell_at(visible.row, column, offset).is_some();
-            if at_row_end && !can_select_from_padding {
-                return None;
+        let column = event.column.saturating_sub(self.area.x);
+        let layout = &visible.layout;
+        let offset = (clicks >= 2).then(|| layout.position_at(visible.row, column));
+        let press = click::Press::classify(
+            clicks,
+            mode == MouseMode::Interactive,
+            event.modifiers.is_empty(),
+            offset.is_some_and(|offset| offset == layout.position_at(visible.row, u16::MAX)),
+            || {
+                !self.is_select_mode()
+                    && offset.is_some_and(|offset| {
+                        layout.table_cell_at(visible.row, column, offset).is_some()
+                    })
+            },
+        );
+        let link = match press {
+            click::Press::Ignore => return None,
+            click::Press::Activate => {
+                self.press_detail(ScreenPosition::new(event.column, event.row));
+                self.reader_link_at(event.column, event.row)
             }
-        }
-        let link = if mode == MouseMode::Interactive && clicks == 1 && event.modifiers.is_empty() {
-            self.press_detail(ScreenPosition::new(event.column, event.row));
-            self.reader_link_at(event.column, event.row)
-        } else {
-            None
+            click::Press::Select => None,
         };
         self.begin_selection(cells, event.column, event.row, clicks);
         if let Some(selection) = &mut self.selection {

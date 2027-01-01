@@ -1,5 +1,6 @@
 //! Apply a page to its conversation, including when the user has moved to another pane.
 
+pub(super) use super::policy::hidden_transcript_indices;
 use super::*;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::is_session_history_prefix_cell;
@@ -125,26 +126,13 @@ impl ThreadView {
         }
         let mut close_overlay = false;
         if self.backtrack.overlay_preview_active {
-            let selected_index = crate::app_backtrack::nth_user_position(
+            match policy::selection_after_removal(
                 &self.transcript_cells,
                 self.backtrack.nth_user_message,
-            );
-            if selected_index.is_some_and(|selected| indices.contains(&selected)) {
-                close_overlay = self.cancel_browsing(overlay.as_deref_mut());
-            } else {
-                let removed_visible_users = indices
-                    .iter()
-                    .filter(|&&index| {
-                        selected_index.is_some_and(|selected| index < selected)
-                            && crate::app_backtrack::user_count(std::slice::from_ref(
-                                &self.transcript_cells[index],
-                            )) != 0
-                    })
-                    .count();
-                self.backtrack.nth_user_message = self
-                    .backtrack
-                    .nth_user_message
-                    .saturating_sub(removed_visible_users);
+                &indices,
+            ) {
+                Some(selection) => self.backtrack.nth_user_message = selection,
+                None => close_overlay = self.cancel_browsing(overlay.as_deref_mut()),
             }
         }
         // A paused revision received the same older pages, but not newer prompts.
@@ -206,35 +194,4 @@ fn history_prefix_len(cells: &[Arc<dyn HistoryCell>]) -> usize {
         .iter()
         .rposition(|cell| is_session_history_prefix_cell(cell.as_ref()))
         .map_or(/*default*/ 0, |index| index + 1)
-}
-
-/// Match repeated user messages from newest to oldest so identical visible prompts stay distinct.
-pub(super) fn hidden_transcript_indices(
-    cells: &[Arc<dyn HistoryCell>],
-    mut persisted_user_cells: Vec<(bool, Arc<dyn HistoryCell>)>,
-) -> Vec<usize> {
-    let mut indices = Vec::new();
-    for (index, cell) in cells.iter().enumerate().rev() {
-        let Some(user_cell) = cell.as_any().downcast_ref::<UserHistoryCell>() else {
-            continue;
-        };
-        let Some(position) = persisted_user_cells.iter().rposition(|(_, projected)| {
-            projected
-                .as_any()
-                .downcast_ref::<UserHistoryCell>()
-                .is_some_and(|projected| {
-                    projected.message == user_cell.message
-                        && projected.text_elements == user_cell.text_elements
-                        && projected.local_image_paths == user_cell.local_image_paths
-                        && projected.remote_image_urls == user_cell.remote_image_urls
-                })
-        }) else {
-            continue;
-        };
-        if persisted_user_cells[position].0 {
-            indices.push(index);
-        }
-        persisted_user_cells.truncate(position);
-    }
-    indices
 }

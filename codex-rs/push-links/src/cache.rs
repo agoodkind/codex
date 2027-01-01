@@ -5,6 +5,7 @@ use anyhow::Context;
 use anyhow::Result;
 use codex_push_policy::Cache;
 use codex_push_policy::Entry;
+use codex_push_policy::PushLookup;
 use codex_push_policy::Reply;
 use codex_push_policy::Slot;
 use sha2::Digest;
@@ -60,7 +61,9 @@ async fn read(path: &Path) -> Result<Option<Entry>> {
 
 async fn save(file: PathBuf, entry: Entry) -> Result<()> {
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let directory = file.parent().context("Missing pull request cache directory")?;
+        let directory = file
+            .parent()
+            .context("Missing pull request cache directory")?;
         let tmp = NamedTempFile::new_in(directory)?;
         serde_json::to_writer(tmp.as_file(), &entry)?;
         tmp.persist(file)?;
@@ -78,11 +81,8 @@ pub(super) async fn resolve<F: Future<Output = Result<Reply>> + Send>(
     lookup: impl FnOnce() -> F + Send,
 ) -> Result<Option<Review>> {
     let snapshot = path(root, &[thread, &key.call, &key.repo, &key.branch]);
-    if let Some(entry) = read(&snapshot).await? {
-        return Ok(entry.review);
-    }
-    if !live {
-        return Ok(None);
+    if let PushLookup::Stored(review) = PushLookup::select(read(&snapshot).await?, live) {
+        return Ok(review);
     }
     tokio::fs::create_dir_all(root).await?;
     let branch = path(root, &[&key.repo, &key.branch]);

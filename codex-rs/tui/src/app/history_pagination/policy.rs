@@ -1,4 +1,5 @@
 use super::*;
+use crate::history_cell::UserHistoryCell;
 
 pub(in crate::app) fn hidden_review_item_ids(turns: &[Turn]) -> HashSet<(&str, &str)> {
     let mut hidden = HashSet::new();
@@ -65,4 +66,57 @@ pub(super) fn page_params(
         params.sort_direction = Some(codex_app_server_protocol::SortDirection::Asc);
     }
     params
+}
+
+/// Match repeated user messages from newest to oldest so identical visible prompts stay distinct.
+pub(super) fn hidden_transcript_indices(
+    cells: &[Arc<dyn HistoryCell>],
+    mut persisted_user_cells: Vec<(bool, Arc<dyn HistoryCell>)>,
+) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for (index, cell) in cells.iter().enumerate().rev() {
+        let Some(user_cell) = cell.as_any().downcast_ref::<UserHistoryCell>() else {
+            continue;
+        };
+        let Some(position) = persisted_user_cells.iter().rposition(|(_, projected)| {
+            projected
+                .as_any()
+                .downcast_ref::<UserHistoryCell>()
+                .is_some_and(|projected| {
+                    projected.message == user_cell.message
+                        && projected.text_elements == user_cell.text_elements
+                        && projected.local_image_paths == user_cell.local_image_paths
+                        && projected.remote_image_urls == user_cell.remote_image_urls
+                })
+        }) else {
+            continue;
+        };
+        if persisted_user_cells[position].0 {
+            indices.push(index);
+        }
+        persisted_user_cells.truncate(position);
+    }
+    indices
+}
+
+/// Removing the selected prompt cancels browsing. Earlier visible removals shift its ordinal.
+pub(super) fn selection_after_removal(
+    cells: &[Arc<dyn HistoryCell>],
+    ordinal: usize,
+    removed: &[usize],
+) -> Option<usize> {
+    let Some(selected) = crate::app_backtrack::nth_user_position(cells, ordinal) else {
+        return Some(ordinal);
+    };
+    if removed.contains(&selected) {
+        return None;
+    }
+    let earlier = removed
+        .iter()
+        .filter(|&&index| {
+            index < selected
+                && crate::app_backtrack::user_count(std::slice::from_ref(&cells[index])) != 0
+        })
+        .count();
+    Some(ordinal.saturating_sub(earlier))
 }

@@ -1,6 +1,7 @@
 //! Helpers for deciding which buffered events to replay when switching threads.
 
-use codex_app_server_protocol::CodexErrorInfo;
+mod resolved; // [ag]
+
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItemPayload;
@@ -35,8 +36,7 @@ pub(super) fn omit_resolved_misalignment_errors(
         event,
         ThreadBufferedEvent::Notification(notification)
             if matches!(notification.as_ref(), ServerNotification::Error(n)
-                if n.turn_id != latest_turn
-                    && n.error.codex_error_info == Some(CodexErrorInfo::MisalignmentPolicyViolation))
+                if resolved::obsolete(latest_turn, &n.turn_id, n.error.codex_error_info.as_ref()))
     ));
     let completed_turns = snapshot.events.iter_mut().filter_map(|event| match event {
         ThreadBufferedEvent::Notification(notification) => match notification.as_mut() {
@@ -46,11 +46,13 @@ pub(super) fn omit_resolved_misalignment_errors(
         _ => None,
     });
     for turn in snapshot.turns.iter_mut().chain(completed_turns) {
-        if turn.id != latest_turn
-            && turn.error.as_ref().is_some_and(|error| {
-                error.codex_error_info == Some(CodexErrorInfo::MisalignmentPolicyViolation)
-            })
-        {
+        if resolved::obsolete(
+            latest_turn,
+            &turn.id,
+            turn.error
+                .as_ref()
+                .and_then(|error| error.codex_error_info.as_ref()),
+        ) {
             turn.error = None;
         }
     }
