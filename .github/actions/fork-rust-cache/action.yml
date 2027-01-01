@@ -1,6 +1,6 @@
-# [ag] Install sccache and share Cargo downloads across jobs.
+# [ag] Share Cargo downloads across main builds.
 name: Cache Rust builds
-description: Install sccache and restore Cargo downloads.
+description: Restore Cargo downloads and cache downloads for new lockfiles after a successful build.
 inputs:
   cargo-home:
     description: Directory where Cargo stores downloads.
@@ -8,20 +8,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: taiki-e/install-action@v2
-      with:
-        tool: sccache@0.21.0
     - uses: actions/cache@v6
-      if: github.ref == 'refs/heads/main'
-      with:
-        path: |
-          ${{ inputs.cargo-home }}/registry/index
-          ${{ inputs.cargo-home }}/registry/cache
-          ${{ inputs.cargo-home }}/git/db
-        key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
-        restore-keys: cargo-home-
-    - uses: actions/cache/restore@v6
-      if: github.ref != 'refs/heads/main'
       with:
         path: |
           ${{ inputs.cargo-home }}/registry/index

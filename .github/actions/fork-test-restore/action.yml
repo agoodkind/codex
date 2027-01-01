@@ -1,0 +1,15 @@
+# [ag] Pull requests and manual runs can read both caches.
+name: Run tests with read-only caches
+description: Restore Cargo downloads and run fork tests without publishing cache entries.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-home-${{ hashFiles('codex-rs/Cargo.lock') }}
+        restore-keys: cargo-home-
+    - uses: ./.github/actions/fork-tests

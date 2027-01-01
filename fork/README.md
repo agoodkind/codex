@@ -864,7 +864,7 @@ Tests and releases share [Cargo setup](../.github/actions/fork-cargo/action.yml)
 
 Fork workflows use major version tags for GitHub Actions when available. Tests and releases disable the `sccache` idle timeout to preserve compiler statistics during long builds. Each job prints statistics after fork tests or CLI compilation succeeds. Release jobs persist per-target `sccache` LRU archives (capped at `2500M` per target) in Cloudflare R2, while ThinLTO caches, `cargo-home`, toolchain caches, and fork test `sccache` builds remain in GitHub Actions cache within the repository's 10 GB budget.
 
-After tests pass on `main`, a separate job keeps the two newest successful test cache snapshots for each dependency lockfile. It skips snapshots when it cannot verify the test result. Pull requests can restore test caches but cannot delete them.
+The [test cache workflow](../.github/workflows/fork-test-cache.yml) checks that the completed run belongs to the main test workflow and succeeded. It keeps the two newest successful test snapshots per dependency lockfile. It skips snapshots when it cannot verify the test result. Pull requests can restore test caches but cannot delete them.
 
 [Linux toolchain setup](../.github/actions/fork-linux/action.yml) enables `use-tool-cache` to install Zig at a consistent path. With a stable compiler path, `sccache` can reuse C, C++, and assembly results across runs.
 
@@ -874,7 +874,9 @@ The setup caches the finished OpenSSL and libcap libraries for each target. A ch
 
 On pull requests, **Fork Edit Count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
 
-Two workflows named **Checks** run **Fork Tests (x86-64)**. The [pull request workflow](../.github/workflows/fork-check.yml) runs it on pull requests. A new push to a pull request cancels earlier test runs for that pull request. The [main workflow](../.github/workflows/fork-check-main.yml) queues the same job for pushes to `main` and manual runs. This required job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
+The [pull request workflow](../.github/workflows/fork-check.yml) skips drafts. A new push cancels earlier test runs for that pull request. The required **Fork Tests (x86-64)** job runs Linux-compatible `ag_` Rust unit tests and CLI integration tests.
+
+All three test workflows restore Cargo downloads and compiler results before testing. The [main workflow](../.github/workflows/fork-check-main.yml) queues pushes to `main` and saves cache entries after successful tests. Pull requests and [manual runs](../.github/workflows/fork-check-manual.yml) only restore caches, even when a manual run selects `main`.
 
 The [Release workflow](../.github/workflows/fork-release.yml) queues pushes to `main` independently of the tests. GitHub Actions runs one build at a time in the order each run starts waiting. Each queued build reads GitHub’s latest published tag. It increments the revision for a matching upstream version or starts at revision 1 for a new upstream version. All five packages and the update metadata use that version.
 
@@ -886,9 +888,9 @@ The Linux packaging job creates an HFS+ disk image from the complete Mac package
 
 [Create Release](https://github.com/ncipollo/release-action) creates a draft, uploads packages, Linux and Windows signatures, checksums, and an update manifest, then publishes it. The sync GitHub App grants permission to tag an earlier commit even after later pushes change workflow files.
 
-**Import / Release**, **Prepare / Version**, and **Update / Release Status** share the `fork-status` concurrency group. GitHub Actions runs one of these jobs at a time. Each job can finish reading and updating `status.json` through [Record Codex status](../.github/actions/fork-status/action.yml) before the next job starts. GitHub rejects a write if the file has changed since the job read it.
+**Import / Release**, **Prepare / Version**, and **Update / Release Status** share the `fork-status` concurrency group. GitHub Actions runs one of these jobs at a time. Each job can finish reading and updating `status.json` through [Record Codex status](../.github/actions/fork-write-status/action.yml) before the next job starts. GitHub rejects a write if the file has changed since the job read it.
 
-[Release status](../.github/workflows/fork-release-status.yml) uses the commit and attempt from GitHub’s completion event. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports **Release failed** and includes job and step details when available. It skips canceled runs.
+[Release status](../.github/workflows/fork-release-status.yml) runs the reporting code from the default branch. It reads the workspace version from the release commit so queued builds report their own version. On success, it reports a published version when GitHub’s latest release targets that commit. On failure, it reports **Release failed** with job and step details from the failed attempt. Canceled runs leave the status unchanged.
 
 OpenAI’s [package builder](../scripts/build_codex_package.py) assembles the binaries and validates the package layout. The fork adds the voice runtime and updates the CLI checksum in its manifest. The CLI and daemon use the standalone installer’s package checks and also require the executor and voice host.
 

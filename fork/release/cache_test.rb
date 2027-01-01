@@ -44,7 +44,9 @@ class ReleaseCacheTest < Minitest::Test
       snapshot(1).merge("key" => "sccache-X64-tests--unknown-1")
     ]
 
-    assert_equal [snapshot(2)], TestCache.obsolete(caches, [1, 2, 3, 4, 6])
+    successful = [1, 2, 3, 4, 6]
+    assert_equal [snapshot(2)], TestCache.obsolete(caches, successful, trigger: 6)
+    assert_empty TestCache.obsolete(caches, successful, trigger: 5)
     assert_empty TestCache.obsolete(caches, [1, 2, 3, 6])
   end
 end

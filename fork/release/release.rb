@@ -25,8 +25,8 @@ module Release
     system(*command, exception: true)
   end
 
-  def upstream
-    manifest = File.read(File.join(__dir__, "../..", WORKSPACE))
+  def upstream(path = File.join(__dir__, "../..", WORKSPACE))
+    manifest = File.read(path)
     workspace = manifest.split("[workspace.package]").fetch(1)
     package = workspace.split(/^\[/).first
     package[/^version = "([^"]+)"$/, 1]
@@ -103,7 +103,7 @@ module Release
   def status(
     state,
     detail,
-    base = upstream,
+    base,
     commit: ENV.fetch("RELEASE_COMMIT"),
     lookup: "commits/#{commit}/pulls"
   )
@@ -142,11 +142,12 @@ module Release
   end
 
   def report
+    base = upstream(ENV.fetch("RELEASE_MANIFEST"))
     if ENV.fetch("RELEASE_RESULT") == "success"
-      return status("published", nil, lookup: "releases/latest")
+      return status("published", nil, base, lookup: "releases/latest")
     end
 
-    status("blocked", failure_detail)
+    status("blocked", failure_detail, base)
   end
 
   def test_version

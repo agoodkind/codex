@@ -1,9 +1,12 @@
 # [ag] Use the pinned V8 source for every Cargo invocation in the job.
 name: Configure fork Cargo builds
-description: Configure the workspace to use the pinned Rust V8 crate.
+description: Install sccache and configure the workspace to use the pinned Rust V8 crate.
 runs:
   using: composite
   steps:
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: sccache@0.21.0
     - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
