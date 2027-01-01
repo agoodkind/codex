@@ -910,7 +910,9 @@ Before packaging, each Linux job runs `codex --version` on the executable that i
 
 Linux ARM64 runners cross-compile Windows x64 and ARM64 releases with cargo-xwin and Clang. A separate job prepares the Windows SDK and runtime for both targets. Both builds restore that archive from R2. Cargo starts at the repository root and skips the Microsoft-only ARM64 flag. The cross-build keeps the Windows stack size and static runtime settings.
 
-Before the package builder checks the downloaded CLI, the Linux packaging job restores execute permission on that file. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package. The Linux job verifies the archive’s Sigstore bundle and checks the package metadata and required files. It reads the architecture and version from the Windows executable without starting it.
+Before the package builder checks the downloaded CLI, the Linux packaging job restores execute permission on that file. Each Windows `.zip` archive includes `bin/codex.exe`, the command runner, sandbox setup, and the other runtime files from the matching OpenAI package.
+
+Release preparation builds one Linux verifier for both Windows architectures. Each packaging job verifies its ZIP signature with Sigstore, then runs the shared verifier. It checks package metadata and required files and reads the architecture and version from the Windows executable without starting it.
 
 Sigstore signs each Windows archive. The workflow updates the voice manifest with the checksum of the built executable.
 
