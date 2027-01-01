@@ -13,6 +13,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
+mod fork; // [ag] Record the instruction before submitting a fork prompt.
 mod launch_flags;
 mod mcp_log_filter;
 mod remote;
@@ -1330,7 +1331,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             ClientRequest::ThreadFork {
                 request_id: request_ids.next(),
                 params: ThreadForkParams {
-                    thread_id: source_thread_id,
+                    thread_id: source_thread_id.clone(),
                     model: overrides.model.clone(),
                     model_provider: overrides.model_provider.clone(),
                     cwd: Some(config.cwd.to_string_lossy().to_string()),
@@ -1353,6 +1354,13 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         )
         .await
         .map_err(anyhow::Error::msg)?;
+        fork::instruct(
+            &client,
+            request_ids.next(),
+            &source_thread_id,
+            &response.thread.id,
+        )
+        .await?;
         permissions = read_permissions(&response.thread).await?;
         let session_configured = session_configured_from_thread_response(
             &response.thread.session_id,

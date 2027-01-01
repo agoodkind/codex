@@ -1504,6 +1504,14 @@ async fn exec_fork_creates_distinct_threads_with_and_without_a_prompt() -> anyho
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 2);
     let fork_request = requests[1].body_json().to_string();
+    // [ag] The fork instruction precedes the first local prompt.
+    let instruction = "This chat is a fork of another conversation.";
+    assert_eq!(fork_request.matches(instruction).count(), 1);
+    let (before, after) = fork_request
+        .split_once(instruction)
+        .expect("fork instruction");
+    assert!(before.contains(&source_marker));
+    assert!(after.contains(&fork_marker));
     assert!(fork_request.contains(&source_marker));
     assert!(fork_request.contains(&fork_marker));
 
