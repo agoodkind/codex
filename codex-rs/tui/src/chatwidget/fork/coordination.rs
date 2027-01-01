@@ -173,19 +173,22 @@ impl ChatWidget {
 
     fn show_levels(&mut self, destination: Destination) {
         let default = self.local_settings.delegation.access;
-        let (title, current, back) = match &destination {
+        let (title, guidance, current, back) = match &destination {
             Destination::Global => (
                 "Default Coordination Level",
+                "Choose how much work the coordinator does across teams. Chats with their own level keep it.",
                 Some(default),
                 Some(Action::Root(3)),
             ),
             Destination::Chat => (
                 "Coordination Level for This Chat",
+                "Choose how much work the coordinator does in this chat. Select Use Global Default to reset it.",
                 self.coordination_choice().coordination(),
                 None,
             ),
             Destination::Plan(thread, team, selected) => (
                 "Choose a Coordination Level",
+                "Choose how the coordinator shares this work with subagents. Review its tools on the next screen.",
                 *selected,
                 Some(Action::ReturnToPlan(*thread, team.clone(), *selected)),
             ),
@@ -232,6 +235,7 @@ impl ChatWidget {
         items.push(SelectionItem::back());
         self.bottom_pane.show_selection_view(SelectionViewParams {
             title: Some(title.into()),
+            subtitle: Some(guidance.into()),
             on_cancel: Some(Box::new(move |tx| {
                 if let Some(action) = &back {
                     tx.send(AppEvent::ForkSetting(event(action.clone())));
@@ -300,9 +304,20 @@ impl ChatWidget {
         });
         let thread = self.thread_id;
         let catalog = self.model_catalog.clone();
+        let guidance = match destination {
+            Destination::Global => {
+                "Choose the coordinator’s default tools for all teams. Subagent permissions stay unchanged."
+            }
+            Destination::Chat => {
+                "Choose the tools the coordinator can use in this chat. Subagent permissions stay unchanged."
+            }
+            Destination::Plan(..) => {
+                "Choose the tools the coordinator can use. Press Enter to review the plan settings before starting."
+            }
+        };
         let picker = MultiSelectPicker::builder(
             access.level.label().into(),
-            Some(access.level.instructions().into()),
+            Some(guidance.into()),
             self.app_event_tx.clone(),
         )
         .list_keymap(self.bottom_pane.list_keymap())

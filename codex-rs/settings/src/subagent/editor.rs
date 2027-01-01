@@ -41,6 +41,17 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
         ));
     }
     items.push(item("Add Subagent", Action::AddMember(draft.clone())));
+    let guidance = if draft.team.name.trim().is_empty() {
+        "Name the team and add at least one subagent. The coordinator starts with this chat’s model."
+    } else if draft.team.subagents.is_empty() {
+        "Choose Add Subagent to select a model and the kinds of tasks it should handle."
+    } else if index.is_some() {
+        "Select a member to make changes. Saving updates the team for every account that uses it."
+    } else if config.teams.is_empty() {
+        "Add another subagent or save this team as the global default."
+    } else {
+        "Save this team to make it available in any chat. Existing defaults stay the same."
+    };
     items.push(Choice {
         disabled_reason: if draft.team.name.trim().is_empty() {
             Some("Enter a team name.".into())
@@ -65,12 +76,14 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
     } else {
         "New Team"
     };
-    menu(EDIT_TEAM, title, items, selected, back)
+    let mut result = menu(EDIT_TEAM, title, items, selected, back);
+    result.subtitle = Some(guidance.into());
+    result
 }
 
 pub fn edit_member(draft: MemberDraft, labels: &TeamLabels, selected: usize) -> Menu {
     let back = Action::Edit(draft.team.clone(), draft.index + 2);
-    menu(
+    let mut result = menu(
         "delegation-edit-member",
         "Edit Subagent",
         vec![
@@ -89,7 +102,9 @@ pub fn edit_member(draft: MemberDraft, labels: &TeamLabels, selected: usize) -> 
         ],
         selected,
         back,
-    )
+    );
+    result.subtitle = Some("Choose a model, reasoning effort and type of work. Select Save Team in the team editor to keep the changes.".into());
+    result
 }
 
 pub fn capabilities(draft: MemberDraft, labels: &TeamLabels) -> Menu {
@@ -115,8 +130,16 @@ pub fn capabilities(draft: MemberDraft, labels: &TeamLabels) -> Menu {
         .iter()
         .position(|item| item.is_current)
         .unwrap_or_default();
-    let mut result = menu("delegation-capability", "Capability", items, selected, back);
-    result.subtitle = Some(target);
+    let mut result = menu(
+        "delegation-capability",
+        "Subagent Capability",
+        items,
+        selected,
+        back,
+    );
+    result.subtitle = Some(format!(
+        "{target}\nChoose which tasks suit this subagent. This choice does not change reasoning effort."
+    ));
     result
 }
 
@@ -167,16 +190,19 @@ pub fn confirm_delete(
     );
     if replacement {
         result.subtitle = Some(format!(
-            "Choose a new global default. Codex deletes {} when a team is selected.",
+            "Selecting a replacement makes it the global default and deletes {}.",
             draft.team.name
         ));
     } else if needs_replacement {
         result.subtitle = Some(format!(
-            "{} is the global default. Choose a replacement to delete it.",
+            "{} is the global default. Choose a replacement before deleting this team.",
             draft.team.name
         ));
     } else {
-        result.subtitle = Some(format!("Delete {} from Agent Teams?", draft.team.name));
+        result.subtitle = Some(format!(
+            "Delete {}? This removes the team from every account. Existing workers can finish their tasks.",
+            draft.team.name
+        ));
     }
     let affected = config
         .provider_overrides

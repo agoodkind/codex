@@ -277,7 +277,7 @@ impl App {
                     Err(error) => (None, Some(error)),
                 };
                 let mut view = ui::plan(thread, team, None, 0);
-                view.subtitle = error;
+                view.subtitle = error.or(view.subtitle);
                 self.chat_widget
                     .show_selection_view(fork::delegation_view(view));
             }

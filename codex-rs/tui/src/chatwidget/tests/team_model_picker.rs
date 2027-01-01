@@ -7,6 +7,7 @@ use crate::chatwidget::provider_models::team::TEAM_REASONING_VIEW_ID;
 use codex_config::config_toml::delegation::TeamTarget;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::protocol::MultiAgentVersion;
+use codex_settings::subagent::TeamRole;
 
 fn provider(id: &str, name: &str, group: Option<&str>) -> PickerProvider {
     PickerProvider {
@@ -92,6 +93,7 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     let picked = Arc::new(std::sync::Mutex::new(None));
     let picked_target = picked.clone();
     chat.open_team_model_picker(
+        TeamRole::Coordinator,
         Some(draft.clone()),
         move |target, _| *picked_target.lock().unwrap() = Some(target),
         |_| panic!("accepting a draft never cancels the editor"),
@@ -131,6 +133,7 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         "{rendered}"
     );
     assert!(rendered.contains("Draft Model"), "{rendered}");
+    assert!(rendered.contains("assigns tasks"), "{rendered}");
     assert!(
         !rendered.contains("Disabled Model") && !rendered.contains("Hidden Model"),
         "{rendered}"
@@ -139,6 +142,11 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         chat.handle_key_event(KeyCode::Char(character).into());
     }
     enter(&mut chat, &mut events);
+    let effort = render_bottom_popup(&chat, 60);
+    assert!(
+        effort.contains("coordinator") && effort.contains("Back"),
+        "{effort}"
+    );
     assert_eq!(
         chat.bottom_pane
             .selected_index_for_present_view(TEAM_REASONING_VIEW_ID),
@@ -183,6 +191,7 @@ async fn ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effor
         let pick = log.clone();
         let cancel = log.clone();
         chat.open_team_model_picker(
+            TeamRole::Subagent,
             None,
             move |target, _| pick.lock().unwrap().push(Some(target)),
             move |_| cancel.lock().unwrap().push(None),
@@ -195,6 +204,11 @@ async fn ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effor
             .unwrap();
         chat.on_picker_providers(request, vec![provider("work", "Work", None)]);
         chat.on_picker_models(request, "work".into(), Ok(vec![model.clone()]));
+        let models = render_bottom_popup(&chat, 60);
+        assert!(
+            models.contains("subagent") && models.contains("Back"),
+            "{models}"
+        );
         chat.handle_key_event(exit_key.into());
         if exit_key == KeyCode::Down {
             chat.handle_key_event(KeyCode::Enter.into());

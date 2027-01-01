@@ -15,6 +15,21 @@ mod policy; // [ag]
 pub use editor::*;
 pub use policy::*;
 
+#[derive(Clone, Copy)]
+pub enum TeamRole {
+    Coordinator,
+    Subagent,
+}
+
+impl TeamRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Coordinator => "coordinator",
+            Self::Subagent => "subagent",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Action {
     ImplementPlan,
@@ -153,7 +168,7 @@ pub fn root(config: &Delegation, selected: usize) -> Menu {
     let default = global_default_name(config);
     let saved = config.teams.len();
     let overrides = config.provider_overrides.len();
-    menu(
+    let mut result = menu(
         "delegation-settings",
         "Delegation",
         vec![
@@ -180,7 +195,13 @@ pub fn root(config: &Delegation, selected: usize) -> Menu {
         ],
         selected,
         Action::Close,
-    )
+    );
+    result.subtitle = Some(if saved == 0 {
+        "Start with Agent Teams. A coordinator assigns tasks to the subagents on its team."
+    } else {
+        "Choose a default team and decide how much work the coordinator does. Use Provider Overrides to change teams by account."
+    }.into());
+    result
 }
 
 pub fn target_label(target: &TeamTarget, labels: &TeamLabels) -> String {
@@ -257,25 +278,41 @@ pub fn list(
         });
     }
     items.push(item("New Team", Action::NewTeam(list.clone())));
-    let back = match list {
-        TeamList::Settings => Action::Root(0),
-        TeamList::Chat(_) => Action::Close,
-        TeamList::Plan(thread, team, access) => Action::ReturnToPlanTeams(thread, team, access),
+    let (guidance, back) = match list {
+        TeamList::Settings => (
+            "Select a team to edit its members. Any provider can use any team.",
+            Action::Root(0),
+        ),
+        TeamList::Chat(_) => (
+            "Choose a team for this chat. Subagents already at work keep their models.",
+            Action::Close,
+        ),
+        TeamList::Plan(thread, team, access) => (
+            "Choose a team for this plan. Codex waits for confirmation before starting work.",
+            Action::ReturnToPlanTeams(thread, team, access),
+        ),
         _ => unreachable!("preference screens have their own menus"),
     };
     let mut result = menu("delegation-teams", "Agent Teams", items, selected, back);
-    if config.teams.is_empty() {
-        result.subtitle = Some(format!(
-            "A coordinator assigns work to subagents. Any provider can use any team.\n{}\n\nNo saved teams yet.",
+    result.subtitle = Some(if config.teams.is_empty() {
+        format!(
+            "A team has one coordinator and one or more subagents. The first team becomes the global default.\n{}",
             Capability::ALL
                 .map(|capability| format!("{}: {}", capability.label(), capability.description()))
                 .join("\n")
-        ));
-    }
+        )
+    } else {
+        guidance.into()
+    });
     result
 }
 
 pub fn plan(thread: ThreadId, team: Option<Team>, access: Option<Access>, selected: usize) -> Menu {
+    let guidance = match (team.is_some(), access.is_some()) {
+        (false, _) => "Open Agent Teams to choose or create a team for this plan.",
+        (true, false) => "Choose how much work the coordinator should do, then review its tools.",
+        (true, true) => "Select Implement Plan to leave Plan mode and start work with this team.",
+    };
     let mut items = vec![
         value(
             "Agent Teams",
@@ -305,13 +342,15 @@ pub fn plan(thread: ThreadId, team: Option<Team>, access: Option<Access>, select
             ..item("Implement Plan", Action::Close)
         },
     });
-    menu(
+    let mut result = menu(
         "delegation-implement-plan",
         "Delegation",
         items,
         selected,
         Action::ReopenPlan(thread),
-    )
+    );
+    result.subtitle = Some(guidance.into());
+    result
 }
 
 pub fn choose_preference(
@@ -368,12 +407,12 @@ pub fn choose_preference(
     };
     let mut result = menu("delegation-team-preference", &title, items, selected, back);
     if config.teams.is_empty() {
-        result.subtitle = Some("Create an agent team before setting a preference.".into());
+        result.subtitle = Some("Create a team first. Codex uses it as the global default.".into());
     } else if provider.is_some() {
-        result.subtitle = Some("Choose a preferred team for chats with this provider.".into());
+        result.subtitle = Some("Choose a team for this account. Select Use Global Default to follow future changes to the default team.".into());
     } else {
         result.subtitle =
-            Some("Codex uses this team unless the chat's provider has an override.".into());
+            Some("Choose the team Codex uses when Delegation starts. Accounts with an override keep their own team.".into());
     }
     result
 }
@@ -406,9 +445,11 @@ pub fn provider_overrides(config: &Delegation, providers: &ProviderNames, select
         selected,
         Action::Root(2),
     );
-    result.subtitle = Some(
-        "Codex chooses an override based on the chat's provider before entering Delegation.".into(),
-    );
+    result.subtitle = Some(if config.teams.is_empty() {
+        "Create a team first. Then choose which accounts use it."
+    } else {
+        "Select an account to change its team. Codex checks the chat’s account before entering Delegation."
+    }.into());
     result
 }
 

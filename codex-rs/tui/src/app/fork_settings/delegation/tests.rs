@@ -55,6 +55,7 @@ async fn ag_plan_delegation_waits_for_an_explicit_level() {
         .show_selection_view(fork::delegation_view(menu));
     let popup = render_bottom_popup(&app.chat_widget, 106);
     assert!(popup.contains("Choose a Level"), "{popup}");
+    assert!(popup.contains("review its tools"), "{popup}");
     assert!(popup.contains("Confirm a coordination level."), "{popup}");
     app.chat_widget
         .handle_key_event(crossterm::event::KeyCode::Down.into());

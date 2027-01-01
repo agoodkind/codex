@@ -793,12 +793,13 @@ impl ChatWidget {
             });
         }
 
-        let header = self.model_picker_header(
-            vec![Line::from(
-                format!("Select Reasoning Level for {model_label}").bold(),
-            )],
-            team.is_some(),
-        );
+        let mut header = vec![Line::from(
+            format!("Select Reasoning Level for {model_label}").bold(),
+        )];
+        if let Some(team) = team {
+            header.push(Line::from(team.effort_guidance().dim()));
+        }
+        let header = self.model_picker_header(header, team.is_some());
         let initial_selected_idx =
             reasoning_initial_selection(&items, &choices, default_choice.as_ref(), team.is_some());
         if team.is_some() {
@@ -891,7 +892,11 @@ impl ChatWidget {
         let header = self.model_picker_header(
             vec![
                 Line::from("Advanced Reasoning".bold()),
-                Line::from("⚠ Consumes usage limits faster".cyan()),
+                Line::from(if team.is_some() {
+                    "Reserve these levels for demanding tasks. They use more of the account’s allowance."
+                } else {
+                    "⚠ Consumes usage limits faster"
+                }.cyan()),
             ],
             team.is_some(),
         );

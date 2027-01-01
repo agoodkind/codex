@@ -236,7 +236,7 @@ Codex chooses new nicknames from a list of historical figures unless the role su
 
 ### Create an agent team
 
-A team has one coordinator and one or more subagents. The coordinator chooses a team member for each assignment. Each member can use a different account, model and reasoning effort.
+A team has one coordinator and one or more subagents. The coordinator chooses a team member for each assignment. Each member can use a different account, model and reasoning effort. Each Delegation menu explains how its choices affect the team or the current chat.
 
 1. Open **Models > Delegation > Agent Teams** in `/config` and select **New Team**.
 2. Enter a unique name. **Coordinator** starts with the current chat model and reasoning effort. Select that row to change either setting.

@@ -467,8 +467,14 @@ impl ChatWidget {
                 &mut search_items,
             );
         }
-        let header = if team.is_some() {
-            self.model_picker_header(vec![Line::from(title.bold())], /*team*/ true)
+        let header = if let Some(team) = team {
+            self.model_picker_header(
+                vec![
+                    Line::from(title.bold()),
+                    Line::from(team.guidance(&page).dim()),
+                ],
+                /*team*/ true,
+            )
         } else if let Some(destination) = &self.fork.provider_picker.destination {
             self.settings_header(destination, &title)
         } else if let Some(provider) = self.missing_provider() {

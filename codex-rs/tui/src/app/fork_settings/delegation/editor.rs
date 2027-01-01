@@ -4,6 +4,7 @@ use codex_config::config_toml::delegation::Capability;
 use codex_config::config_toml::delegation::Member;
 use codex_settings::subagent::Draft;
 use codex_settings::subagent::MemberDraft;
+use codex_settings::subagent::TeamRole;
 use codex_settings::subagent::stage_delete;
 use codex_settings::subagent::stage_save;
 use uuid::Uuid;
@@ -41,9 +42,9 @@ impl App {
                 let tx = self.app_event_tx.clone();
                 let mut view = CustomPromptView::new(
                     "Team Name".into(),
-                    "Enter a unique team name".into(),
+                    "Code Review".into(),
                     draft.team.name.clone(),
-                    None,
+                    Some("Choose a unique name that makes the team easy to recognize.".into()),
                     Box::new(move |name| send(&tx, Action::Named(draft.clone(), name))),
                 )
                 .with_back_button();
@@ -70,6 +71,7 @@ impl App {
             Action::PickCoordinator(draft) => {
                 let cancel = draft.clone();
                 self.chat_widget.open_team_model_picker(
+                    TeamRole::Coordinator,
                     Some(draft.team.coordinator.clone()),
                     move |target, tx| {
                         let mut draft = draft.clone();
@@ -91,12 +93,13 @@ impl App {
             Action::EditMember(draft, selected) => {
                 let (labels, error) = self.delegation_labels(server, &config).await;
                 let mut view = ui::edit_member(draft, &labels, selected);
-                view.subtitle = error;
+                view.subtitle = error.or(view.subtitle);
                 view
             }
             Action::PickMemberModel(draft) => {
                 let cancel = draft.clone();
                 self.chat_widget.open_team_model_picker(
+                    TeamRole::Subagent,
                     Some(draft.member.target.clone()),
                     move |target, tx| {
                         let mut draft = draft.clone();
@@ -121,7 +124,7 @@ impl App {
                 }
                 let (labels, error) = self.delegation_labels(server, &config).await;
                 let mut view = ui::edit_member(draft, &labels, 1);
-                view.subtitle = error;
+                view.subtitle = error.or(view.subtitle);
                 view
             }
             Action::SaveMember(mut draft) => {
@@ -234,7 +237,7 @@ impl App {
         let config = self.local_settings.delegation.normalized();
         let (labels, provider_error) = self.delegation_labels(server, &config).await;
         let mut view = ui::edit(&config, draft, &labels, selected);
-        view.subtitle = error.or(provider_error);
+        view.subtitle = error.or(provider_error).or(view.subtitle);
         let params = fork::delegation_view(view);
         if replace {
             self.chat_widget
@@ -249,6 +252,7 @@ impl App {
         let target = member.as_ref().map(|member| member.target.clone());
         let cancel = draft.clone();
         self.chat_widget.open_team_model_picker(
+            TeamRole::Subagent,
             target,
             move |target, tx| {
                 let member = Member {

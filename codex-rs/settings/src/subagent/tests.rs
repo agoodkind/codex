@@ -77,7 +77,10 @@ fn ag_team_picker_lists_every_member_and_uses_provider_display_names() {
         &labels,
     );
     assert_eq!(
-        picker.subtitle.as_deref(),
+        picker
+            .subtitle
+            .as_deref()
+            .and_then(|text| text.lines().next()),
         Some("OpenAI / Lead Model (High)")
     );
 }

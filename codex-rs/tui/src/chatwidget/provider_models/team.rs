@@ -2,6 +2,7 @@
 
 use super::*;
 use codex_config::config_toml::delegation::TeamTarget;
+use codex_settings::subagent::TeamRole;
 
 pub(in crate::chatwidget) const TEAM_MODELS_VIEW_ID: &str = "team-models";
 pub(in crate::chatwidget) const TEAM_REASONING_VIEW_ID: &str = "team-reasoning";
@@ -13,12 +14,40 @@ type Cancel = dyn Fn(&AppEventSender) + Send + Sync;
 #[derive(Clone)]
 pub(in crate::chatwidget) struct TeamModelSelection {
     request_id: Uuid,
+    role: TeamRole,
     current: Option<TeamTarget>,
     on_pick: Arc<PickTarget>,
     on_cancel: Arc<Cancel>,
 }
 
 impl TeamModelSelection {
+    pub(super) fn guidance(&self, page: &ProviderPage) -> String {
+        let role = self.role.label();
+        match page {
+            ProviderPage::Providers => {
+                format!("Choose a provider for the {role}, or search across providers for a model.")
+            }
+            ProviderPage::Accounts(_) => {
+                format!("Choose the account the {role} will use for requests.")
+            }
+            ProviderPage::Models(_) => match self.role {
+                TeamRole::Coordinator => {
+                    "Choose the model that assigns tasks and combines the results.".into()
+                }
+                TeamRole::Subagent => {
+                    "Choose the model this subagent uses for assigned tasks.".into()
+                }
+            },
+        }
+    }
+
+    pub(in crate::chatwidget) fn effort_guidance(&self) -> String {
+        format!(
+            "Higher effort gives the {} more time to reason through complex tasks.",
+            self.role.label()
+        )
+    }
+
     pub(super) fn is_current_provider(&self, provider: &str) -> bool {
         self.current
             .as_ref()
@@ -140,6 +169,7 @@ impl ChatWidget {
 
     pub(crate) fn open_team_model_picker(
         &mut self,
+        role: TeamRole,
         current: Option<TeamTarget>,
         on_pick: impl Fn(TeamTarget, &AppEventSender) + Send + Sync + 'static,
         on_cancel: impl Fn(&AppEventSender) + Send + Sync + 'static,
@@ -150,6 +180,7 @@ impl ChatWidget {
         picker.request = Some(request_id);
         picker.team = Some(TeamModelSelection {
             request_id,
+            role,
             current,
             on_pick: Arc::new(on_pick),
             on_cancel: Arc::new(on_cancel),
