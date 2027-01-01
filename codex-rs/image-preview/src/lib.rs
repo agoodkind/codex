@@ -15,9 +15,11 @@ pub use controls::Corners;
 pub use controls::Lightbox;
 pub use controls::TRASH;
 pub use sizing::Layout;
+pub use sizing::PreviewRows;
 pub use sizing::Surface;
 pub use sizing::Tile;
 pub use sizing::WIDTH;
+pub use sizing::collapse_targets;
 pub use viewer::Effect;
 pub use viewer::Event;
 pub use viewer::Fullscreen;
@@ -70,6 +72,7 @@ impl Attachment {
 pub enum Action {
     Remove,
     Toggle,
+    CollapseRow,
     Fullscreen,
     External,
 }
@@ -88,4 +91,10 @@ pub struct Hit {
     pub attachment: Attachment,
     pub action: Action,
     pub hover: Rect,
+}
+
+impl Hit {
+    pub fn same_image(&self, other: &Self) -> bool {
+        self.owner == other.owner && self.attachment == other.attachment
+    }
 }

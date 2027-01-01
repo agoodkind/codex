@@ -84,5 +84,46 @@ fn ag_release_over_another_attachment_does_not_expand_it() {
         viewer.input(up, Some(hit("two"))),
         Effect::Consumed
     ));
-    assert!(viewer.selected_image().is_none());
+    assert!(viewer.expanded_images().next().is_none());
+}
+
+#[test]
+fn ag_each_occurrence_expands_and_collapses_independently() {
+    let hit = |slot| Hit {
+        owner: Some(Owner {
+            cell: Some(0),
+            slot,
+        }),
+        area: Rect::new(0, 0, 6, 3),
+        hover: Rect::new(0, 0, 6, 3),
+        attachment: Attachment::Data("shared".into()),
+        action: Action::Toggle,
+    };
+    let mut viewer = Viewer::default();
+    for (slot, expected) in [(0, vec![0]), (1, vec![0, 1]), (0, vec![1]), (1, vec![])] {
+        assert!(matches!(viewer.activate(hit(slot), None), Effect::Redraw));
+        assert_eq!(
+            viewer
+                .expanded_images()
+                .map(|(owner, _)| owner.slot)
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn ag_preview_rows_wrap_and_share_the_blank_collapse_target() {
+    let mut rows = super::PreviewRows::new(20);
+    let a = rows.place(8, 5);
+    let b = rows.place(8, 6);
+    let c = rows.place(6, 3);
+    assert_eq!(a, Rect::new(0, 0, 8, 5));
+    assert_eq!(b, Rect::new(9, 0, 8, 6));
+    assert_eq!(c, Rect::new(0, 7, 6, 3));
+    let blank = Rect::new(17, 0, 3, 6);
+    assert_eq!(
+        super::collapse_targets(&[(a, true), (b, true), (c, false)], 20),
+        [(0, blank), (1, blank)]
+    );
 }

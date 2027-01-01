@@ -39,6 +39,19 @@ impl std::fmt::Debug for RestartForm {
     }
 }
 
+impl super::BottomPane {
+    pub(crate) fn question_panel_visible(&self) -> bool {
+        self.active_view().map_or_else(
+            || {
+                self.questions
+                    .as_ref()
+                    .is_some_and(|questions| questions.expanded)
+            },
+            |view| view.is_question_panel(),
+        )
+    }
+}
+
 /// Stop hints and update notices each reserve a fixed row above the composer.
 pub(super) fn push_notice<'a>(
     column: &mut FlexRenderable<'a>,

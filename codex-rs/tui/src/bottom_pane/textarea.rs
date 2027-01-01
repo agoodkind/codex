@@ -1715,6 +1715,15 @@ impl TextArea {
         self.preferred_col = None;
     }
 
+    pub(crate) fn cursor_on_first_visual_line(&self) -> bool {
+        let cache = self.wrap_cache.borrow();
+        if let Some(cache) = cache.as_ref() {
+            return wrapping::cursor_position(self, &cache.lines, cache.width)
+                .is_some_and(|(row, _)| row == 0);
+        }
+        !self.text[..self.cursor_pos].contains('\n')
+    }
+
     pub fn move_cursor_up(&mut self) {
         // If we have a wrapping cache, prefer navigating across wrapped (visual) lines.
         if let Some((target_col, maybe_line)) = {

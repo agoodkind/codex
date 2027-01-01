@@ -45,25 +45,31 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
         let mut frame = tui.terminal.get_frame();
         let view = &mut app.transcript_view;
         view.render(frame.area(), frame.buffer, cells);
-        if app.chat_widget.fork.previews.state.fullscreen.is_none() {
+        let inline = app.chat_widget.fork.previews.state.fullscreen.is_none();
+        if inline {
             frame.image_placements = app.transcript_view.image_placements();
-            if frame.image_placements.is_empty() {
-                app.transcript_view
-                    .request_visible_images(&frames, async { true });
+            if let Some(area) = frame.image_placements.first().map(|image| image.area) {
+                app.paint_attachment_controls(&mut frame, &frames, None);
+                assert!(
+                    frame
+                        .image_placements
+                        .iter()
+                        .all(|p| area.intersection(p.area) == p.area)
+                );
+                let controls = buffer_text(frame.buffer);
+                assert!(controls.contains("↗\u{fe0e}"));
+                assert!(controls.contains("⛶"));
+                assert!(!controls.contains('🗑'));
+                return area;
             }
+            app.transcript_view
+                .request_visible_images(&frames, async { true });
+        } else {
+            app.paint_attachment_controls(&mut frame, &frames, None);
         }
-        app.paint_attachment_controls(&mut frame, &frames, None);
         if let [image] = frame.image_placements.as_slice() {
             let area = image.area;
-            if app.chat_widget.fork.previews.state.fullscreen.is_none() {
-                let hits = app.transcript_view.preview_hits();
-                assert_eq!(hits.len(), 3);
-                assert!(
-                    hits.iter()
-                        .all(|hit| hit.hover == area && hit.action != Action::Remove)
-                );
-            }
-            if app.chat_widget.fork.previews.state.fullscreen.is_some() {
+            {
                 let viewport = frame.area();
                 assert_eq!(
                     area,
@@ -91,22 +97,6 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                 assert!(!controls.contains("Remove"));
                 return area;
             }
-            let point = center(area);
-            let TuiEvent::Mouse(pointer) = mouse(MouseEventKind::Moved, point.x, point.y) else {
-                unreachable!();
-            };
-            app.paint_attachment_controls(&mut frame, &frames, Some(pointer));
-            assert!(
-                frame
-                    .image_placements
-                    .iter()
-                    .all(|p| area.intersection(p.area) == p.area)
-            );
-            let hover = buffer_text(frame.buffer);
-            assert!(hover.contains("↗\u{fe0e}"));
-            assert!(hover.contains("⛶"));
-            assert!(!hover.contains('🗑'));
-            return area;
         }
         assert_eq!(attempt, 0, "{}", buffer_text(frame.buffer));
         drop(frames);
@@ -158,6 +148,90 @@ async fn ag_split_chat_reply_uses_the_configured_thumbnail_size() -> color_eyre:
     let tile = draw(pane, &mut tui).expect("the companion pane should show the screenshot");
     assert_eq!((tile.width, tile.height), (12, 4));
     assert!(tile.right() <= layout.divider);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ag_question_panel_keeps_transcript_previews_visible() -> color_eyre::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("screen.png");
+    image::RgbImage::new(320, 320).save(&path)?;
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(true)?;
+    let size = tui.terminal.size()?;
+    app.chat_widget
+        .set_pet_image_support_for_tests(PetImageSupport::Supported(ImageProtocol::Kitty));
+    app.transcript_cells = vec![Arc::new(crate::history_cell::new_user_prompt(
+        "[Image #1]".into(),
+        Vec::new(),
+        Vec::new(),
+        vec![
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?)
+            )
+            .into(),
+        ],
+    ))];
+    let mut frames = crate::tui::test_support::record_frame_requests(&mut tui);
+    app.render_owned_transcript(&mut tui, size)?;
+    app.transcript_view
+        .request_visible_images(&tui.frame_requester(), async { true });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while tui.retained_images.is_empty() {
+            frames.recv().await.expect("image should request a redraw");
+            app.render_owned_transcript(&mut tui, size)?;
+        }
+        Ok::<(), color_eyre::Report>(())
+    })
+    .await??;
+    app.chat_widget
+        .handle_request_user_input_now(crate::bottom_pane::UserInputRequest {
+            thread_id: codex_protocol::ThreadId::new(),
+            request_id: codex_app_server_protocol::RequestId::Integer(1),
+            questions: vec![codex_app_server_protocol::ToolRequestUserInputQuestion {
+                id: "choice".into(),
+                header: "Question".into(),
+                question: "Which option?".into(),
+                is_other: false,
+                is_secret: false,
+                options: Some(vec![
+                    codex_app_server_protocol::ToolRequestUserInputOption {
+                        label: "First".into(),
+                        description: "The first option.".into(),
+                    },
+                ]),
+            }],
+            is_blocking: true,
+        });
+    app.render_owned_transcript(&mut tui, size)?;
+    let screen = buffer_text(last_rendered_buffer(&tui.terminal));
+    assert!(screen.contains("Which option?"));
+    assert!(!screen.contains("⛶"));
+    let hit = app
+        .transcript_view
+        .preview_hits()
+        .into_iter()
+        .find(|hit| hit.action == Action::Toggle)
+        .expect("visible preview");
+    assert!(
+        tui.retained_images
+            .iter()
+            .any(|image| image.area == hit.hover)
+    );
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        assert!(
+            !app.preview_input(&tui, &mouse(kind, hit.area.x, hit.area.y), |_, _| panic!(
+                "preview should not open"
+            ))
+        );
+    }
+    assert!(app.chat_widget.fork.previews.expanded_images().is_empty());
+    tui.set_owned_screen(false)?;
     Ok(())
 }
 

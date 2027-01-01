@@ -49,7 +49,6 @@ impl App {
         let buffer = tui.terminal.previous_buffer();
         if self.hovered_sidebar_target(previous_position)
             != self.hovered_sidebar_target(current_position)
-            || self.hovered_preview(previous_position) != self.hovered_preview(current_position)
             || self.hover_target_areas(self.hover_pointer(tui, previous), buffer)
                 != self.hover_target_areas(self.hover_pointer(tui, current), buffer)
         {

@@ -52,24 +52,35 @@ pub(crate) fn render_attachment(
 pub(crate) struct Draft {
     pub(crate) interactive: bool,
     pub(crate) preferred: u16,
-    pub(crate) expanded: Option<Attachment>,
+    pub(crate) expanded: Vec<Attachment>,
+    pub(crate) tiles: std::cell::RefCell<Vec<Hit>>,
+    pub(crate) viewport: std::cell::Cell<Rect>,
+    pub(crate) content_height: std::cell::Cell<u16>,
+    pub(crate) scroll: std::cell::Cell<u16>,
+    pub(crate) focus: Option<Attachment>,
+    pub(crate) reveal_focus: bool,
     pub(crate) hits: std::cell::RefCell<Vec<Hit>>,
 }
 
 impl Draft {
-    pub(super) fn layout<'a>(
-        &self,
-        width: u16,
-        height: u16,
-        mut images: impl ExactSizeIterator<Item = &'a LocalImageAttachment>,
-    ) -> Layout {
-        let count = images.len();
-        let expanded = match &self.expanded {
-            Some(Attachment::Draft(selected)) => {
-                images.position(|image| image == selected.as_ref())
-            }
-            _ => None,
-        };
-        Layout::new(width, height, count, self.preferred.max(3), expanded)
+    pub(super) fn layout(&self, width: u16, height: u16, image: &LocalImageAttachment) -> Layout {
+        let expanded = self.expanded.iter().any(
+            |source| matches!(source, Attachment::Draft(selected) if image == selected.as_ref()),
+        );
+        Layout::new(
+            width,
+            height,
+            1,
+            self.preferred.max(3),
+            expanded.then_some(0),
+        )
+    }
+
+    pub(crate) fn scroll_to(&self, row: u16) {
+        let limit = self
+            .content_height
+            .get()
+            .saturating_sub(self.viewport.get().height);
+        self.scroll.set(row.min(limit));
     }
 }

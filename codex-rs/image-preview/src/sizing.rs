@@ -1,5 +1,5 @@
 //! [ag] Fit thumbnails and enlarged images within the terminal and pixel budget.
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 pub const WIDTH: u16 = 6;
 const MAX_ATTACHMENT_PIXELS: u32 = 8_000_000;
@@ -111,6 +111,67 @@ impl Layout {
             self.rows,
         )
     }
+}
+
+#[derive(Default)]
+pub struct PreviewRows {
+    bounds: Rect,
+    next: Position,
+    row_height: u16,
+}
+
+impl PreviewRows {
+    pub fn new(width: u16) -> Self {
+        Self {
+            bounds: Rect::new(0, 0, width, u16::MAX),
+            ..Self::default()
+        }
+    }
+
+    pub fn place(&mut self, columns: u16, rows: u16) -> Rect {
+        if self.next.x > 0 && self.next.x.saturating_add(columns) > self.bounds.width {
+            self.next.x = 0;
+            self.next.y = self
+                .next
+                .y
+                .saturating_add(self.row_height)
+                .saturating_add(1);
+            self.row_height = 0;
+        }
+        let area = Rect::new(
+            self.next.x,
+            self.next.y,
+            columns.min(self.bounds.width),
+            rows,
+        );
+        self.next.x = area.right().saturating_add(1);
+        self.row_height = self.row_height.max(rows);
+        area
+    }
+
+    pub fn height(&self) -> u16 {
+        self.next.y.saturating_add(self.row_height)
+    }
+}
+
+/// Assign unused columns to each enlarged image on its row.
+pub fn collapse_targets(tiles: &[(Rect, bool)], width: u16) -> Vec<(usize, Rect)> {
+    let mut targets = Vec::new();
+    let mut slot = 0;
+    for row in tiles.chunk_by(|left, right| left.0.y == right.0.y) {
+        let right = row.last().map_or(0, |(area, _)| area.right());
+        let height = row.iter().map(|(area, _)| area.height).max().unwrap_or(0);
+        let blank = Rect::new(right, row[0].0.y, width.saturating_sub(right), height);
+        if !blank.is_empty() {
+            targets.extend(
+                row.iter()
+                    .enumerate()
+                    .filter_map(|(index, (_, expanded))| expanded.then_some((slot + index, blank))),
+            );
+        }
+        slot += row.len();
+    }
+    targets
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

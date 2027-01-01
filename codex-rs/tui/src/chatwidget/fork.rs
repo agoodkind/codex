@@ -71,12 +71,31 @@ impl ChatWidget {
         }
     }
 
+    pub(crate) fn question_panel_visible(&self) -> bool {
+        self.bottom_pane.question_panel_visible()
+    }
+
+    pub(crate) fn can_focus_draft_images(&self) -> bool {
+        self.bottom_pane.composer_input_enabled()
+            && self
+                .bottom_pane
+                .composer_draft_preview()
+                .1
+                .cursor_on_first_visual_line()
+    }
+
+    pub(crate) fn draft_images(&self) -> &[crate::bottom_pane::LocalImageAttachment] {
+        self.bottom_pane.composer_local_images()
+    }
+
     pub(crate) fn remove_draft_image(
         &mut self,
         image: &crate::bottom_pane::LocalImageAttachment,
-        mouse: crossterm::event::MouseEvent,
+        mouse: Option<crossterm::event::MouseEvent>,
     ) -> bool {
-        if !self.prepare_composer_mouse(mouse) || !self.bottom_pane.remove_draft_image(image) {
+        if mouse.is_some_and(|mouse| !self.prepare_composer_mouse(mouse))
+            || !self.bottom_pane.remove_draft_image(image)
+        {
             return false;
         }
         self.refresh_startup_recovery();

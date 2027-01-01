@@ -29,12 +29,9 @@ impl TranscriptImages {
                 .map(|cell| cell.as_ptr().cast::<()>() as usize),
             slot,
         };
-        let expanded = settings
-            .expanded
-            .as_ref()
-            .is_some_and(|(selected, source)| {
-                *selected == owner && request.attachment().as_ref() == Some(source)
-            });
+        let expanded = settings.expanded.iter().any(|(selected, source)| {
+            *selected == owner && request.attachment().as_ref() == Some(source)
+        });
         let layout = Layout::new(
             width,
             settings.viewport / 2,

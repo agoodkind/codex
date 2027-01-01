@@ -19,7 +19,7 @@ impl Corners {
         let visible = self != Self::Hidden && !area.is_empty();
         let draft = self == Self::Draft;
         let (remove, external, fullscreen) = if area.width >= 27 && area.height >= 4 {
-            (REMOVE, "Open externally ↗\u{fe0e}", "Lightbox ⛶")
+            (REMOVE, "Open externally ↗\u{fe0e}", "Full screen ⛶")
         } else {
             (TRASH, "↗\u{fe0e}", "⛶")
         };
@@ -63,7 +63,7 @@ impl Corners {
                 }
                 Action::External => top.width -= rect.width,
                 Action::Fullscreen => bottom.width -= rect.width,
-                Action::Toggle => {}
+                Action::Toggle | Action::CollapseRow => {}
             }
         }
 
