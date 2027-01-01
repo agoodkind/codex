@@ -40,7 +40,7 @@ mod macos;
 use launch_policy::EnvProxyKind;
 use launch_policy::apply_launch_bypass;
 use launch_policy::launch_proxy_route;
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
 use launch_policy::proxy_env_value;
 use launch_policy::resolve_env_proxy_route;
 #[cfg(target_os = "windows")]
