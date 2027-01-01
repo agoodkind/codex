@@ -1118,6 +1118,10 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub auto_recap: bool,
 
+    /// [ag] Choose the initial mode for new terminal chats.
+    #[serde(default)]
+    pub startup_mode: crate::config_toml::delegation::StartupMode,
+
     // [ag] The emoji picker works independently of this setting.
     /// Allow the agent to react to the latest user message with an emoji.
     #[serde(default = "default_true")]

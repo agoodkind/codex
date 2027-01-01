@@ -4,8 +4,8 @@ use super::Config;
 use codex_config::config_toml::Compaction;
 use codex_config::config_toml::ProviderReasoning;
 use codex_config::config_toml::QuestionMode;
-use codex_config::config_toml::SubagentModel;
 use codex_config::config_toml::ToolsToml;
+use codex_config::config_toml::delegation::Delegation;
 use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
@@ -13,7 +13,7 @@ use serde::Deserialize;
 pub(super) struct UserPreferences {
     #[serde(flatten)]
     provider_reasoning: Box<ProviderReasoning>,
-    subagent_model: Option<SubagentModel>,
+    delegation: Delegation,
     compaction: Option<Compaction>,
     tools: Option<ToolsToml>,
 }
@@ -22,7 +22,7 @@ impl UserPreferences {
     pub(super) fn apply(self, config: &mut Config) -> std::io::Result<()> {
         config.compact_keep_percent = Compaction::validated_keep_percent(self.compaction.as_ref())?;
         config.provider_reasoning = self.provider_reasoning;
-        config.subagent_model = self.subagent_model;
+        config.delegation = self.delegation;
         config.request_user_input_blocking_only = blocking_questions(self.tools.as_ref());
         config.experimental_request_user_input_enabled = self
             .tools

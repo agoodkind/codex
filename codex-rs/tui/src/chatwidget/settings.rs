@@ -792,7 +792,6 @@ impl ChatWidget {
 
     pub(crate) fn set_effective_collaboration_mode(&mut self, mode: CollaborationMode) {
         let mode_kind = mode.mode;
-        self.remember_coordination(mode_kind);
         let settings = mode.settings;
         if mode_kind == ModeKind::Default {
             self.current_collaboration_mode = CollaborationMode {
@@ -943,6 +942,23 @@ impl ChatWidget {
     }
 
     pub(crate) fn set_collaboration_mask_from_user_action(&mut self, mask: CollaborationModeMask) {
+        // [ag] Only crossing the Delegation boundary changes the pair.
+        if let Some(mode) = mask.mode
+            && mode.is_delegation() != self.active_mode_kind().is_delegation()
+        {
+            self.request_pair_action(codex_settings::subagent::Action::Switch(mode));
+            return;
+        }
+        self.set_collaboration_mask_direct(mask);
+    }
+
+    pub(crate) fn set_collaboration_mask_direct(&mut self, mut mask: CollaborationModeMask) {
+        if let Some(key) = self.active_mode_kind().pair_key()
+            && let Some(mode) = mask.mode
+            && mode.is_delegation()
+        {
+            mask.mode = Some(mode.with_pair(Some(key)));
+        }
         // [ag] TurnStarted supplies the identifier for a prompt the server just accepted.
         if self.input_queue.user_turn_pending_start && !self.turn_lifecycle.is_running_or_admitted()
         {
@@ -990,8 +1006,12 @@ impl ChatWidget {
         let was_paused = self.paused_daybreak_model().is_some();
         let previous_effort = self.effective_reasoning_effort();
         self.apply_provider_reasoning(&mut mask);
+        // [ag] A change to coordinator access preserves the active pair.
+        if previous_mode.is_delegation() && mask.mode.is_some_and(ModeKind::is_delegation) {
+            mask.model = Some(previous_model.clone());
+            mask.reasoning_effort = Some(previous_effort.clone());
+        }
         self.active_collaboration_mask = Some(mask);
-        self.remember_coordination(self.active_mode_kind());
         self.update_collaboration_mode_indicator();
         self.notify_daybreak_change(was_paused);
         self.refresh_model_dependent_surfaces();

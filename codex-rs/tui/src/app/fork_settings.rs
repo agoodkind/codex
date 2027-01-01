@@ -1,4 +1,5 @@
 //! [ag] Resolve provider catalogs and save fork preferences in their owning configuration.
+mod delegation;
 use super::App;
 use super::provider;
 use crate::app_event::AppEvent;
@@ -46,11 +47,11 @@ impl App {
                 | Page::SuggestionModel
                 | Page::SharedModel
                 | Page::ModelPicker
-                | Page::Subagent
                 | Page::Provider),
             ) => {
                 self.load_fork_catalog(server, page);
             }
+            Event::Open(Page::Subagent) => self.open_delegation(),
             Event::Open(page) => {
                 let view = fork::menu(page, &self.local_settings);
                 self.chat_widget.show_selection_view(view);
@@ -63,11 +64,6 @@ impl App {
                 if matches!(dismissed.has_changed(), Ok(false)) {
                     let view = if page == Page::ModelPicker {
                         fork::picker_providers(&self.local_settings, choices)
-                    } else if page == Page::Subagent {
-                        fork::view(codex_settings::subagent::providers(
-                            self.local_settings.subagent_model.as_ref(),
-                            choices,
-                        ))
                     } else {
                         fork::view(codex_settings::catalog(
                             page,
@@ -79,21 +75,11 @@ impl App {
                         .replace_selection_view_if_present(fork::LOADING, view);
                 }
             }
-            Event::PickRule(provider, model) => {
-                let view = fork::view(codex_settings::subagent::rules(
-                    self.local_settings.subagent_model.as_ref(),
-                    provider,
-                    model,
-                ));
-                self.chat_widget.show_selection_view(view);
-            }
-            Event::SaveSubagent(choice) => {
-                let notice = self
-                    .save_subagent_model(server, choice)
-                    .await
-                    .err()
-                    .map(|error| format!("Could not save the subagent model: {error:#}"));
-                self.chat_widget.refresh_config_panel(notice);
+            Event::Delegation(action) => {
+                if let Err(error) = self.delegation_action(server, *action).await {
+                    self.chat_widget
+                        .add_error_message(format!("Delegation: {error:#}"));
+                }
             }
             Event::PickModel(page, provider) => {
                 let models = server.list_provider_models(provider.clone());
@@ -108,21 +94,13 @@ impl App {
                 );
             }
             Event::Models {
-                page,
+                page: _,
                 provider,
                 dismissed,
                 models,
             } => {
                 if matches!(dismissed.has_changed(), Ok(false)) {
-                    let view = if page == Page::Subagent {
-                        fork::view(codex_settings::subagent::models(
-                            self.local_settings.subagent_model.as_ref(),
-                            provider,
-                            models,
-                        ))
-                    } else {
-                        fork::picker_models(&self.local_settings, provider, models)
-                    };
+                    let view = fork::picker_models(&self.local_settings, provider, models);
                     self.chat_widget
                         .replace_selection_view_if_present(fork::LOADING, view);
                 }
@@ -211,13 +189,13 @@ impl App {
         let handle = server.request_handle();
         self.load_fork_choices(
             async move {
-                if matches!(page, Page::Provider | Page::ModelPicker | Page::Subagent) {
+                if matches!(page, Page::Provider | Page::ModelPicker) {
                     let list = provider::rpc::list_providers(&handle).await?;
                     return Ok(list
                         .data
                         .into_iter()
                         .filter(|p| {
-                            if matches!(page, Page::ModelPicker | Page::Subagent) {
+                            if matches!(page, Page::ModelPicker) {
                                 return AppServerSession::picker_eligible(p);
                             }
                             matches!(
@@ -242,27 +220,6 @@ impl App {
                 choices,
             },
         );
-    }
-
-    async fn save_subagent_model(
-        &mut self,
-        server: &mut AppServerSession,
-        choice: Option<codex_config::config_toml::SubagentModel>,
-    ) -> color_eyre::Result<()> {
-        let path = Page::Subagent.path();
-        let edit = match &choice {
-            Some(choice) => {
-                config_update::replace_config_value(path, serde_json::to_value(choice)?)
-            }
-            None => config_update::clear_config_value(path),
-        };
-        let reply = config_update::write_config_batch(server.request_handle(), vec![edit]).await?;
-        if let Some(overridden) = reply.overridden_metadata {
-            color_eyre::eyre::bail!("{}", overridden.message);
-        }
-        self.local_settings.subagent_model = choice;
-        self.reload_fork_preferences(server, Page::Subagent, None)
-            .await
     }
 
     async fn persist_model_preference(
@@ -352,8 +309,8 @@ impl App {
         if server.uses_remote_workspace() {
             resolved.question_mode = self.local_settings.question_mode;
             resolved
-                .subagent_model
-                .clone_from(&self.local_settings.subagent_model);
+                .delegation
+                .clone_from(&self.local_settings.delegation);
             resolved.keep_recent_percent = self.local_settings.keep_recent_percent;
             if page == Page::Questions {
                 resolved.question_mode = serde_json::from_value(serde_json::json!(value))?;

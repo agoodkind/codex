@@ -1821,6 +1821,39 @@
       },
       "type": "object"
     },
+    "Coordination": {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "type": "boolean"
+        },
+        "inspect": {
+          "type": "boolean"
+        },
+        "level": {
+          "$ref": "#/definitions/CoordinationLevel"
+        },
+        "web": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commands",
+        "inspect",
+        "level",
+        "web"
+      ],
+      "type": "object"
+    },
+    "CoordinationLevel": {
+      "enum": [
+        "delegate",
+        "review",
+        "help",
+        "share"
+      ],
+      "type": "string"
+    },
     "CopyOnSelect": {
       "description": "When mouse selections are copied on release.",
       "oneOf": [
@@ -2023,6 +2056,32 @@
         "external"
       ],
       "type": "string"
+    },
+    "Delegation": {
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Coordination"
+            }
+          ],
+          "default": {
+            "commands": false,
+            "inspect": false,
+            "level": "delegate",
+            "web": false
+          }
+        },
+        "pairs": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Pair"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "ExperimentalRequestUserInput": {
       "additionalProperties": false,
@@ -4832,6 +4891,21 @@
       },
       "type": "object"
     },
+    "Pair": {
+      "properties": {
+        "coordinator": {
+          "$ref": "#/definitions/Target"
+        },
+        "subagent": {
+          "$ref": "#/definitions/Target"
+        }
+      },
+      "required": [
+        "coordinator",
+        "subagent"
+      ],
+      "type": "object"
+    },
     "PermissionProfileToml": {
       "additionalProperties": false,
       "properties": {
@@ -5852,6 +5926,14 @@
         }
       ]
     },
+    "StartupMode": {
+      "enum": [
+        "default",
+        "plan",
+        "delegation"
+      ],
+      "type": "string"
+    },
     "StatusLineProviderId": {
       "additionalProperties": false,
       "description": "The configured MCP server and advertised tool name identify a status line provider.",
@@ -5907,6 +5989,21 @@
         "force"
       ],
       "type": "string"
+    },
+    "Target": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "provider"
+      ],
+      "type": "object"
     },
     "ThreadStoreToml": {
       "oneOf": [
@@ -6675,6 +6772,15 @@
           "maximum": 99.0,
           "minimum": 1.0,
           "type": "integer"
+        },
+        "startup_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/StartupMode"
+            }
+          ],
+          "default": "default",
+          "description": "[ag] Choose the initial mode for new terminal chats."
         },
         "status_line": {
           "default": null,
@@ -9059,6 +9165,23 @@
       "description": "Default permissions profile to apply. Names starting with `:` refer to built-in profiles; other names are resolved from the `[permissions]` table.",
       "type": "string"
     },
+    "delegation": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/Delegation"
+        }
+      ],
+      "default": {
+        "access": {
+          "commands": false,
+          "inspect": false,
+          "level": "delegate",
+          "web": false
+        },
+        "pairs": []
+      },
+      "description": "[ag] Choose model pairs and coordinator access for Delegation."
+    },
     "desktop": {
       "additionalProperties": true,
       "default": null,
@@ -10430,7 +10553,7 @@
           "$ref": "#/definitions/SubagentModel"
         }
       ],
-      "description": "[ag] Recommend, select by default, or require one account and model for new subagents."
+      "description": "[ag] Earlier releases wrote this setting. Codex ignores it."
     },
     "suppress_unstable_features_warning": {
       "description": "Suppress warnings about unstable (under development) features.",

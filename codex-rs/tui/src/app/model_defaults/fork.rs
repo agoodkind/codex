@@ -36,6 +36,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|speed| speed.as_deref() != self.chat_widget.current_service_tier());
         let settings = codex_app_server_protocol::TurnModelSwitchSettings {
+            collaboration_mode: settings.collaboration_mode.filter(|m| {
+                m.mode.is_delegation() || self.chat_widget.active_mode_kind().is_delegation()
+            }),
             thread_id: settings.thread_id,
             model_provider: settings.model_provider,
             model: settings.model,

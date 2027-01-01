@@ -75,8 +75,8 @@ Open `/config` in a main or side chat. Press **/** to search across tabs.
 | --- | --- |
 | Appearance | Inline reasoning and reasoning status |
 | Input | Prompt suggestions and the stash shortcut |
-| Sessions | Questions, agent reactions, and compaction |
-| Models | Current model, providers, model preferences, subagent and background models, chat title model, and reasoning summary |
+| Sessions | Startup mode, questions, agent reactions, and compaction |
+| Models | Current model, providers, model preferences, Delegation, background models, chat title model, and reasoning summary |
 | Access | Prompt hooks and Keychain access |
 
 Codex shows **Keychain access** only in local macOS sessions that use Keychain for MCP credentials.
@@ -119,6 +119,10 @@ The waiting mode disables separate asynchronous messages. Progress updates remai
 
 ## Switch collaboration modes
 
+Choose **Sessions > Startup mode** in `/config` to start new chats in Default, Plan or Delegation. The terminal saves this preference as `tui.startup_mode`. Resuming a chat preserves its saved mode.
+
+After Codex proposes a plan, select **Implement plan with subagents** to start Delegation in the current chat. Codex waits for a valid model pair before submitting the implementation request.
+
 Press **Shift+Tab** in the composer to cycle from Default to Plan to Delegation and back to Default. During startup, Codex counts each press and shows a pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
 
 Enter `/plan` to select Plan directly or `/coordination` to choose a Delegation setting. Both commands and **Shift+Tab** work during a turn. Tools already running finish. Codex skips calls from the previous reply that have not started and tells the model why. The next model request uses the selected mode. If the reply finishes the turn, Codex waits for another message.
@@ -127,21 +131,26 @@ If a prompt after `/plan` exceeds the input limit, Codex restores the draft with
 
 An agent can call `enter_plan_mode` to start planning. Only the operator can switch back to Default. After the operator selects Default or approves implementation, Codex asks before the agent can return to Plan during that turn. Select **Enter Plan mode** or **Stay in Default**. Codex waits for this decision even when other questions run in the background.
 
-### Choose the main agent's tools
+### Choose a coordination level
 
-Enter `/coordination` and select a setting to start Delegation. The main agent assigns substantial work to subagents, runs independent assignments in parallel, and reviews their results. Subagents use their normal tools and permissions. Only subagents can edit files or run commands in this mode.
+Open **Models > Delegation > Coordination level** in `/config` to set the default for all pairs. Enter `/coordination` to choose a level for this chat or select **Use global default** to clear its override.
 
-| Setting | What the main agent can do |
-| --- | --- |
-| Coordination only | Manage subagents, update the plan, and ask questions. |
-| File inspection | Also read text files, list directories, and search file contents. |
-| Web research | Also search the web when the provider and settings allow it. |
+Each level suggests tools for the coordinator. Press **Space** to change a checkbox and **Enter** to save. The terminal marks a level with **(custom)** when its tools differ from the suggestions.
 
-New chats start with **Coordination only** when entering Delegation. The terminal remembers the selection for each saved chat, including after switching to another mode. If the model cannot start subagents, switch to Default or enable subagents.
+| Level | Coordinator responsibilities | Suggested tools |
+| --- | --- | --- |
+| Delegate everything | Assign substantive work to subagents and summarize their results. | Coordination only |
+| Verify and review | Check the changes and ask subagents to correct problems. | File inspection |
+| Help with the work | Delegate most tasks and handle smaller changes directly. | File inspection, commands and editing |
+| Share the work | Take a substantial part of the task and assign independent parts to subagents. | File inspection, commands and editing |
+
+The coordinator can manage subagents, update the plan and ask questions. **Search the web** adds web search when the provider supports it. **Run commands and edit files** also allows reading files through commands. Workspace restrictions and approval settings still apply.
+
+The level guides how the coordinator divides work. Codex enforces the selected tool permissions. Switching model pairs preserves both choices.
 
 ## Choose a provider and model
 
-Type `/model` or `/models` and press **Enter** once to open the picker. Select a model or cancel to return to chat. Commands with arguments apply the selection directly.
+In Default or Plan mode, type `/model` or `/models` and press **Enter** once to open the picker. Select a model or cancel to return to chat. Commands with arguments apply the selection directly.
 
 In `/config`, select **Models > Current model** to open the picker. After a selection or cancellation, Codex shows **Models** with the current choice.
 
@@ -225,25 +234,15 @@ The terminal shows the worker's nickname and job, such as **Turing** (UI planner
 
 Codex chooses new nicknames from a list of historical figures unless the role supplies its own choices. Saved workers keep their nicknames.
 
-### Choose a subagent model
+### Choose Delegation model pairs
 
-Open **Models > Subagent model** in `/config`. Select an account, a model and a rule for all new subagents, including nested subagents. Changing the rule leaves existing chats and subagents on their current accounts.
+Open **Models > Delegation > Model pairs** in `/config`. Select **Create pair** and choose a coordinator and a subagent model. The coordinator starts with the current chat model. Each model can use a different account. Select a saved pair to edit, move or delete it.
 
-| Rule | How Codex chooses the model |
-| --- | --- |
-| Automatic | Codex uses the existing role and subagent defaults. Otherwise the child inherits the parent model. |
-| Prefer | Codex recommends the selection to the parent. An empty choice still uses the ordinary defaults. |
-| Default | Codex uses the selection when the parent omits the model. A saved role can override the model. |
-| Force | Codex hides the choice and always uses the selected account and model, even when a role specifies another model. |
+Entering Delegation selects the first pair. If the list is empty, save a pair to enter Delegation or cancel to keep the current mode. If a provider or model becomes unavailable, repair the pair or select another one.
 
-This example requires every new subagent to use Neon on the Gemini account. Set `mode` to `prefer` or `default` for the other rules. Select **Automatic** to remove the setting.
+During Delegation, `/model` selects a pair for this chat. New subagents, including nested subagents, use the pair’s subagent model. Existing workers keep their models. Leaving Delegation restores the previous account, model and reasoning effort.
 
-```toml
-[subagent_model]
-provider = "gemini"
-model = "Neon"
-mode = "force"
-```
+Codex ignores the retired `[subagent_model]` setting. Default and Plan modes use ordinary subagent selection.
 
 A V2 parent can interrupt a worker and start another one. Codex waits for the interrupted turn to release its execution slot before confirming the interruption. A later assignment can reuse the worker.
 
@@ -975,7 +974,7 @@ Fork Rust tests:
 | [Reaction results](../codex-rs/turn-stream/src/reaction/tests.rs) | The tests require an eligible user message and one successful reaction call. |
 | [Provider requests](../codex-rs/provider-request/src/tests.rs) | The tests check reasoning defaults, client metadata and which model receives credit for token usage after a fork. |
 | [Subagent runtime](../codex-rs/core/tests/suite/unified_agent_tests.rs) | `ag_new_chat_tools`, `ag_resume_preserves_v3_tools`, `ag_legacy_chat_restores_named_worker_on_second_resume` |
-| [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection`, `ag_subagent_model_saves_each_rule_and_restores_automatic` |
+| [Subagent provider selection](../codex-rs/core/tests/suite/subagent_providers.rs) | `ag_subagent_provider`, `ag_subagent_legacy_rules`, `ag_subagent_rejects_invalid_selection` |
 | [Child model settings](../codex-rs/child-policy/src/account/tests.rs) | The tests check provider and model choices for new and resumed children. |
 | [Child runtimes](../codex-rs/child-policy/src/runtime/tests.rs) | The tests check which runtime a child inherits when a conversation resumes. |
 | [Child Code Mode values](../codex-rs/child-policy/src/stores/tests.rs) | The tests check when a child can release saved values and when a failed resume must keep them. |
@@ -1187,7 +1186,8 @@ Fork Rust tests:
 | [Status clicks and text selection](../codex-rs/tui/src/app/owned_transcript_tests.rs) | `ag_status_clicks_switch_tabs_and_copy_fields_while_drags_select_text` |
 | [Tool availability](../codex-rs/tool-policy/src/tests.rs) | The tests check which tools, model overrides and question modes each session can use. |
 | [Delegation tools](../codex-rs/core/src/tools/spec_plan/delegation/tests.rs) | `ag_delegation_limits_the_registry_even_with_code_mode` |
-| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat` |
+| [Coordination picker](../codex-rs/tui/src/chatwidget/tests/coordination.rs) | `ag_coordination_remembers_the_choice_for_only_this_chat`, `ag_delegation_checkboxes_select_files_and_web_independently`, `ag_delegation_access_preserves_the_coordinator`, `ag_preferred_startup_mode_only_affects_fresh_chats`, `ag_plan_picker_requests_delegation_before_submission` |
+| [Delegation settings](../codex-rs/tui/src/app/fork_settings/model_preference_tests.rs) | `ag_delegation_saves_pairs_and_access` |
 | [Startup mode selection](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_startup_shift_tab_applies_to_first_turn_in_restored_mode`, `ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft` |
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |
 | [Agent requests to resume planning](../codex-rs/core/src/tools/handlers/enter_plan_mode_tests.rs) | `ag_enter_plan_mode_requires_a_choice_only_after_operator_exit` |

@@ -25,7 +25,13 @@ impl ChatWidget {
             forms.push(RestartForm::Plan {
                 turn: self.last_turn_id().map(str::to_owned),
                 markdown: self.transcript.latest_proposed_plan_markdown.clone(),
-                selected,
+                // Preserve the saved positions for clear context and stay in Plan.
+                selected: match selected {
+                    1 => 3,
+                    2 => 1,
+                    3 => 2,
+                    index => index,
+                },
             });
         }
         forms
@@ -65,7 +71,12 @@ impl ChatWidget {
                 markdown.as_deref(),
                 self.plan_implementation_context_usage_label().as_deref(),
             );
-            params.initial_selected_idx = Some(selected);
+            params.initial_selected_idx = Some(match selected {
+                1 => 2,
+                2 => 3,
+                3 => 1,
+                index => index,
+            });
             self.bottom_pane.show_selection_view(params);
         }
         if !requests.is_empty() {

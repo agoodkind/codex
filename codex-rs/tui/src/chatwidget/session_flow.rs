@@ -407,6 +407,14 @@ impl ChatWidget {
             self.thread_params_mode != crate::ThreadParamsMode::Cloud,
         );
         self.refresh_connector_mentions(/*force_refresh*/ false);
+        // [ag] Saved chats and forks keep their mode.
+        if previous_thread_id != self.thread_id
+            && session.collaboration_mode.is_none()
+            && forked_from_id.is_none()
+            && display == SessionConfiguredDisplay::Normal
+        {
+            self.apply_preferred_startup_mode();
+        }
         self.apply_startup_mode();
         let initial_user_message_pending = self.initial_user_message.is_some();
         self.submit_initial_user_message_if_pending();

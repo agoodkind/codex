@@ -27,7 +27,7 @@ pub(crate) struct LocalSettings {
     pub(crate) tui: Tui,
     pub(crate) question_mode: codex_config::config_toml::QuestionMode,
     pub(crate) keep_recent_percent: u8,
-    pub(crate) subagent_model: Option<codex_config::config_toml::SubagentModel>,
+    pub(crate) delegation: codex_config::config_toml::delegation::Delegation,
     pub(crate) provider_reasoning: Box<ProviderReasoning>,
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
@@ -64,6 +64,7 @@ pub(crate) fn client_features(bootstrap: &ConfigTomlLoadResult) -> impl Fn(Featu
 
 impl LocalSettings {
     pub(crate) fn adopt_fork(&mut self, source: &Self) {
+        self.tui.startup_mode = source.tui.startup_mode;
         self.tui.agent_reactions = source.tui.agent_reactions;
         self.tui.reasoning = source.tui.reasoning;
         self.tui.suggestions.clone_from(&source.tui.suggestions);
@@ -72,7 +73,7 @@ impl LocalSettings {
         self.tui.prompt_hooks.clone_from(&source.tui.prompt_hooks);
         self.question_mode = source.question_mode;
         self.keep_recent_percent = source.keep_recent_percent;
-        self.subagent_model.clone_from(&source.subagent_model);
+        self.delegation.clone_from(&source.delegation);
         self.provider_reasoning
             .clone_from(&source.provider_reasoning);
     }
@@ -153,7 +154,7 @@ impl LocalSettings {
                 model_picker: config.model_picker.clone(),
                 plan: config.plan_mode_reasoning_effort_by_provider.clone(),
             }),
-            subagent_model: config.subagent_model.clone(),
+            delegation: config.delegation.clone(),
             question_mode: config
                 .tools
                 .as_ref()

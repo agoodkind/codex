@@ -7,7 +7,6 @@ mod tests;
 use codex_config::config_toml::ModelPickerPreference;
 use codex_config::config_toml::ProviderReasoning;
 use codex_config::config_toml::QuestionMode;
-use codex_config::config_toml::SubagentModelMode;
 use codex_config::types::InlineReasoningMode;
 use codex_config::types::ReasoningStatusMode;
 use codex_config::types::Tui;
@@ -32,7 +31,7 @@ pub enum Section {
 pub struct Status {
     pub question_mode: QuestionMode,
     pub keep_recent_percent: u8,
-    pub subagent_mode: Option<SubagentModelMode>,
+    pub pair_count: usize,
 }
 
 pub struct Choice {
@@ -57,6 +56,7 @@ pub struct Menu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Questions,
+    Startup,
     AgentReactions,
     InlineReasoning,
     ReasoningStatus,
@@ -113,6 +113,11 @@ impl Page {
                 "Choose when questions open and whether Codex waits for an answer",
                 "picker blocking wait shortcut",
             ),
+            Startup => (
+                Section::Sessions,
+                "Choose the starting mode for new chats",
+                "preferred startup mode plan default delegation",
+            ),
             AgentReactions => (
                 Section::Sessions,
                 "Allow the agent to react to the latest message with an emoji",
@@ -140,8 +145,8 @@ impl Page {
             ),
             Subagent => (
                 Section::Models,
-                "Choose an account and model for subagents in every chat",
-                "provider prefer default force subagent_model",
+                "Choose model pairs and coordinator access",
+                "provider subagent delegation model pairs",
             ),
             Background => (
                 Section::Models,
@@ -175,6 +180,7 @@ impl Page {
     pub fn label(self) -> &'static str {
         match self {
             Questions => "Questions",
+            Startup => "Startup mode",
             AgentReactions => "Agent reactions",
             InlineReasoning => "Inline reasoning",
             ReasoningStatus => "Reasoning status",
@@ -189,13 +195,14 @@ impl Page {
             Provider => "Provider",
             SharedModel => "Shared model",
             ModelPicker => "Model preferences",
-            Subagent => "Subagent model",
+            Subagent => "Delegation",
         }
     }
 
     pub fn path(self) -> &'static str {
         match self {
             Questions => "tools.experimental_request_user_input.mode",
+            Startup => "tui.startup_mode",
             AgentReactions => "tui.agent_reactions",
             InlineReasoning => "tui.reasoning.inline",
             ReasoningStatus => "tui.reasoning.status",
@@ -208,7 +215,7 @@ impl Page {
             Compaction => "compaction.keep_recent_percent",
             Hooks => "tui.prompt_hooks.share_env",
             ModelPicker => "model_picker",
-            Subagent => "subagent_model",
+            Subagent => "delegation",
             Stash | Background => unreachable!("navigation has no preference"),
         }
     }
@@ -234,6 +241,7 @@ impl Page {
     pub fn display_value(self, tui: &Tui, status: Status) -> String {
         match self {
             Questions => question_label(status.question_mode).into(),
+            Startup => tui.startup_mode.label().into(),
             AgentReactions => if tui.agent_reactions { "On" } else { "Off" }.into(),
             InlineReasoning => inline_label(tui.reasoning.inline).into(),
             ReasoningStatus => status_label(tui.reasoning.status).into(),
@@ -254,7 +262,7 @@ impl Page {
             Hooks => format!("{} selected", tui.prompt_hooks.share_env.len()),
             Stash => "Edit shortcut".into(),
             ModelPicker => "By provider".into(),
-            Subagent => subagent::label(status.subagent_mode).into(),
+            Subagent => format!("{} pairs", status.pair_count),
             _ => unreachable!("child setting"),
         }
     }
@@ -302,8 +310,7 @@ pub enum Event {
     Save(Page, Option<String>),
     Remove(String),
     PickModel(Page, String),
-    PickRule(String, String),
-    SaveSubagent(Option<codex_config::config_toml::SubagentModel>),
+    Delegation(Box<subagent::Action>),
     Models {
         page: Page,
         provider: String,
@@ -368,6 +375,24 @@ fn view(page: Page, items: Vec<Choice>) -> Menu {
 
 pub fn menu(page: Page, tui: &Tui, question_mode: QuestionMode, keep_recent_percent: u8) -> Menu {
     let items = match page {
+        Startup => {
+            use codex_config::config_toml::delegation::StartupMode;
+            [
+                StartupMode::Default,
+                StartupMode::Plan,
+                StartupMode::Delegation,
+            ]
+            .into_iter()
+            .map(|mode| {
+                choice(
+                    page,
+                    mode.label(),
+                    &mode.label().to_ascii_lowercase(),
+                    mode == tui.startup_mode,
+                )
+            })
+            .collect()
+        }
         AgentReactions => vec![
             choice(page, "On", "true", tui.agent_reactions),
             choice(page, "Off", "false", !tui.agent_reactions),

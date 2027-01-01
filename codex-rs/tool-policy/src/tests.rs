@@ -14,11 +14,30 @@ fn ag_only_root_coordinators_get_the_selected_file_and_web_access() {
     let root = SessionSource::Cli;
     let worker = SessionSource::SubAgent(SubAgentSource::Review);
     assert_eq!(Coordinator::select(&root, Some(ModeKind::Plan)), None);
+    for level in codex_protocol::delegation::CoordinationLevel::ALL {
+        for bits in 0..8 {
+            let access = codex_protocol::delegation::Coordination {
+                level,
+                inspect: bits & 1 != 0,
+                web: bits & 2 != 0,
+                commands: bits & 4 != 0,
+            };
+            let mode = access.mode();
+            let coordinator = Coordinator::select(&root, Some(mode)).unwrap();
+            assert_eq!(coordinator.inspection(true), access.inspect);
+            assert_eq!(coordinator.web(), access.web);
+            assert_eq!(coordinator.commands(), access.commands);
+            assert!(Coordinator::select(&worker, Some(mode)).is_none());
+        }
+    }
     for mode in ModeKind::DELEGATION_MODES {
         assert_eq!(Coordinator::select(&worker, Some(mode)), None);
         let coordinator = Coordinator::select(&root, Some(mode)).unwrap();
         assert!(!coordinator.inspection(false));
-        assert_eq!(coordinator.inspection(true), mode != ModeKind::Delegation);
+        assert_eq!(
+            coordinator.inspection(true),
+            matches!(mode, ModeKind::DelegationFiles | ModeKind::DelegationWeb)
+        );
         let search = ToolName::namespaced("web", "run");
         let route =
             |enabled| coordinator.extension(&search, MultiAgentVersion::V2, None, || enabled);

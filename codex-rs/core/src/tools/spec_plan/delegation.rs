@@ -32,6 +32,12 @@ pub(super) fn build(
 ) -> CodexResult<ToolRouter> {
     let turn = context.turn_context;
     let model = context.model_info;
+    if coordinator.mode().pair_key().is_some() && turn.config.subagent_model.is_none() {
+        return Err(CodexErrorDetails::InvalidRequest(
+            "The saved model pair is unavailable. Select another pair with /model.".into(),
+        )
+        .into());
+    }
     if violates_sandbox_requirement(&context) {
         return Err(CodexErrorDetails::InvalidRequest(
             "Delegation requires a managed sandbox in every selected environment.".into(),
@@ -59,6 +65,16 @@ pub(super) fn build(
         }
     }
 
+    let environment = tool_environment_mode(context.environments);
+    if coordinator.commands() && environment.has_environment() {
+        add_shell_tools(&context, &mut registry);
+        if model.apply_patch_tool_type.is_some() {
+            registry.add(ApplyPatchHandler::new(matches!(
+                environment,
+                ToolEnvironmentMode::Multiple
+            )));
+        }
+    }
     let suppress = suppress_native_search(turn, turn.apps_enabled());
     let mut standalone = None;
     for executor in extension_tool_executors(session, store) {
@@ -110,7 +126,10 @@ pub(super) fn build(
         BTreeMap::new(),
         None,
     )?;
-    if !router.exposes_tool(&spawn) || !router.can_manage_children() {
+    let shared_spawn = ToolName::namespaced("provider_agents", "spawn_agent");
+    if !(router.exposes_tool(&spawn) || router.exposes_tool(&shared_spawn))
+        || !router.can_manage_children()
+    {
         return Err(unavailable());
     }
     Ok(router)

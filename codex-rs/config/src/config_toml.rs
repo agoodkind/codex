@@ -65,7 +65,8 @@ use serde::de::Error as SerdeError;
 use serde_json::Value as JsonValue;
 
 // [ag] Provider lists, question modes, and removed settings.
-mod fork;
+pub mod delegation;
+mod fork; // [ag]
 pub use fork::Compaction;
 pub use fork::ModelPickerPreference;
 pub use fork::ProviderReasoning;
@@ -367,7 +368,11 @@ pub struct ConfigToml {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub model_picker: HashMap<String, ModelPickerPreference>,
 
-    /// [ag] Recommend, select by default, or require one account and model for new subagents.
+    /// [ag] Choose model pairs and coordinator access for Delegation.
+    #[serde(default)]
+    pub delegation: delegation::Delegation,
+
+    /// [ag] Earlier releases wrote this setting. Codex ignores it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subagent_model: Option<SubagentModel>,
 

@@ -7609,6 +7609,39 @@
       ],
       "type": "string"
     },
+    "Coordination": {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "type": "boolean"
+        },
+        "inspect": {
+          "type": "boolean"
+        },
+        "level": {
+          "$ref": "#/definitions/CoordinationLevel"
+        },
+        "web": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commands",
+        "inspect",
+        "level",
+        "web"
+      ],
+      "type": "object"
+    },
+    "CoordinationLevel": {
+      "enum": [
+        "delegate",
+        "review",
+        "help",
+        "share"
+      ],
+      "type": "string"
+    },
     "CreditsSnapshot": {
       "properties": {
         "balance": {
@@ -7661,6 +7694,31 @@
         "default"
       ],
       "type": "string"
+    },
+    "DelegationMode": {
+      "properties": {
+        "coordination": {
+          "$ref": "#/definitions/Coordination"
+        },
+        "pair": {
+          "description": "Identify a saved pair independently of its position in the list.",
+          "items": {
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 16,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "coordination"
+      ],
+      "type": "object"
     },
     "DeprecationNoticeNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -13494,14 +13552,31 @@
     },
     "ModeKind": {
       "description": "Initial collaboration mode to use when the TUI starts.",
-      "enum": [
-        "plan",
-        "delegation",
-        "delegation_files",
-        "delegation_web",
-        "default"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "plan",
+            "delegation",
+            "delegation_files",
+            "delegation_web",
+            "default"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "coordinated": {
+              "$ref": "#/definitions/DelegationMode"
+            }
+          },
+          "required": [
+            "coordinated"
+          ],
+          "title": "CoordinatedModeKind",
+          "type": "object"
+        }
+      ]
     },
     "Model": {
       "properties": {
@@ -29095,6 +29170,17 @@
     "TurnModelSwitchSettings": {
       "additionalProperties": false,
       "properties": {
+        "collaborationMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CollaborationMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "[ag] Switch a Delegation pair and the coordinator in one update."
+        },
         "effort": {
           "anyOf": [
             {

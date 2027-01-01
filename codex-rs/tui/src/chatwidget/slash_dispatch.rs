@@ -540,6 +540,11 @@ impl ChatWidget {
                     .counter("codex.thread.rename", /*inc*/ 1, &[]);
                 self.request_thread_title();
             }
+            SlashCommand::Model if self.active_mode_kind().is_delegation() => {
+                self.request_pair_action(codex_settings::subagent::Action::List(Some(
+                    self.active_mode_kind(),
+                )));
+            }
             SlashCommand::Model => {
                 self.open_model_popup();
                 self.defer_input_until_settings_applied();
@@ -993,7 +998,13 @@ impl ChatWidget {
                 "Open /rc and choose Disable to turn off remote control.".into(),
             ),
             SlashCommand::Model if !trimmed.is_empty() => {
-                self.handle_model_command_args(trimmed);
+                if self.active_mode_kind().is_delegation() {
+                    self.request_pair_action(codex_settings::subagent::Action::List(Some(
+                        self.active_mode_kind(),
+                    )));
+                } else {
+                    self.handle_model_command_args(trimmed);
+                }
                 self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
             }
             SlashCommand::Title => {

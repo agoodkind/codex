@@ -1311,6 +1311,13 @@ class ConversationTextRole(Enum):
     assistant = "assistant"
 
 
+class CoordinationLevel(Enum):
+    delegate = "delegate"
+    review = "review"
+    help = "help"
+    share = "share"
+
+
 class CreditsSnapshot(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1347,6 +1354,10 @@ class DaybreakAvailability(str, Enum):
         member._name_ = value
         member._value_ = value
         return member
+
+
+class PairItem(RootModel[int]):
+    root: Annotated[int, Field(ge=0)]
 
 
 class DeprecationNoticeNotification(BaseModel):
@@ -3230,7 +3241,7 @@ class MisalignmentSteer(BaseModel):
     message: str
 
 
-class ModeKind(Enum):
+class ModeKindValue(Enum):
     plan = "plan"
     delegation = "delegation"
     delegation_files = "delegation_files"
@@ -7869,32 +7880,6 @@ class TurnItemsView(Enum):
     full = "full"
 
 
-class TurnModelSwitchSettings(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    effort: Annotated[
-        ReasoningEffort | None,
-        Field(
-            description="Selecting a model without an effort applies that model's default effort."
-        ),
-    ] = None
-    model: str | None = None
-    model_provider: Annotated[
-        str | None,
-        Field(alias="modelProvider", description="A provider change requires an explicit model."),
-    ] = None
-    service_tier: Annotated[
-        str | None,
-        Field(
-            alias="serviceTier",
-            description="Omit this field to preserve the speed or send null to clear it.",
-        ),
-    ] = None
-    thread_id: Annotated[str, Field(alias="threadId")]
-
-
 class TurnModerationMetadataNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9446,24 +9431,6 @@ class CollabAgentState(BaseModel):
     status: CollabAgentStatus
 
 
-class CollaborationMode(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    mode: ModeKind
-    settings: Settings
-
-
-class CollaborationModeMask(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    mode: ModeKind | None = None
-    model: str | None = None
-    name: str
-    reasoning_effort: ReasoningEffort | None = None
-
-
 class ReadCommandAction(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9733,6 +9700,32 @@ class ContentItem(
         | FileIdContentItem1
         | OutputTextContentItem
     )
+
+
+class Coordination(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    commands: bool
+    inspect: bool
+    level: CoordinationLevel
+    web: bool
+
+
+class DelegationMode(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    coordination: Coordination
+    pair: Annotated[
+        list[PairItem] | None,
+        Field(
+            description="Identify a saved pair independently of its position in the list.",
+            max_length=16,
+            min_length=16,
+        ),
+    ] = None
 
 
 class ExperimentalFeature(BaseModel):
@@ -10646,6 +10639,21 @@ class MisalignmentErrorDetails(BaseModel):
             description="Instruction to submit as the next turn's user input if continuation is confirmed."
         ),
     ] = None
+
+
+class CoordinatedModeKind(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    coordinated: DelegationMode
+
+
+class ModeKind(RootModel[ModeKindValue | CoordinatedModeKind]):
+    root: Annotated[
+        ModeKindValue | CoordinatedModeKind,
+        Field(description="Initial collaboration mode to use when the TUI starts."),
+    ]
 
 
 class Model(BaseModel):
@@ -12687,46 +12695,6 @@ class ThreadSectionUpdateResponse(BaseModel):
     section: ThreadSection
 
 
-class ThreadSettings(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    active_permission_profile: Annotated[
-        ActivePermissionProfile | None, Field(alias="activePermissionProfile")
-    ] = None
-    approval_policy: Annotated[AskForApproval, Field(alias="approvalPolicy")]
-    approvals_reviewer: Annotated[ApprovalsReviewer, Field(alias="approvalsReviewer")]
-    collaboration_mode: Annotated[CollaborationMode, Field(alias="collaborationMode")]
-    cwd: AbsolutePathBuf
-    disabled_plugin_ids: Annotated[
-        list[str] | None,
-        Field(
-            alias="disabledPluginIds",
-            description="Saved list of disabled plugin IDs. Does not yet filter plugin capabilities.",
-        ),
-    ] = []
-    effort: ReasoningEffort | None = None
-    model: str
-    model_provider: Annotated[str, Field(alias="modelProvider")]
-    personality: Annotated[
-        Personality | None,
-        Field(
-            description="@deprecated Reports the saved setting; `friendly` and `pragmatic` no longer select a style."
-        ),
-    ] = None
-    sandbox_policy: Annotated[SandboxPolicy, Field(alias="sandboxPolicy")]
-    service_tier: Annotated[str | None, Field(alias="serviceTier")] = None
-    summary: ReasoningSummary | None = None
-
-
-class ThreadSettingsUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    thread_id: Annotated[str, Field(alias="threadId")]
-    thread_settings: Annotated[ThreadSettings, Field(alias="threadSettings")]
-
-
 class ThreadStartParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13337,6 +13305,24 @@ class ConfigValueWriteRequest(BaseModel):
     params: ConfigValueWriteParams
 
 
+class CollaborationMode(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    mode: ModeKind
+    settings: Settings
+
+
+class CollaborationModeMask(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    mode: ModeKind | None = None
+    model: str | None = None
+    name: str
+    reasoning_effort: ReasoningEffort | None = None
+
+
 class ComputerUseConfig(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13916,23 +13902,6 @@ class ThreadGoalUpdatedServerNotification(BaseModel):
     params: ThreadGoalUpdatedNotification
 
 
-class ThreadSettingsUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/settings/updated"], Field(title="Thread/settings/updatedNotificationMethod")
-    ]
-    params: ThreadSettingsUpdatedNotification
-
-
 class ThreadTokenUsageUpdatedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14295,6 +14264,46 @@ class ThreadRealtimeEntry(BaseModel):
     position: Annotated[int, Field(ge=0)]
 
 
+class ThreadSettings(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    active_permission_profile: Annotated[
+        ActivePermissionProfile | None, Field(alias="activePermissionProfile")
+    ] = None
+    approval_policy: Annotated[AskForApproval, Field(alias="approvalPolicy")]
+    approvals_reviewer: Annotated[ApprovalsReviewer, Field(alias="approvalsReviewer")]
+    collaboration_mode: Annotated[CollaborationMode, Field(alias="collaborationMode")]
+    cwd: AbsolutePathBuf
+    disabled_plugin_ids: Annotated[
+        list[str] | None,
+        Field(
+            alias="disabledPluginIds",
+            description="Saved list of disabled plugin IDs. Does not yet filter plugin capabilities.",
+        ),
+    ] = []
+    effort: ReasoningEffort | None = None
+    model: str
+    model_provider: Annotated[str, Field(alias="modelProvider")]
+    personality: Annotated[
+        Personality | None,
+        Field(
+            description="@deprecated Reports the saved setting; `friendly` and `pragmatic` no longer select a style."
+        ),
+    ] = None
+    sandbox_policy: Annotated[SandboxPolicy, Field(alias="sandboxPolicy")]
+    service_tier: Annotated[str | None, Field(alias="serviceTier")] = None
+    summary: ReasoningSummary | None = None
+
+
+class ThreadSettingsUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    thread_id: Annotated[str, Field(alias="threadId")]
+    thread_settings: Annotated[ThreadSettings, Field(alias="threadSettings")]
+
+
 class ItemThreadTimelineEntry(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14469,6 +14478,39 @@ class TurnCompletedNotification(BaseModel):
     )
     thread_id: Annotated[str, Field(alias="threadId")]
     turn: Turn
+
+
+class TurnModelSwitchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    collaboration_mode: Annotated[
+        CollaborationMode | None,
+        Field(
+            alias="collaborationMode",
+            description="[ag] Switch a Delegation pair and the coordinator in one update.",
+        ),
+    ] = None
+    effort: Annotated[
+        ReasoningEffort | None,
+        Field(
+            description="Selecting a model without an effort applies that model's default effort."
+        ),
+    ] = None
+    model: str | None = None
+    model_provider: Annotated[
+        str | None,
+        Field(alias="modelProvider", description="A provider change requires an explicit model."),
+    ] = None
+    service_tier: Annotated[
+        str | None,
+        Field(
+            alias="serviceTier",
+            description="Omit this field to preserve the speed or send null to clear it.",
+        ),
+    ] = None
+    thread_id: Annotated[str, Field(alias="threadId")]
 
 
 class TurnStartResponse(BaseModel):
@@ -14918,6 +14960,23 @@ class ReviewStartResponse(BaseModel):
         str, Field(alias="reviewThreadId", description="The thread id supplied to `review/start`.")
     ]
     turn: Turn
+
+
+class ThreadSettingsUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/settings/updated"], Field(title="Thread/settings/updatedNotificationMethod")
+    ]
+    params: ThreadSettingsUpdatedNotification
 
 
 class TurnStartedServerNotification(BaseModel):

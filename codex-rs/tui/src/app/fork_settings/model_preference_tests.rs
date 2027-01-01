@@ -5,33 +5,26 @@ use crate::app::test_support::make_test_app;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
-async fn ag_subagent_model_saves_each_rule_and_restores_automatic() -> color_eyre::Result<()> {
-    use codex_config::config_toml::SubagentModel;
-    use codex_config::config_toml::SubagentModelMode as Mode;
-
+async fn ag_delegation_saves_pairs_and_access() -> color_eyre::Result<()> {
     let mut app = Box::pin(make_test_app()).await;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     app.bind_test_backend(server.backend_id());
-    let previous_model = app.config.model.clone();
-    for mode in [Mode::Prefer, Mode::Default, Mode::Force] {
-        let choice = SubagentModel {
-            provider: "work".into(),
-            model: "Neon".into(),
-            mode,
-        };
-        app.save_subagent_model(&mut server, Some(choice.clone()))
-            .await?;
-        let (reopened, _) = app.load_local_settings().await?;
-        assert_eq!(reopened.subagent_model.as_ref(), Some(&choice));
-        assert_eq!(
-            app.chat_widget.local_settings.subagent_model.as_ref(),
-            Some(&choice)
-        );
-    }
-    app.save_subagent_model(&mut server, None).await?;
+    let pairs = serde_json::json!([{"coordinator":{"provider":"work","model":"Neon"},"subagent":{"provider":"openai","model":"worker"}}]);
+    app.save_delegation(&mut server, "pairs", pairs.clone())
+        .await?;
+    let access = codex_protocol::delegation::CoordinationLevel::Review.suggested();
+    app.save_delegation(&mut server, "access", serde_json::to_value(access)?)
+        .await?;
     let (reopened, _) = app.load_local_settings().await?;
-    assert_eq!(reopened.subagent_model, None);
-    assert_eq!(app.config.model, previous_model);
+    assert_eq!(serde_json::to_value(&reopened.delegation.pairs)?, pairs);
+    let key = reopened.delegation.pairs[0].key();
+    let choice = reopened.delegation.subagent(key).expect("saved pair");
+    assert_eq!(choice.model, "worker");
+    assert_eq!(
+        choice.mode,
+        codex_config::config_toml::SubagentModelMode::Force
+    );
+    assert_eq!(reopened.delegation.access, access);
     Ok(())
 }
 

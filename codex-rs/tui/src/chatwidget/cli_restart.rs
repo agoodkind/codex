@@ -487,6 +487,7 @@ mod tests {
         chat.on_plan_item_completed("Keep this plan".into());
         chat.open_plan_implementation_prompt();
         chat.handle_key_event(KeyCode::Down.into());
+        chat.handle_key_event(KeyCode::Down.into());
         let forms = chat.reconnect_forms();
         let saved = chat.capture_restart_input(Vec::new())?.expect("open plan");
         for restart in [true, false] {

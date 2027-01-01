@@ -50,7 +50,7 @@ impl PanelPage for Page {
             Status {
                 question_mode: status.question_mode,
                 keep_recent_percent: status.keep_recent_percent,
-                subagent_mode: status.subagent_mode,
+                pair_count: status.pair_count,
             },
         )
     }
