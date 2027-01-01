@@ -11,7 +11,8 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_provider_request::ReasoningLevels;
-use codex_provider_request::switching::restore_efforts;
+use codex_provider_request::switching::ModeTransition;
+use codex_provider_request::switching::SavedEfforts;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -29,15 +30,16 @@ impl Session {
 
     /// An idle operator switch can precede the start request for an approved plan.
     pub(super) fn remember_mode_change(&self, previous: &CollaborationMode, mode: ModeKind) {
-        if previous.mode == mode {
-            return;
-        }
         let data = &self.services.thread_extension_data;
-        if mode == ModeKind::Plan {
-            data.remove::<ConfirmPlanReentry>();
-            data.insert(DefaultEffort(previous.reasoning_effort()));
-        } else {
-            self.require_plan_reentry_confirmation();
+        match ModeTransition::between(previous.mode, mode) {
+            None => {}
+            Some(ModeTransition::EnterPlan) => {
+                data.remove::<ConfirmPlanReentry>();
+                data.insert(DefaultEffort(previous.reasoning_effort()));
+            }
+            Some(ModeTransition::LeavePlan | ModeTransition::Switch) => {
+                self.require_plan_reentry_confirmation();
+            }
         }
     }
 
@@ -96,9 +98,9 @@ impl Session {
         }
         let current = turn.next_step_settings();
         let live = current.selected_collaboration_mode();
-        if live.mode == mode {
+        let Some(transition) = ModeTransition::between(live.mode, mode) else {
             return Ok(());
-        }
+        };
         let mut mask = turn
             .models_manager
             .list_collaboration_modes()
@@ -113,41 +115,34 @@ impl Session {
         let mut state = self.state.lock().await;
         let config = &mut state.session_configuration;
         let chat = &config.step_settings.collaboration_mode;
-        let thread_data = &self.services.thread_extension_data;
-        let mut live_mask = mask.clone();
-        match mode {
-            ModeKind::Plan => {
-                if let Some(effort) = &config.original_config_do_not_use.plan_mode_reasoning_effort
-                {
-                    mask.reasoning_effort = Some(Some(effort.clone()));
-                }
-                live_mask
-                    .reasoning_effort
-                    .clone_from(&mask.reasoning_effort);
+        let source = &config.original_config_do_not_use;
+        let efforts = transition.efforts(
+            mask.reasoning_effort,
+            source.plan_mode_reasoning_effort.clone(),
+            || SavedEfforts {
+                configured: source.model_reasoning_effort.clone(),
+                chat: self
+                    .services
+                    .thread_extension_data
+                    .get::<DefaultEffort>()
+                    .map(|effort| effort.0.clone()),
+                live: turn
+                    .extension_data
+                    .get::<DefaultEffort>()
+                    .map(|effort| effort.0.clone()),
+            },
+        );
+        match transition {
+            ModeTransition::EnterPlan => {
                 turn.extension_data
                     .insert(DefaultEffort(live.reasoning_effort()));
                 self.remember_mode_change(chat, mode);
             }
-            _ if live.mode == ModeKind::Plan => {
-                let (chat_effort, live_effort) = restore_efforts(
-                    config
-                        .original_config_do_not_use
-                        .model_reasoning_effort
-                        .clone(),
-                    thread_data
-                        .get::<DefaultEffort>()
-                        .map(|effort| effort.0.clone()),
-                    turn.extension_data
-                        .get::<DefaultEffort>()
-                        .map(|effort| effort.0.clone()),
-                );
-                mask.reasoning_effort = Some(chat_effort);
-                live_mask.reasoning_effort = Some(live_effort);
+            ModeTransition::LeavePlan => {
                 turn.extension_data.insert(ConfirmPlanReentry);
             }
-            _ => self.remember_mode_change(chat, mode),
+            ModeTransition::Switch => self.remember_mode_change(chat, mode),
         }
-        let source = &config.original_config_do_not_use;
         let configured = |model: &str| {
             source
                 .provider_reasoning
@@ -157,12 +152,11 @@ impl Session {
                 })
                 .cloned()
         };
-        if let Some(effort) = configured(chat.model()) {
-            mask.reasoning_effort = Some(Some(effort));
-        }
-        if let Some(effort) = configured(live.model()) {
-            live_mask.reasoning_effort = Some(Some(effort));
-        }
+        let efforts =
+            efforts.with_provider_defaults(configured(chat.model()), configured(live.model()));
+        mask.reasoning_effort = efforts.chat;
+        let mut live_mask = mask.clone();
+        live_mask.reasoning_effort = efforts.live;
         let notify = !self.services.extensions.config_contributors().is_empty();
         let before = notify.then(|| Self::build_effective_session_config(config));
         let selected = Arc::make_mut(&mut config.step_settings);
