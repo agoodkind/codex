@@ -10,7 +10,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from releases import RESOLUTIONS
-from rust_conflicts import Conflict, complete_conflicts, valid_rust
+from rust_syntax import Conflict, complete_conflicts, valid_rust
 
 CONTEXT_LINES = 3
 JSON_INDENT = 2
@@ -186,3 +186,25 @@ def capture(snapshot: str, path: str, marked: bytes, accepted: bytes) -> list[Re
     if Reviewed(records).replay(path, marked) != accepted:
         return []
     return records
+
+
+class Recording(BaseModel):
+    """Collect new resolutions and flag conflicting edits for manual review."""
+
+    additions: dict[str, Resolution] = Field(default_factory=dict)
+    differences: list[str] = Field(default_factory=list)
+
+
+def select_resolutions(
+    release: str, registry: Registry, candidates: dict[str, list[Resolution]]
+) -> Recording:
+    known = {item.conflict: item.replacement for item in registry.conflicts}
+    recording = Recording()
+    for path, edits in candidates.items():
+        for ordinal, record in enumerate(edits, start=1):
+            if record.conflict not in known:
+                recording.additions[record.filename(release, ordinal)] = record
+                known[record.conflict] = record.replacement
+            elif known[record.conflict] != record.replacement:
+                recording.differences.append(path)
+    return recording

@@ -6,11 +6,11 @@ import base64
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
-from releases import GIT_ENCODING, version_key
+from releases import GIT_ENCODING
+from status_policy import Status, StatusUpdate, accepts_update
 
 CURRENT_STATUS = "CURRENT_STATUS"
 STATUS_UPDATE = "STATUS_UPDATE"
@@ -25,39 +25,6 @@ REVISION_SEPARATOR = "+ag."
 TIME_PRECISION = "milliseconds"
 UTC_OFFSET = "+00:00"
 UTC_SUFFIX = "Z"
-
-type RunId = int | str
-
-
-class StatusUpdate(BaseModel):
-    """The release workflow can omit run metadata before the build starts."""
-
-    model_config = ConfigDict(strict=True, populate_by_name=True, frozen=True)
-
-    upstream: str
-    state: str
-    detail: str | None = None
-    url: str | None = None
-    pull: int | None = None
-    commit: str | None = None
-    lookup: str | None = None
-    run: RunId | None = None
-    started_at: Annotated[str | None, Field(alias="startedAt")] = None
-    skip_unchanged: Annotated[bool, Field(alias="skipUnchanged")] = False
-
-
-class Status(BaseModel):
-    """The status branch stores the most recent report for a release."""
-
-    model_config = ConfigDict(strict=True, frozen=True)
-
-    upstream: str
-    state: str
-    updated_at: str
-    run: RunId | None = None
-    detail: str | None = None
-    url: str | None = None
-    integration_pr: int | None = None
 
 
 class Release(BaseModel):
@@ -105,14 +72,6 @@ def find_integration(upstream: str, commit: str) -> int | None:
     return None
 
 
-def later_run_reported(update: StatusUpdate, previous: Status) -> bool:
-    """GitHub can deliver an older run's completion after a newer report."""
-    if not update.run or not update.started_at or previous.run == update.run:
-        return False
-    previous_time = datetime.fromisoformat(previous.updated_at)
-    return previous_time > datetime.fromisoformat(update.started_at)
-
-
 def next_status(update: StatusUpdate, previous: Status) -> Status | None:
     integration_pr = update.pull
     upstream = update.upstream
@@ -126,16 +85,7 @@ def next_status(update: StatusUpdate, previous: Status) -> Status | None:
     elif update.commit:
         integration_pr = find_integration(upstream, update.commit)
 
-    if version_key(upstream) < version_key(previous.upstream):
-        return None
-    if later_run_reported(update, previous):
-        return None
-    if (
-        update.skip_unchanged
-        and previous.state == update.state
-        and previous.detail == detail
-        and previous.url == update.url
-    ):
+    if not accepts_update(update, previous, upstream, detail):
         return None
 
     now = datetime.now(UTC).isoformat(timespec=TIME_PRECISION)

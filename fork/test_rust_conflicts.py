@@ -20,7 +20,6 @@ from git_test_support import (
 )
 from keymap_snapshots import SNAPSHOTS
 from releases import (
-    IMPORT_PREFIX,
     MARKER,
     REGULAR_MODE,
     RESOLUTIONS,
@@ -37,7 +36,9 @@ from releases import (
 )
 from resolve import staged_file
 from reviewed import FileResolution, Resolution, Reviewed, capture, source_lines
-from rust_conflicts import complete_conflicts, resolve_rust, valid_rust
+from rust_conflicts import resolve_rust
+from rust_syntax import complete_conflicts, valid_rust
+from versions import IMPORT_PREFIX
 
 RUST = "codex-rs"
 KEYMAP_IMPORT = f"{RESOLUTIONS}/main-2026-12-28"

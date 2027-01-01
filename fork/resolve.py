@@ -35,7 +35,7 @@ from releases import (
     reviewed_records,
     version_of,
 )
-from reviewed import Resolution, capture
+from reviewed import Resolution, capture, select_resolutions
 
 HEAD = "HEAD"
 DEFAULT_SNAPSHOT = "origin/upstream"
@@ -158,19 +158,16 @@ def record_resolutions() -> None:
     manual: FileContents = {}
     merge_files(snapshot, HEAD, snapshot, manual=manual)
     release = version_of(snapshot)
-    known = {item.conflict: item.replacement for item in reviewed_records(HEAD).conflicts}
-    additions: dict[str, Resolution] = {}
+    candidates: dict[str, list[Resolution]] = {}
     for path, marked in sorted(manual.items()):
         accepted = staged_file(path)
         if accepted is None:
             continue
-        edits = capture(snapshot, path, marked, accepted)
-        for ordinal, record in enumerate(edits, start=1):
-            if record.conflict not in known:
-                additions[record.filename(release, ordinal)] = record
-                known[record.conflict] = record.replacement
-            elif known[record.conflict] != record.replacement:
-                print(f"Review the existing resolution for {path}. The edits differ.")
+        candidates[path] = capture(snapshot, path, marked, accepted)
+    recording = select_resolutions(release, reviewed_records(HEAD), candidates)
+    for path in recording.differences:
+        print(f"Review the existing resolution for {path}. The edits differ.")
+    additions = recording.additions
     if additions:
         stage_records(additions)
         print(f"Review {len(additions)} new conflict resolutions in {RESOLUTIONS}.")
