@@ -4518,6 +4518,7 @@ name = "codex-mcp-commands"
 version = "0.180.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "rmcp",
  "serde_json",
  "serde_yaml",
@@ -6033,6 +6034,8 @@ dependencies = [
  "codex-input-dispatch",
  "codex-install-context",
  "codex-login",
+ "codex-mcp-commands",
+ "codex-mcp-routing",
  "codex-mermaid",
  "codex-message-history",
  "codex-model-provider",
@@ -6049,6 +6052,7 @@ dependencies = [
  "codex-push-links",
  "codex-realtime-webrtc",
  "codex-reconnect-policy",
+ "codex-release-policy",
  "codex-release-status",
  "codex-restart-policy",
  "codex-rmcp-client",
@@ -6063,6 +6067,8 @@ dependencies = [
  "codex-state",
  "codex-statsig",
  "codex-status-format",
+ "codex-suggestion-input",
+ "codex-suggestion-state",
  "codex-terminal-detection",
  "codex-terminal-drop",
  "codex-terminal-resume",

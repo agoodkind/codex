@@ -22,3 +22,23 @@ pub trait Request: Clone {
     fn is_cancelled(&self) -> bool;
     fn cancel(&self);
 }
+
+pub enum CachePreparation {
+    Replace,
+    Load,
+    Reuse,
+}
+
+pub fn prepare_cache(
+    manual: bool,
+    stash_refresh: impl FnOnce() -> bool,
+    load_saved: bool,
+) -> CachePreparation {
+    if !manual && stash_refresh() {
+        CachePreparation::Replace
+    } else if load_saved {
+        CachePreparation::Load
+    } else {
+        CachePreparation::Reuse
+    }
+}

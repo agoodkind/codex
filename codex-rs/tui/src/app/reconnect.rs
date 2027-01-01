@@ -349,15 +349,17 @@ impl App {
     }
 
     pub(super) fn begin_reconnect_for_rejected_startup(&mut self) -> bool {
-        if matches!(
+        let input = codex_reconnect_policy::StartupInput::after_rejected_start(matches!(
             self.reconnect.presentation,
             ReconnectPresentation::Startup(_)
-        ) {
+        ));
+        if input.preserves_submission() {
+            self.begin_reconnect_inner(true)
+        } else {
             self.begin_reconnect();
             self.reconnect_failed();
-            return true;
+            true
         }
-        self.begin_reconnect_inner(/*preserve_startup_input*/ true)
     }
 
     pub(super) fn reconnect_failed(&mut self) {
@@ -399,16 +401,19 @@ impl App {
     }
 
     pub(super) fn offline_overview_notice(&self) -> &'static str {
-        if self.reconnect.fork.recovering.is_some() {
-            "Reconnecting to Codex"
-        } else if self.can_retry_reconnect() {
-            "Offline — Ctrl+R to retry"
-        } else if self.chat_widget.daemon_updating() && !self.reconnect.failed {
-            ChatWidget::DAEMON_UPDATE_NOTICE
-        } else if self.reconnect.failed {
-            "Reconnect failed — agent list is stale; relaunch to retry"
-        } else {
-            "Reconnecting — agent list is stale"
+        use codex_reconnect_policy::OfflineNotice;
+
+        match codex_reconnect_policy::offline_notice(
+            self.reconnect.fork.recovering.is_some(),
+            || self.can_retry_reconnect(),
+            || self.chat_widget.daemon_updating(),
+            self.reconnect.failed,
+        ) {
+            OfflineNotice::Recovering => "Reconnecting to Codex",
+            OfflineNotice::Retry => "Offline — Ctrl+R to retry",
+            OfflineNotice::DaemonUpdate => ChatWidget::DAEMON_UPDATE_NOTICE,
+            OfflineNotice::Failed => "Reconnect failed — agent list is stale; relaunch to retry",
+            OfflineNotice::Reconnecting => "Reconnecting — agent list is stale",
         }
     }
 

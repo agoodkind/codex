@@ -1609,11 +1609,9 @@ See the Codex keymap documentation for supported actions and examples."
         {
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
         }
-        if app_event_rx.is_empty()
-            && !app.has_queued_startup_protected_request()
-            && !app.startup_pending_protected_request
-            && !app.chat_widget.has_active_view()
-            && !app.chat_widget.has_pending_protected_request()
+        if app
+            .startup_input_readiness(app_event_rx.is_empty())
+            .can_flush_paste()
             && let Err(err) = startup_draft.flush_pending_paste_newline(tui).await
         {
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
@@ -1632,7 +1630,10 @@ See the Codex keymap documentation for supported actions and examples."
             && !pending_startup_draft
                 .as_ref()
                 .is_some_and(|draft| draft.last_composer_activity_at.is_some());
-        if app_event_rx.is_empty() && !app.has_queued_startup_protected_request() {
+        if app
+            .startup_input_readiness(app_event_rx.is_empty())
+            .can_restore_draft()
+        {
             app.chat_widget.restore_startup_input_when_ready(
                 &mut pending_startup_draft,
                 &mut pending_startup_submission,
@@ -2235,7 +2236,11 @@ See the Codex keymap documentation for supported actions and examples."
                         }
                         let event_session = match &event {
                             event if let Some(owner) = app.fork_event_backend(event) => {
-                                let Some(slot) = backends.slot(owner) else { continue };
+                                let Some(slot) = codex_pane_policy::event_session(
+                                    Some(owner),
+                                    displayed_session,
+                                    |owner| backends.slot(owner),
+                                ) else { continue };
                                 slot
                             }
                             // Account-wide reports use the local server even while viewing a Cloud thread.
@@ -2254,36 +2259,15 @@ See the Codex keymap documentation for supported actions and examples."
                                 parked_side_completions.entry(*backend_id).or_default().push(event);
                                 continue;
                             }
-                            AppEvent::DynamicToolThreadStarted { backend_id: Some(backend_id), .. }
-                            | AppEvent::DynamicToolResumeFailed { backend_id: Some(backend_id), .. }
-                            | AppEvent::ResolveCloudTaskRead { caller: crate::backend_id::ThreadKey { backend_id, .. }, .. }
-                            | AppEvent::TaskToolsAvailable { backend_id, .. }
-                            | AppEvent::OlderThreadHistoryLoaded { key: crate::backend_id::ThreadKey { backend_id, .. }, .. }
-                            | AppEvent::UserVerificationFinished { backend_id, .. }
-                            | AppEvent::ThreadTitleStarted { backend_id, .. }
-                            | AppEvent::GeneratedThreadTitle { backend_id, .. }
-                            | AppEvent::RecapStarted { backend_id, .. }
-                            | AppEvent::RecapGenerated { backend_id, .. }
-                            | AppEvent::SavedSideChatsLoaded { backend_id, .. }
-                            | AppEvent::SidebarDocumentResolved { backend_id, .. }
-                            | AppEvent::SidebarDocumentLoaded { backend_id, .. }
-                            | AppEvent::SidebarFilesLoaded { backend_id, .. }
-                            | AppEvent::SideChatArchived { backend_id, .. }
-                            | AppEvent::StartupThreadStarted { backend_id, .. } => {
-                                let Some(slot) = backends.slot(*backend_id) else { continue };
+                            _ => {
+                                let owner = app.background_event_backend(&event);
+                                let Some(slot) = codex_pane_policy::event_session(
+                                    owner,
+                                    displayed_session,
+                                    |owner| backends.slot(owner),
+                                ) else { continue };
                                 slot
                             }
-                            _ => match app.voice_backend_for_event(&event) {
-                                Some(owner) => {
-                                    // A parked call's backend may have disconnected. Never send
-                                    // its SDP, speech, or hangup through the displayed backend.
-                                    let Some(session) = backends.slot(owner) else {
-                                        continue;
-                                    };
-                                    session
-                                }
-                                None => displayed_session,
-                            },
                         };
                         // A modal deferred behind a snapshot reset still needs its first frame
                         // and protected-input drain when replay completes.
@@ -2555,16 +2539,11 @@ See the Codex keymap documentation for supported actions and examples."
                 }
                 match control {
                     AppRunControl::Continue => {
-                        if app.reconnect.offline && !app.pending_startup_thread_start {
-                            pending_startup_submission = false;
-                            app.chat_widget.cancel_startup_submission();
-                        }
-                        if app_event_rx.is_empty() && !app.has_queued_startup_protected_request() {
-                            app.chat_widget.restore_startup_input_when_ready(
-                                &mut pending_startup_draft,
-                                &mut pending_startup_submission,
-                            );
-                        }
+                        app.reconcile_startup_input(
+                            app_event_rx.is_empty(),
+                            &mut pending_startup_draft,
+                            &mut pending_startup_submission,
+                        );
                         if offer_recap
                             && pending_startup_draft.is_none()
                             && !waiting_for_initial_session_configured

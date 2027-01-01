@@ -111,22 +111,31 @@ impl App {
                 .join(namespace(target))
                 .join(format!("{}.json", request.thread_id))
         });
-        if !request.manual && widget.take_stash_refresh() {
-            // [ag] A stash requests a new sample even when this turn has a saved result.
-            self.threads
-                .fork
-                .suggestions
-                .insert(key, TurnSuggestion::new(request, path.clone()));
-        } else if matches!(cache, Cache::Persistent { load: true })
-            && let Some(path) = &path
-        {
-            match read(path).await {
-                Ok(Some(saved)) => {
-                    self.threads.fork.suggestions.insert(key, saved);
-                }
-                Ok(None) => {}
-                Err(err) => tracing::warn!(%err, "could not read saved prompt suggestion"),
+        use codex_suggestion_state::CachePreparation;
+
+        match codex_suggestion_state::prepare_cache(
+            request.manual,
+            || widget.take_stash_refresh(),
+            matches!(cache, Cache::Persistent { load: true }),
+        ) {
+            CachePreparation::Replace => {
+                self.threads
+                    .fork
+                    .suggestions
+                    .insert(key, TurnSuggestion::new(request, path.clone()));
             }
+            CachePreparation::Load => {
+                if let Some(path) = &path {
+                    match read(path).await {
+                        Ok(Some(saved)) => {
+                            self.threads.fork.suggestions.insert(key, saved);
+                        }
+                        Ok(None) => {}
+                        Err(err) => tracing::warn!(%err, "could not read saved prompt suggestion"),
+                    }
+                }
+            }
+            CachePreparation::Reuse => {}
         }
         let saved = self
             .threads

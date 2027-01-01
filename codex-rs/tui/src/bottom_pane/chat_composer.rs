@@ -2130,19 +2130,20 @@ impl ChatComposer {
     }
 
     fn handle_key_event_inner(&mut self, key_event: KeyEvent) -> (InputResult, bool) {
-        if self.history_search.is_none()
-            && !self.popups.active()
-            && self.draft.textarea.wants_vim_search_key(key_event)
-        {
-            return self.handle_input_basic(key_event);
-        }
+        use codex_input_dispatch::ComposerShortcut;
 
-        if self.history_search.is_some() {
-            return self.handle_history_search_key(key_event);
-        }
-
-        if self.handle_stash_key(key_event) {
-            return (InputResult::None, true);
+        match codex_input_dispatch::composer_shortcut(
+            self.history_search.is_some(),
+            || !self.popups.active() && self.draft.textarea.wants_vim_search_key(key_event),
+            || self.stash_key_matches(key_event),
+        ) {
+            ComposerShortcut::VimSearch => return self.handle_input_basic(key_event),
+            ComposerShortcut::HistorySearch => return self.handle_history_search_key(key_event),
+            ComposerShortcut::Stash => {
+                self.handle_stash_key(key_event);
+                return (InputResult::None, true);
+            }
+            ComposerShortcut::Normal => {}
         }
 
         if self.handle_edit_history_key(key_event) {

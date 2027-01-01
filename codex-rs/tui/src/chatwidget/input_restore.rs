@@ -521,12 +521,13 @@ impl ChatWidget {
             return;
         }
         // [ag] A draft takes priority over all waiting input.
-        if retry_requested
-            && self.sending_interrupt_draft()
-            && reason == TurnAbortReason::Interrupted
-            && !self.thread_stream_disconnected
-            && self.thread_params_mode != crate::ThreadParamsMode::Cloud
-        {
+        if codex_input_dispatch::recovery::send_interrupted_draft(
+            retry_requested,
+            || self.sending_interrupt_draft(),
+            reason == TurnAbortReason::Interrupted,
+            self.thread_stream_disconnected,
+            self.thread_params_mode == crate::ThreadParamsMode::Cloud,
+        ) {
             self.show_interrupt(
                 reason,
                 turn_id,

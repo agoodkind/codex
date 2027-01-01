@@ -54,3 +54,14 @@ fn ag_older_reading_cannot_replace_a_newer_provider_limit() {
     assert_eq!(readings.rows("work", 3)[1].1.remaining, Some(4.0));
     assert_eq!(readings.rows("work", 5_000)[1].1.text, "Expired");
 }
+
+#[test]
+fn ag_footer_yields_spacing_to_questions_and_approvals() {
+    let layout = crate::FooterLayout::resolve(true, true, true, true, true, None, false);
+    assert!(layout.activity_before_previews);
+    assert!(layout.approvals_before_input);
+    assert!(!layout.activity_before_composer);
+    assert!(layout.move_command_popup_above_composer);
+    assert_eq!(layout.separator_flex, 1);
+    assert_eq!(layout.content_flex, 0);
+}

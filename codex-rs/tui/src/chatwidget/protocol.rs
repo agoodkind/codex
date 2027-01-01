@@ -626,9 +626,13 @@ impl ChatWidget {
         // this TUI already rendered locally. Once that turn ends, another
         // client can submit the same text and it still needs its own user cell.
         self.last_rendered_user_message_display = None;
-        let live_turn =
-            replay_kind.is_none() && self.last_turn_id() == Some(notification.turn.id.as_str());
-        if live_turn && notification.turn.status != TurnStatus::InProgress {
+        let completion_effects = fork::TurnCompletionEffects::new(
+            replay_kind,
+            self.last_turn_id() == Some(notification.turn.id.as_str()),
+            notification.turn.status != TurnStatus::InProgress,
+        );
+        let live_turn = completion_effects.current;
+        if completion_effects.save_questions {
             self.save_questions_at_turn_end();
         }
         let mut recourse = self.safety_recourse.take_if(|_| live_turn);
@@ -640,7 +644,7 @@ impl ChatWidget {
             .replace(notification.turn.id.clone());
         // A transport gap can omit item/completed for a tool already on screen.
         // Finish its existing row before processing the turn's final answer.
-        if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
+        if completion_effects.restore_items {
             for item in notification.turn.item_payloads() {
                 self.restore_completed_questions(&notification.turn.id, item);
                 if let ThreadItemPayload::CommandExecution { id, status, .. } = item

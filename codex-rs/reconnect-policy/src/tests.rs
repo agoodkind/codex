@@ -163,3 +163,25 @@ fn ag_owner_change_ends_the_wait_only_for_a_ready_owner() {
     assert!(!OwnerChange::Daemon { updating: true }.ready_for("chat"));
     assert!(OwnerChange::Daemon { updating: false }.ready_for("chat"));
 }
+
+#[test]
+fn ag_recovery_notice_takes_priority_over_retry_and_update() {
+    use crate::OfflineNotice;
+
+    assert_eq!(
+        crate::offline_notice(true, || panic!("unexpected retry check"), || true, true),
+        OfflineNotice::Recovering
+    );
+    assert_eq!(
+        crate::offline_notice(false, || true, || true, true),
+        OfflineNotice::Retry
+    );
+    assert_eq!(
+        crate::offline_notice(false, || false, || true, false),
+        OfflineNotice::DaemonUpdate
+    );
+    assert_eq!(
+        crate::offline_notice(false, || false, || true, true),
+        OfflineNotice::Failed
+    );
+}

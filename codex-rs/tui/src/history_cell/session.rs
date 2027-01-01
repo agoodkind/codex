@@ -432,7 +432,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
         // [ag] Wrap the update on its own line and preserve the link on narrow screens.
         let title = Line::from(title);
         let titles = if let Some(update) = self.update_line() {
-            let indent = if width > 5 { "     " } else { "" };
+            let indent = codex_status_format::session_header_indent(width);
             crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
                 &[HyperlinkLine::new(title), update],
                 RtOptions::new(width.max(1)).subsequent_indent(indent.into()),

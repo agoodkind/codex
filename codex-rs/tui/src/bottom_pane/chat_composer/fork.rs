@@ -167,6 +167,12 @@ impl ChatComposer {
         }
     }
 
+    pub(super) fn stash_key_matches(&self, key: KeyEvent) -> bool {
+        self.config.stash_enabled
+            && !(self.blocks_direct_input)
+            && self.keymap.composer.stash.is_pressed(key)
+    }
+
     pub(super) fn handle_stash_key(&mut self, key: KeyEvent) -> bool {
         if !self.config.stash_enabled
             || self.blocks_direct_input

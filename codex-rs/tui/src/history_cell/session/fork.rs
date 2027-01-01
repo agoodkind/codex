@@ -25,21 +25,29 @@ impl SessionInfoCell {
 impl SessionHeaderHistoryCell {
     // [ag] Read a single update message for each header render.
     pub(in crate::history_cell) fn update_line(&self) -> Option<HyperlinkLine> {
-        // [ag] The server's update notice takes precedence over the CLI build status.
-        if self
+        use codex_status_format::SessionHeaderUpdate;
+
+        let server_updating = self
             .update_status
             .as_ref()
-            .is_some_and(crate::app_event_sender::HeaderUpdateStatus::in_progress)
-        {
-            return None;
-        }
+            .is_some_and(crate::app_event_sender::HeaderUpdateStatus::in_progress);
         let status = self.fork_status.as_ref()?;
-        // [ag] A pending CLI restart takes precedence over the build links.
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if let Some(crate::cli_restart::RestartNotice::Header(notice)) =
-            crate::fork_update::restart_notice()
-        {
-            return Some(HyperlinkLine::new(notice.dim().into()));
+        let restart = (!server_updating)
+            .then(crate::fork_update::restart_notice)
+            .flatten()
+            .and_then(|notice| match notice {
+                crate::cli_restart::RestartNotice::Header(text) => Some(text),
+                _ => None,
+            });
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        let restart: Option<String> = None;
+        match codex_status_format::session_header_update(server_updating, restart.is_some(), true) {
+            SessionHeaderUpdate::Hidden => return None,
+            SessionHeaderUpdate::Restart => {
+                return restart.map(|text| HyperlinkLine::new(text.dim().into()));
+            }
+            SessionHeaderUpdate::Release => {}
         }
         let mut line = HyperlinkLine::default();
         let status = status

@@ -12,6 +12,7 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::HashMap;
 
+pub mod mentions;
 pub mod skills;
 #[cfg(test)]
 mod tests;

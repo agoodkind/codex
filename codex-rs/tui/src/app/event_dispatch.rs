@@ -166,117 +166,7 @@ impl App {
             return Ok(Dispatch::Done(AppRunControl::Continue));
         }
         if self.reconnect.offline
-            && self.selected_backend_id() == app_server.backend_id()
-            && matches!(
-                &event,
-                AppEvent::DynamicToolThreadStarted { .. }
-                    | AppEvent::DynamicToolResumeFailed { .. }
-                    | AppEvent::ResolveCloudTaskRead { .. }
-                    | AppEvent::TaskToolsAvailable { .. }
-            )
-        {
-            return Ok(Dispatch::Done(AppRunControl::Continue));
-        }
-        if self.reconnect.offline
-            && !fork::handles_offline(&event)
-            && !matches!(
-                &event,
-                AppEvent::RetryReconnect
-                    | AppEvent::CloudAccountAccessLost { .. }
-                    | AppEvent::CloudAccountLoginChecked { .. }
-                    | AppEvent::CloudAccountSkillsLoaded { .. }
-                    | AppEvent::ExitFromReconnect
-                    | AppEvent::OpenDaemonMenu
-                    | AppEvent::OpenWarnings
-                    | AppEvent::StatusLineSetup { .. }
-                    | AppEvent::OpenStatuslinePicker(_)
-                    | AppEvent::CloseStatuslinePicker(_)
-                    | AppEvent::ChooseStatuslineProvider { .. }
-                    | AppEvent::CreateCustomStatusline { .. }
-                    | AppEvent::StatuslinePicker { .. }
-                    | AppEvent::StatusLineSetupCancelled
-                    | AppEvent::TerminalTitleSetup { .. }
-                    | AppEvent::TerminalTitleSetupPreview { .. }
-                    | AppEvent::TerminalTitleSetupCancelled
-                    | AppEvent::OpenConfigEditor(_)
-                    | AppEvent::Provider(_)
-                    | AppEvent::SyntaxThemeSelected { .. }
-                    | AppEvent::SyntaxThemePreviewed
-                    | AppEvent::OpenKeymapActionMenu { .. }
-                    | AppEvent::OpenKeymapReplaceBindingMenu { .. }
-                    | AppEvent::OpenKeymapCapture { .. }
-                    | AppEvent::OpenKeymapDebug
-                    | AppEvent::KeymapCaptured { .. }
-                    | AppEvent::KeymapCleared { .. }
-                    | AppEvent::TestConfigNotification
-                    | AppEvent::SendConfigTestNotification { .. }
-                    | AppEvent::SaveConfigPreference(_)
-                    | AppEvent::SaveReasoningSummary { .. }
-                    | AppEvent::RefreshConfigReasoningSummary
-                    | AppEvent::CopyWarning(_)
-                    | AppEvent::UpdateWarnings { .. }
-                    | AppEvent::CopySelection { .. }
-                    | AppEvent::SelectTranscriptCopy { .. }
-                    | AppEvent::ResumeQueuedInput(_)
-                    | AppEvent::TranscriptCopyClosed
-                    | AppEvent::ConfirmDaemonUpdate(_)
-                    | AppEvent::RunDaemonUpdate(_)
-                    | AppEvent::ThreadInterruptFailed(_)
-                    | AppEvent::OlderThreadHistoryLoaded { .. }
-                    | AppEvent::InsertHistoryCell(_)
-                    | AppEvent::CloudFeedbackReady(..)
-                    | AppEvent::InsertRecoveredHistoryCell { .. }
-                    | AppEvent::CompleteBackgroundCommand(_)
-                    | AppEvent::CommitRealtimeTranscriptHistory
-                    | AppEvent::SideCreated { .. }
-                    | AppEvent::SideChatRemovalFinished { .. }
-                    | AppEvent::SideChatArchived { .. }
-                    | AppEvent::SavedChatPrepared { .. } | AppEvent::SavedChatReleased { .. }
-                    | AppEvent::StartQueuedSavedChat
-                    | AppEvent::OpenSidebarAgent { .. }
-                    | AppEvent::OpenSidebarDocument { .. }
-                    | AppEvent::OpenModelSidebarDocument { .. }
-                    | AppEvent::SidebarDocumentResolved { .. }
-                    | AppEvent::SidebarDocumentLoaded { .. }
-                    | AppEvent::SidebarFilesLoaded { .. }
-                    | AppEvent::SavedSideChatsLoaded { .. }
-                    | AppEvent::ThreadReplayFinished(_)
-                    | AppEvent::ResetTranscriptForThreadSwitch
-                    | AppEvent::ResetTranscriptForThreadSwitchPreservingScreen
-                    | AppEvent::FinishPromptRevert { .. }
-                    | AppEvent::ManagedWorktreeCreated(_)
-                    | AppEvent::AgentsOverviewWorktreeCreated(_)
-                    | AppEvent::ConfirmAgentsOverviewAction { action: AgentsOverviewAction::Archive, .. }
-                    | AppEvent::RunAgentsOverviewAction { action: AgentsOverviewAction::Archive, .. }
-                    | AppEvent::ToggleAgentsOverviewPin { .. }
-                    | AppEvent::AgentsOverviewPinToggled { .. }
-                    | AppEvent::ThreadNameSaved { .. }
-                    | AppEvent::ConfigToggleSaved(_)
-                    | AppEvent::ArchivePrimaryChecked(..)
-                    | AppEvent::ArchiveFinished { .. }
-                    | AppEvent::ResetRemovedVoice(..)
-                    | AppEvent::OpenAgentsOverview
-                    | AppEvent::OpenAgentsOverviewFromKey(_)
-                    | AppEvent::ShowMoreAgentsOverview
-                    | AppEvent::AgentsOverviewGroupsUpdated
-                    | AppEvent::AgentsOverviewThreadsLoaded { .. }
-                    | AppEvent::AgentsOverviewUsageLoaded { .. }
-                    | AppEvent::AppendMessageHistoryEntry { .. }
-                    | AppEvent::BeginInitialHistoryReplayBuffer
-                    | AppEvent::BeginThreadSwitchHistoryReplayBuffer
-                    | AppEvent::EndInitialHistoryReplayBuffer
-                    | AppEvent::UserVerificationFinished { .. }
-                    | AppEvent::DynamicToolCallCompleted { .. }
-                    | AppEvent::DynamicToolThreadStarted { .. }
-                    | AppEvent::DynamicToolResumeFailed { .. }
-                    | AppEvent::ResolveCloudTaskRead { .. }
-                    | AppEvent::TaskToolsAvailable { .. }
-                    | AppEvent::ThreadTitleStarted { .. }
-                    | AppEvent::GeneratedThreadTitle { .. }
-                    | AppEvent::RecapStarted { .. }
-                    | AppEvent::RecapGenerated { .. }
-                    | AppEvent::FatalExitRequest(_)
-            )
+            && !fork::allows_offline(&event, self.selected_backend_id() == app_server.backend_id())
         {
             return Ok(Dispatch::Done(AppRunControl::Continue));
         }
@@ -351,11 +241,16 @@ impl App {
         let event = match event {
             AppEvent::ScopedModelPicker { backend, thread_id, provider_revision, event } => {
                 let catalog = self.chat_widget.model_catalog();
-                if backend != app_server.backend_id()
-                    || thread_id != self.chat_widget.thread_id()
-                    || catalog.provider_may_have_changed()
-                    || provider_revision != catalog.provider_revision()
-                {
+                if !(codex_settings::PickerScope {
+                    backend,
+                    thread: thread_id,
+                    provider_revision,
+                }).accepts(
+                    app_server.backend_id(),
+                    self.chat_widget.thread_id(),
+                    catalog.provider_may_have_changed(),
+                    catalog.provider_revision(),
+                ) {
                     return Ok(Dispatch::Done(AppRunControl::Continue));
                 }
                 *event
@@ -2162,14 +2057,14 @@ impl App {
                 self.chat_widget.show_review_custom_prompt();
             }
             AppEvent::ClearCoordination { thread_id, mask } => {
-                if self.chat_widget.thread_id() == Some(thread_id) {
+                if codex_settings::coordination_is_current(thread_id, self.chat_widget.thread_id()) {
                     self.chat_widget
                         .remember_coordination(codex_protocol::config_types::ModeKind::Default);
                     self.chat_widget.set_collaboration_mask_from_user_action(mask);
                 }
             }
             AppEvent::SelectCoordination { thread_id, mask } => {
-                if self.chat_widget.thread_id() == Some(thread_id) {
+                if codex_settings::coordination_is_current(thread_id, self.chat_widget.thread_id()) {
                     if let Some(mode) = mask.mode {
                         self.chat_widget.remember_coordination(mode);
                     }

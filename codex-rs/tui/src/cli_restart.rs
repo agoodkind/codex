@@ -130,10 +130,10 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn root(&self) -> ThreadId {
-        self.sides
-            .iter()
-            .find(|side| side.id == self.thread)
-            .map_or(self.thread, |side| side.parent)
+        codex_restart_policy::root_thread(
+            self.thread,
+            self.sides.iter().map(|side| (side.id, side.parent)),
+        )
     }
 }
 

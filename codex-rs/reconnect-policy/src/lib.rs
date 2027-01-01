@@ -168,3 +168,51 @@ impl OwnerChange<'_> {
         }
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OfflineNotice {
+    Recovering,
+    Retry,
+    DaemonUpdate,
+    Failed,
+    Reconnecting,
+}
+
+pub fn offline_notice(
+    recovering: bool,
+    retry_available: impl FnOnce() -> bool,
+    daemon_updating: impl FnOnce() -> bool,
+    failed: bool,
+) -> OfflineNotice {
+    if recovering {
+        OfflineNotice::Recovering
+    } else if retry_available() {
+        OfflineNotice::Retry
+    } else if daemon_updating() && !failed {
+        OfflineNotice::DaemonUpdate
+    } else if failed {
+        OfflineNotice::Failed
+    } else {
+        OfflineNotice::Reconnecting
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum StartupInput {
+    RestoreDraft,
+    PreserveSubmission,
+}
+
+impl StartupInput {
+    pub fn after_rejected_start(already_reconnecting_for_startup: bool) -> Self {
+        if already_reconnecting_for_startup {
+            Self::RestoreDraft
+        } else {
+            Self::PreserveSubmission
+        }
+    }
+
+    pub fn preserves_submission(self) -> bool {
+        matches!(self, Self::PreserveSubmission)
+    }
+}

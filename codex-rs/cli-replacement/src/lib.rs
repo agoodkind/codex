@@ -109,3 +109,8 @@ impl<Id: Eq> Selection<Id> {
         Ok(true)
     }
 }
+
+/// A project can reject a valid replacement. Keep it selected for other projects.
+pub fn should_roll_back(selection_restored: bool, config_rejected: impl FnOnce() -> bool) -> bool {
+    !selection_restored && !config_rejected()
+}

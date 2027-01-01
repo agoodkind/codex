@@ -21,6 +21,7 @@ use codex_compaction_policy::parse_compact_keep_percent;
 use std::sync::Arc;
 
 // [ag] Local preferences and saved chats remain available before verification.
+mod fork_commands; // [ag] Apply command-specific TUI actions.
 mod workspace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +40,6 @@ struct PreparedSlashCommandArgs {
     source: SlashCommandDispatchSource,
 }
 
-const SIDE_STARTING_CONTEXT_LABEL: &str = "Side starting...";
 const SIDE_SLASH_COMMAND_UNAVAILABLE_HINT: &str =
     "Press Ctrl+C to return to the main thread first.";
 const GOAL_USAGE_HINT: &str = "Example: /goal improve benchmark coverage";
@@ -47,26 +47,6 @@ const RAW_USAGE: &str = "Usage: /raw [on|off]";
 const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
 
 impl ChatWidget {
-    fn start_compaction(&mut self, keep_percent: Option<u8>) {
-        if self.blocks_direct_input {
-            self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
-            return;
-        }
-        self.clear_token_usage();
-        if !self.bottom_pane.is_task_running() {
-            self.bottom_pane.set_task_running(/*running*/ true);
-        }
-        self.bottom_pane.ensure_status_indicator();
-        self.set_status(
-            compaction::COMPACTION_HEADER.to_string(),
-            Some(compaction::COMPACTION_DETAILS.to_string()),
-            StatusDetailsCapitalization::Preserve,
-            STATUS_DETAILS_DEFAULT_MAX_LINES,
-        );
-        self.input_queue.user_turn_pending_start = true;
-        self.app_event_tx.compact(keep_percent);
-    }
-
     pub(crate) fn show_archive_confirmation(
         &mut self,
         side_thread_id: Option<ThreadId>,
@@ -223,24 +203,6 @@ impl ChatWidget {
             );
             false
         }
-    }
-
-    fn request_side_conversation(
-        &mut self,
-        parent_thread_id: ThreadId,
-        user_message: Option<UserMessage>,
-    ) {
-        self.set_side_conversation_context_label(Some(SIDE_STARTING_CONTEXT_LABEL.to_string()));
-        self.request_redraw();
-        self.app_event_tx.send(AppEvent::StartSide {
-            parent_thread_id,
-            mode: if user_message.is_some() {
-                crate::app_event::SideStartMode::New
-            } else {
-                crate::app_event::SideStartMode::Reuse
-            },
-            user_message,
-        });
     }
 
     pub(crate) fn sidebar_chooser_available(&self) -> bool {
@@ -540,15 +502,7 @@ impl ChatWidget {
                     .counter("codex.thread.rename", /*inc*/ 1, &[]);
                 self.request_thread_title();
             }
-            SlashCommand::Model if self.active_mode_kind().is_delegation() => {
-                self.request_pair_action(codex_settings::subagent::Action::List(Some(
-                    self.active_mode_kind(),
-                )));
-            }
-            SlashCommand::Model => {
-                self.open_model_popup();
-                self.defer_input_until_settings_applied();
-            }
+            SlashCommand::Model => self.request_model_command(),
             SlashCommand::Presets => {
                 self.open_quick_dial_menu();
             }

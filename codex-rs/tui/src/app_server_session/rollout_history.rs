@@ -171,8 +171,9 @@ impl AppServerSession {
     }
 
     pub(crate) fn with_local_codex_home(mut self, codex_home: &AbsolutePathBuf) -> Self {
-        self.task_tool_capabilities_dir =
-            Some(codex_home.join("tui-thread-reference-capabilities"));
+        self.task_tool_capabilities = task_tool_store::TaskToolStore::new(
+            codex_home.join("tui-thread-reference-capabilities"),
+        );
         self
     }
 

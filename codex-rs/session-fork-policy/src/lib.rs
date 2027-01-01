@@ -32,3 +32,23 @@ impl ForkReply<'_> {
         Promotion::Saved
     }
 }
+
+pub struct Confirmation<'a, Environment, Directory> {
+    pub permissions_mismatch: bool,
+    pub environments: Option<&'a [Environment]>,
+    pub expected_environments: Option<&'a [Environment]>,
+    pub preserve_environments: bool,
+    pub cwd: Option<Directory>,
+    pub expected_cwd: Option<Directory>,
+}
+
+impl<Environment: PartialEq, Directory: PartialEq> Confirmation<'_, Environment, Directory> {
+    pub fn accepts(&self) -> bool {
+        !self.permissions_mismatch
+            && (!self.preserve_environments
+                || self
+                    .expected_environments
+                    .is_none_or(|envs| self.environments == Some(envs)))
+            && (self.expected_cwd.is_none() || self.cwd == self.expected_cwd)
+    }
+}

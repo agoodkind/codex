@@ -49,3 +49,48 @@ pub fn refresh_search<'a>(
         .filter(|query| !mcp || !query.is_empty())
         .map(str::to_owned);
 }
+
+/// A background event with an owner must use that backend, even while another chat has focus.
+pub fn event_session<Owner, Slot>(
+    owner: Option<Owner>,
+    displayed: Slot,
+    session_for: impl FnOnce(Owner) -> Option<Slot>,
+) -> Option<Slot> {
+    match owner {
+        Some(owner) => session_for(owner),
+        None => Some(displayed),
+    }
+}
+
+pub enum Composer<Question, Notice> {
+    Question(Question),
+    Notice(Notice),
+    Draft,
+}
+
+pub fn composer<Question, Notice>(
+    question: Option<Question>,
+    notice: Option<Notice>,
+) -> Composer<Question, Notice> {
+    if let Some(question) = question {
+        Composer::Question(question)
+    } else if let Some(notice) = notice {
+        Composer::Notice(notice)
+    } else {
+        Composer::Draft
+    }
+}
+
+pub fn show_voice_shortcut(voice_available: bool, side_conversation: bool) -> bool {
+    voice_available && !side_conversation
+}
+
+pub fn show_stream_interrupt(
+    running: bool,
+    disconnected: bool,
+    status_visible: bool,
+    steers_pending: bool,
+    streaming: bool,
+) -> bool {
+    running && !disconnected && !status_visible && !steers_pending && streaming
+}

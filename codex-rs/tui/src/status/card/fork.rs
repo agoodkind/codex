@@ -24,20 +24,13 @@ impl StatusReport {
     }
 
     pub(crate) fn tab_titles(&self) -> Vec<&'static str> {
-        let mut titles = vec!["Overview", "Configuration", "Session"];
-        if Self::show_updates() {
-            titles.push("Updates");
-        }
-        if !self
+        let providers = !self
             .rate_limit_state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .provider_sections
-            .is_empty()
-        {
-            titles.push("Providers");
-        }
-        titles
+            .is_empty();
+        codex_status_format::tab_titles(Self::show_updates(), providers)
     }
 
     pub(in crate::status) fn providers(&self, width: u16) -> Option<StatusTab> {

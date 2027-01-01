@@ -80,3 +80,21 @@ impl ChatWidget {
         }
     }
 }
+
+pub(super) struct TurnCompletionEffects {
+    pub(super) current: bool,
+    pub(super) save_questions: bool,
+    pub(super) restore_items: bool,
+}
+
+impl TurnCompletionEffects {
+    pub(super) fn new(replay: Option<ReplayKind>, current_turn: bool, finished: bool) -> Self {
+        let live = replay.is_none();
+        let current = live && current_turn;
+        Self {
+            current,
+            save_questions: current && finished,
+            restore_items: live && finished,
+        }
+    }
+}

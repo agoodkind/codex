@@ -760,3 +760,32 @@ pub fn picker_plan_efforts(
     params.title = format!("Plan mode reasoning level for {provider}");
     params
 }
+
+/// A selection is valid only for the chat and provider catalog that opened the picker.
+pub struct PickerScope<Backend, Thread, Revision> {
+    pub backend: Backend,
+    pub thread: Option<Thread>,
+    pub provider_revision: Revision,
+}
+
+impl<Backend: Eq, Thread: Eq, Revision: Eq> PickerScope<Backend, Thread, Revision> {
+    pub fn accepts(
+        &self,
+        backend: Backend,
+        thread: Option<Thread>,
+        provider_may_have_changed: bool,
+        provider_revision: Revision,
+    ) -> bool {
+        self.backend == backend
+            && self.thread == thread
+            && !provider_may_have_changed
+            && self.provider_revision == provider_revision
+    }
+}
+
+pub fn coordination_is_current(
+    thread: codex_protocol::ThreadId,
+    current: Option<codex_protocol::ThreadId>,
+) -> bool {
+    current == Some(thread)
+}

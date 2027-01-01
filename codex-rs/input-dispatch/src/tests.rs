@@ -66,3 +66,21 @@ fn ag_transfer_waits_for_earlier_work() {
         .allowed()
     );
 }
+
+#[test]
+fn ag_input_priority_leaves_stash_available_after_history_search_closes() {
+    use crate::ComposerShortcut;
+
+    assert!(matches!(
+        crate::composer_shortcut(
+            true,
+            || panic!("unexpected Vim check"),
+            || panic!("unexpected stash check")
+        ),
+        ComposerShortcut::HistorySearch
+    ));
+    assert!(matches!(
+        crate::composer_shortcut(false, || false, || true),
+        ComposerShortcut::Stash
+    ));
+}

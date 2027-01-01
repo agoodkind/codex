@@ -221,6 +221,19 @@ impl RestartLoop {
 }
 
 impl App {
+    pub(super) fn startup_input_readiness(
+        &self,
+        app_events_empty: bool,
+    ) -> codex_restart_policy::StartupInputReadiness {
+        codex_restart_policy::StartupInputReadiness {
+            app_events_pending: !app_events_empty,
+            protected_request_queued: self.has_queued_startup_protected_request(),
+            protected_request_pending: self.startup_pending_protected_request,
+            active_view: self.chat_widget.has_active_view(),
+            widget_protected_request_pending: self.chat_widget.has_pending_protected_request(),
+        }
+    }
+
     /// Prepare restored state before replay removes duplicate saved replies.
     pub(super) fn prepare_startup_replay(&mut self, thread_id: ThreadId) {
         // Resume and fork can finish replay while the composer still accepts mode keys.
@@ -253,6 +266,59 @@ impl App {
         }
         set_enabled(enabled)?;
         Ok(())
+    }
+
+    pub(super) fn background_event_backend(&self, event: &AppEvent) -> Option<BackendId> {
+        match event {
+            AppEvent::DynamicToolThreadStarted {
+                backend_id: Some(backend_id),
+                ..
+            }
+            | AppEvent::DynamicToolResumeFailed {
+                backend_id: Some(backend_id),
+                ..
+            }
+            | AppEvent::ResolveCloudTaskRead {
+                caller: crate::backend_id::ThreadKey { backend_id, .. },
+                ..
+            }
+            | AppEvent::TaskToolsAvailable { backend_id, .. }
+            | AppEvent::OlderThreadHistoryLoaded {
+                key: crate::backend_id::ThreadKey { backend_id, .. },
+                ..
+            }
+            | AppEvent::UserVerificationFinished { backend_id, .. }
+            | AppEvent::ThreadTitleStarted { backend_id, .. }
+            | AppEvent::GeneratedThreadTitle { backend_id, .. }
+            | AppEvent::RecapStarted { backend_id, .. }
+            | AppEvent::RecapGenerated { backend_id, .. }
+            | AppEvent::SavedSideChatsLoaded { backend_id, .. }
+            | AppEvent::SidebarDocumentResolved { backend_id, .. }
+            | AppEvent::SidebarDocumentLoaded { backend_id, .. }
+            | AppEvent::SidebarFilesLoaded { backend_id, .. }
+            | AppEvent::SideChatArchived { backend_id, .. }
+            | AppEvent::StartupThreadStarted { backend_id, .. } => Some(*backend_id),
+            _ => self.voice_backend_for_event(event),
+        }
+    }
+
+    pub(super) fn reconcile_startup_input(
+        &mut self,
+        app_events_empty: bool,
+        draft: &mut Option<crate::bottom_pane::ComposerDraftSnapshot>,
+        submit: &mut bool,
+    ) {
+        if self.reconnect.offline && !self.pending_startup_thread_start {
+            *submit = false;
+            self.chat_widget.cancel_startup_submission();
+        }
+        if self
+            .startup_input_readiness(app_events_empty)
+            .can_restore_draft()
+        {
+            self.chat_widget
+                .restore_startup_input_when_ready(draft, submit);
+        }
     }
 
     /// Return the server that started a title or suggestion request.

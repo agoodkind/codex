@@ -172,6 +172,7 @@ use codex_app_server_protocol::TurnSteerParams;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput;
 use codex_context_fragments::SideConversationPolicy;
+use codex_mcp_routing::TaskToolRegistrations;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianAssessmentEvent;
@@ -201,7 +202,6 @@ use futures::future::RemoteHandle;
 pub(crate) use launch_overrides::LaunchOverrides;
 pub(crate) use launch_overrides::launch_value;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -214,7 +214,8 @@ use uuid::Uuid;
 
 // [ag] See fork.rs.
 mod fork;
-mod side_fork; // [ag] Promote a side chat to an independent session.
+mod side_fork;
+mod task_tool_store; // [ag] Persist task tool registrations. // [ag] Promote a side chat to an independent session.
 // [ag] Local daemon updates reconcile submitted messages against saved receipts.
 mod update_receipts;
 pub(crate) use fork::resume_blocked_by_update;
@@ -510,8 +511,8 @@ pub(crate) struct AppServerSession {
     pub(crate) attempted_revision: Option<String>,
     pub(crate) frozen_receipt: Option<(ThreadId, String)>,
     pub(crate) unread_revisions: HashMap<ThreadId, String>,
-    task_tool_threads: HashSet<ThreadId>,
-    task_tool_capabilities_dir: Option<AbsolutePathBuf>,
+    task_tool_threads: TaskToolRegistrations<ThreadId>,
+    task_tool_capabilities: task_tool_store::TaskToolStore,
     pub(crate) task_search: crate::task_mentions::TaskSearch,
     remote_cwd_override: Option<PathBuf>,
     thread_params_mode: ThreadParamsMode,
@@ -835,8 +836,8 @@ impl AppServerSession {
             attempted_revision: None,
             frozen_receipt: None,
             unread_revisions: HashMap::new(),
-            task_tool_threads: HashSet::new(),
-            task_tool_capabilities_dir: None,
+            task_tool_threads: TaskToolRegistrations::default(),
+            task_tool_capabilities: task_tool_store::TaskToolStore::default(),
             task_search: crate::task_mentions::TaskSearch::default(),
             remote_cwd_override: None,
             thread_params_mode,
@@ -864,10 +865,8 @@ impl AppServerSession {
             .with_thread_tool_transport(self.thread_tool_transport());
         view.attachment_subscribed = Some(false);
         view.attachment_resume_lock = Some(self.resume_locks.for_thread(id));
-        view.task_tool_capabilities_dir = self.task_tool_capabilities_dir.clone();
-        if self.task_tool_threads.contains(&id) {
-            view.task_tool_threads.insert(id);
-        }
+        view.task_tool_capabilities = self.task_tool_capabilities.clone();
+        view.task_tool_threads = self.task_tool_threads.for_attachment(id);
         if let Some(page) = self.history_pagination.get(&id) {
             view.history_pagination.insert(id, page.clone());
         }
@@ -1102,32 +1101,6 @@ impl AppServerSession {
                 Ok(Some(client.thread_permissions(source).await?))
             }
             _ => Ok(None),
-        }
-    }
-
-    /// Carry capabilities that may exist only in memory when the optional cache is unwritable.
-    pub(crate) fn inherit_task_tool_capabilities(&mut self, previous: &Self) {
-        self.task_tool_threads.extend(&previous.task_tool_threads);
-    }
-
-    pub(crate) fn task_tools_available(&self, thread_id: ThreadId) -> bool {
-        // [ag] Only dynamic tools need the saved registration from a previous terminal.
-        self.task_tool_threads.contains(&thread_id)
-            || (self.dynamic_tool_mcp.is_none()
-                && self
-                    .task_tool_capabilities_dir
-                    .as_ref()
-                    .is_some_and(|directory| directory.join(thread_id.to_string()).is_file()))
-    }
-
-    pub(crate) fn remember_task_tool_thread(&mut self, thread_id: ThreadId) {
-        if self.task_tool_threads.insert(thread_id)
-            && self.dynamic_tool_mcp.is_none()
-            && let Some(directory) = &self.task_tool_capabilities_dir
-            && let Err(error) = std::fs::create_dir_all(directory)
-                .and_then(|()| std::fs::write(directory.join(thread_id.to_string()), []))
-        {
-            tracing::warn!(%error, %thread_id, "failed to persist task-reference capability");
         }
     }
 
@@ -2223,22 +2196,24 @@ impl AppServerSession {
             false
         };
         // Locked views and CLI forks both rely on thread/read for per-executor roots.
-        let changed_environments = (matches!(config_source, ForkConfigSource::Session(None))
-            || matches!(permission_mode, ForkPermissionMode::Launch(_)))
-            && fork_parent
+        let confirmation = codex_session_fork_policy::Confirmation {
+            permissions_mismatch: mismatch,
+            environments: response.thread.environments.as_deref(),
+            expected_environments: fork_parent
                 .as_ref()
-                .and_then(|parent| parent.environments.as_deref())
-                .is_some_and(|envs| response.thread.environments.as_deref() != Some(envs));
-        let unsupported_side_fork =
-            presentation.unsupported_side_fork(thread_id, &response.thread)?;
-        let changed_cwd = expected_cwd.is_some()
-            && cwd
+                .and_then(|parent| parent.environments.as_deref()),
+            preserve_environments: matches!(config_source, ForkConfigSource::Session(None))
+                || matches!(permission_mode, ForkPermissionMode::Launch(_)),
+            cwd: cwd
                 .as_ref()
                 .ok()
                 .cloned()
-                .map(crate::config_update::directory_spelling)
-                != expected_cwd;
-        if mismatch || changed_environments || changed_cwd || unsupported_side_fork {
+                .map(crate::config_update::directory_spelling),
+            expected_cwd,
+        };
+        let unsupported_side_fork =
+            presentation.unsupported_side_fork(thread_id, &response.thread)?;
+        if !confirmation.accepts() || unsupported_side_fork {
             if let Ok(child) = ThreadId::from_string(&response.thread.id)
                 && child != thread_id
             {

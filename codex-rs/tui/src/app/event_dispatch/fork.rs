@@ -6,6 +6,7 @@ use super::AppRunControl;
 use super::AppServerSession;
 use super::Result;
 use super::tui;
+use crate::app_event::AgentsOverviewAction;
 use crate::app_event::SideStartMode;
 use crate::chatwidget::UserMessage;
 use codex_protocol::ThreadId;
@@ -13,7 +14,19 @@ use codex_protocol::openai_models::ModelPreset;
 use uuid::Uuid;
 
 /// A reconnect can outlast local settings, rendering or a pending suggestion.
-pub(super) fn handles_offline(event: &AppEvent) -> bool {
+pub(super) fn allows_offline(event: &AppEvent, displayed_backend: bool) -> bool {
+    if displayed_backend
+        && matches!(
+            event,
+            AppEvent::DynamicToolThreadStarted { .. }
+                | AppEvent::DynamicToolResumeFailed { .. }
+                | AppEvent::ResolveCloudTaskRead { .. }
+                | AppEvent::TaskToolsAvailable { .. }
+        )
+    {
+        return false;
+    }
+
     matches!(
         event,
         AppEvent::ForkSetting(_)
@@ -23,6 +36,108 @@ pub(super) fn handles_offline(event: &AppEvent) -> bool {
             | AppEvent::DismissPromptSuggestion(_)
             | AppEvent::PromptSuggestionStarted { .. }
             | AppEvent::PromptSuggestionFinished { .. }
+            | AppEvent::RetryReconnect
+            | AppEvent::CloudAccountAccessLost { .. }
+            | AppEvent::CloudAccountLoginChecked { .. }
+            | AppEvent::CloudAccountSkillsLoaded { .. }
+            | AppEvent::ExitFromReconnect
+            | AppEvent::OpenDaemonMenu
+            | AppEvent::OpenWarnings
+            | AppEvent::StatusLineSetup { .. }
+            | AppEvent::OpenStatuslinePicker(_)
+            | AppEvent::CloseStatuslinePicker(_)
+            | AppEvent::ChooseStatuslineProvider { .. }
+            | AppEvent::CreateCustomStatusline { .. }
+            | AppEvent::StatuslinePicker { .. }
+            | AppEvent::StatusLineSetupCancelled
+            | AppEvent::TerminalTitleSetup { .. }
+            | AppEvent::TerminalTitleSetupPreview { .. }
+            | AppEvent::TerminalTitleSetupCancelled
+            | AppEvent::OpenConfigEditor(_)
+            | AppEvent::Provider(_)
+            | AppEvent::SyntaxThemeSelected { .. }
+            | AppEvent::SyntaxThemePreviewed
+            | AppEvent::OpenKeymapActionMenu { .. }
+            | AppEvent::OpenKeymapReplaceBindingMenu { .. }
+            | AppEvent::OpenKeymapCapture { .. }
+            | AppEvent::OpenKeymapDebug
+            | AppEvent::KeymapCaptured { .. }
+            | AppEvent::KeymapCleared { .. }
+            | AppEvent::TestConfigNotification
+            | AppEvent::SendConfigTestNotification { .. }
+            | AppEvent::SaveConfigPreference(_)
+            | AppEvent::SaveReasoningSummary { .. }
+            | AppEvent::RefreshConfigReasoningSummary
+            | AppEvent::CopyWarning(_)
+            | AppEvent::UpdateWarnings { .. }
+            | AppEvent::CopySelection { .. }
+            | AppEvent::SelectTranscriptCopy { .. }
+            | AppEvent::ResumeQueuedInput(_)
+            | AppEvent::TranscriptCopyClosed
+            | AppEvent::ConfirmDaemonUpdate(_)
+            | AppEvent::RunDaemonUpdate(_)
+            | AppEvent::ThreadInterruptFailed(_)
+            | AppEvent::OlderThreadHistoryLoaded { .. }
+            | AppEvent::InsertHistoryCell(_)
+            | AppEvent::CloudFeedbackReady(..)
+            | AppEvent::InsertRecoveredHistoryCell { .. }
+            | AppEvent::CompleteBackgroundCommand(_)
+            | AppEvent::CommitRealtimeTranscriptHistory
+            | AppEvent::SideCreated { .. }
+            | AppEvent::SideChatRemovalFinished { .. }
+            | AppEvent::SideChatArchived { .. }
+            | AppEvent::SavedChatPrepared { .. }
+            | AppEvent::SavedChatReleased { .. }
+            | AppEvent::StartQueuedSavedChat
+            | AppEvent::OpenSidebarAgent { .. }
+            | AppEvent::OpenSidebarDocument { .. }
+            | AppEvent::OpenModelSidebarDocument { .. }
+            | AppEvent::SidebarDocumentResolved { .. }
+            | AppEvent::SidebarDocumentLoaded { .. }
+            | AppEvent::SidebarFilesLoaded { .. }
+            | AppEvent::SavedSideChatsLoaded { .. }
+            | AppEvent::ThreadReplayFinished(_)
+            | AppEvent::ResetTranscriptForThreadSwitch
+            | AppEvent::ResetTranscriptForThreadSwitchPreservingScreen
+            | AppEvent::FinishPromptRevert { .. }
+            | AppEvent::ManagedWorktreeCreated(_)
+            | AppEvent::AgentsOverviewWorktreeCreated(_)
+            | AppEvent::ConfirmAgentsOverviewAction {
+                action: AgentsOverviewAction::Archive,
+                ..
+            }
+            | AppEvent::RunAgentsOverviewAction {
+                action: AgentsOverviewAction::Archive,
+                ..
+            }
+            | AppEvent::ToggleAgentsOverviewPin { .. }
+            | AppEvent::AgentsOverviewPinToggled { .. }
+            | AppEvent::ThreadNameSaved { .. }
+            | AppEvent::ConfigToggleSaved(_)
+            | AppEvent::ArchivePrimaryChecked(..)
+            | AppEvent::ArchiveFinished { .. }
+            | AppEvent::ResetRemovedVoice(..)
+            | AppEvent::OpenAgentsOverview
+            | AppEvent::OpenAgentsOverviewFromKey(_)
+            | AppEvent::ShowMoreAgentsOverview
+            | AppEvent::AgentsOverviewGroupsUpdated
+            | AppEvent::AgentsOverviewThreadsLoaded { .. }
+            | AppEvent::AgentsOverviewUsageLoaded { .. }
+            | AppEvent::AppendMessageHistoryEntry { .. }
+            | AppEvent::BeginInitialHistoryReplayBuffer
+            | AppEvent::BeginThreadSwitchHistoryReplayBuffer
+            | AppEvent::EndInitialHistoryReplayBuffer
+            | AppEvent::UserVerificationFinished { .. }
+            | AppEvent::DynamicToolCallCompleted { .. }
+            | AppEvent::DynamicToolThreadStarted { .. }
+            | AppEvent::DynamicToolResumeFailed { .. }
+            | AppEvent::ResolveCloudTaskRead { .. }
+            | AppEvent::TaskToolsAvailable { .. }
+            | AppEvent::ThreadTitleStarted { .. }
+            | AppEvent::GeneratedThreadTitle { .. }
+            | AppEvent::RecapStarted { .. }
+            | AppEvent::RecapGenerated { .. }
+            | AppEvent::FatalExitRequest(_)
     )
 }
 

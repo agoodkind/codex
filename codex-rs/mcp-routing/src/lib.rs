@@ -30,3 +30,38 @@ impl LaunchSettings {
             && ((self.host_owned_apps && apps_token_changed()) || launch_inputs_changed())
     }
 }
+
+pub struct TaskToolRegistrations<Thread>(std::collections::HashSet<Thread>);
+
+impl<Thread> Default for TaskToolRegistrations<Thread> {
+    fn default() -> Self {
+        Self(std::collections::HashSet::new())
+    }
+}
+
+impl<Thread: Copy + Eq + std::hash::Hash> TaskToolRegistrations<Thread> {
+    pub fn inherit(&mut self, previous: &Self) {
+        self.0.extend(&previous.0);
+    }
+
+    pub fn for_attachment(&self, thread: Thread) -> Self {
+        let mut registrations = Self::default();
+        if self.0.contains(&thread) {
+            registrations.0.insert(thread);
+        }
+        registrations
+    }
+
+    pub fn available(
+        &self,
+        thread: Thread,
+        uses_dynamic_mcp: bool,
+        persisted: impl FnOnce() -> bool,
+    ) -> bool {
+        self.0.contains(&thread) || (!uses_dynamic_mcp && persisted())
+    }
+
+    pub fn register(&mut self, thread: Thread, uses_dynamic_mcp: bool) -> bool {
+        self.0.insert(thread) && !uses_dynamic_mcp
+    }
+}

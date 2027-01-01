@@ -175,3 +175,73 @@ impl Countdown {
         Progress { remaining, status }
     }
 }
+
+/// Startup input waits for queued events and yields to protected requests and active views.
+pub struct StartupInputReadiness {
+    pub app_events_pending: bool,
+    pub protected_request_queued: bool,
+    pub protected_request_pending: bool,
+    pub active_view: bool,
+    pub widget_protected_request_pending: bool,
+}
+
+impl StartupInputReadiness {
+    pub fn can_restore_draft(&self) -> bool {
+        !self.app_events_pending && !self.protected_request_queued
+    }
+
+    pub fn can_flush_paste(&self) -> bool {
+        self.can_restore_draft()
+            && !self.protected_request_pending
+            && !self.active_view
+            && !self.widget_protected_request_pending
+    }
+}
+
+pub fn ticket_valid(now: Instant, expires: Instant) -> bool {
+    now < expires
+}
+
+pub fn owns_session<Home: Eq + ?Sized, Thread: Copy + Eq>(
+    saved_home: &Home,
+    current_home: &Home,
+    saved_root: Thread,
+    current_root: Option<Thread>,
+) -> bool {
+    saved_home == current_home && current_root == Some(saved_root)
+}
+
+pub fn root_thread<Thread: Copy + Eq>(
+    active: Thread,
+    sides: impl IntoIterator<Item = (Thread, Thread)>,
+) -> Thread {
+    sides
+        .into_iter()
+        .find_map(|(child, parent)| (child == active).then_some(parent))
+        .unwrap_or(active)
+}
+
+pub enum DraftSnapshot {
+    Active,
+    Parked,
+    ForeignBackend,
+}
+
+pub fn draft_snapshot<Owner: Eq, Thread: Eq>(
+    backend: Owner,
+    selected_backend: Owner,
+    thread: Thread,
+    active: Thread,
+) -> DraftSnapshot {
+    if backend != selected_backend {
+        DraftSnapshot::ForeignBackend
+    } else if thread == active {
+        DraftSnapshot::Active
+    } else {
+        DraftSnapshot::Parked
+    }
+}
+
+pub fn clear_inherited_screen(requested: bool, screen_still_active: bool) -> bool {
+    requested && !screen_still_active
+}

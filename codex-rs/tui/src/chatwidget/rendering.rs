@@ -521,12 +521,13 @@ impl ChatWidget {
             options.hide_questions = !self.can_show_question_editor();
             options.rendered_selection = Some(&self.rendered_selection);
             options.image_previews = self.composer_images.as_ref();
-            if self.turn_lifecycle.agent_turn_running
-                && !self.statusline_disconnected
-                && self.bottom_pane.status_widget().is_none()
-                && self.input_queue.pending_steers.is_empty()
-                && (self.stream_controller.is_some() || self.plan_stream_controller.is_some())
-            {
+            if codex_pane_policy::show_stream_interrupt(
+                self.turn_lifecycle.agent_turn_running,
+                self.statusline_disconnected,
+                self.bottom_pane.status_widget().is_some(),
+                !self.input_queue.pending_steers.is_empty(),
+                self.stream_controller.is_some() || self.plan_stream_controller.is_some(),
+            ) {
                 options.stream_interrupt_key = self
                     .bottom_pane
                     .keymap()

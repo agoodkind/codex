@@ -103,3 +103,39 @@ impl HealthDisplay for Health {
         }
     }
 }
+
+pub enum CheckFailure {
+    Lookup(String),
+    Configuration(String),
+    Installation(String),
+}
+
+pub fn failure_banner(previous: &ForkStatus, failure: CheckFailure) -> ForkStatus {
+    let mut status = ForkStatus {
+        latest: previous.latest.clone(),
+        upstream: previous.upstream.clone(),
+        published: previous.published.clone(),
+        fork_published: previous.fork_published.clone(),
+        checked: previous.checked.clone(),
+        ..Default::default()
+    };
+    status.notice = match failure {
+        CheckFailure::Lookup(message) => ForkNotice::CheckFailed(message),
+        CheckFailure::Configuration(message) => ForkNotice::ConfigRejected(message),
+        CheckFailure::Installation(tag) => {
+            if status.latest.as_ref() != Some(&tag) {
+                status.fork_published = None;
+            }
+            status.upstream = tag
+                .strip_prefix('v')
+                .and_then(codex_daemon_updates::fork_version)
+                .map(|(base, _)| base.to_string());
+            if status.upstream != previous.upstream {
+                status.published = None;
+            }
+            status.latest = Some(tag.clone());
+            ForkNotice::InstallFailed(tag)
+        }
+    };
+    status
+}

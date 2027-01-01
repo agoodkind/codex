@@ -151,3 +151,21 @@ fn ag_repeated_postponement_does_not_extend_the_delay() {
     assert_eq!(timer.poll(deadline, false).status, Status::Ready);
     assert_eq!(timer.poll(deadline, true).remaining, QUIET.as_secs());
 }
+
+#[test]
+fn ag_startup_restores_draft_but_does_not_flush_paste_into_an_open_panel() {
+    let mut readiness = crate::StartupInputReadiness {
+        app_events_pending: false,
+        protected_request_queued: false,
+        protected_request_pending: false,
+        active_view: true,
+        widget_protected_request_pending: false,
+    };
+    assert!(readiness.can_restore_draft());
+    assert!(!readiness.can_flush_paste());
+    readiness.active_view = false;
+    assert!(readiness.can_flush_paste());
+    readiness.protected_request_queued = true;
+    assert!(!readiness.can_restore_draft());
+    assert!(!readiness.can_flush_paste());
+}

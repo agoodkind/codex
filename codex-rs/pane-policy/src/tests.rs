@@ -35,3 +35,17 @@ fn ag_mcp_refresh_preserves_an_explicit_search_and_ignores_an_empty_inherited_qu
     refresh_search("models", true, &mut query, || Some(""));
     assert_eq!(query.as_deref(), Some(""));
 }
+
+#[test]
+fn ag_background_event_needs_its_own_backend_session() {
+    let session = |owner| (owner == 1).then_some("background");
+    assert_eq!(
+        crate::event_session(Some(1), "displayed", session),
+        Some("background")
+    );
+    assert_eq!(crate::event_session(Some(2), "displayed", session), None);
+    assert_eq!(
+        crate::event_session(None, "displayed", session),
+        Some("displayed")
+    );
+}

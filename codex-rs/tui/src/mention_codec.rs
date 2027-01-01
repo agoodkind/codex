@@ -722,9 +722,7 @@ pub(crate) fn is_common_env_var(name: &str) -> bool {
     )
 }
 
-pub(crate) fn is_mcp_command_path(path: &str) -> bool {
-    path.starts_with("mcp-command://")
-}
+pub(crate) use codex_mcp_commands::mentions::is_binding as is_mcp_command_path;
 
 fn is_tool_path(path: &str) -> bool {
     path.starts_with("app://")

@@ -2863,8 +2863,6 @@ impl BottomPane {
             let has_outgoing = !self.pending_input_preview.queued_messages.is_empty()
                 || !self.pending_input_preview.pending_steers.is_empty()
                 || !self.pending_input_preview.rejected_steers.is_empty();
-            let needs_question_gap = options.question_preview && options.composer_gap.is_none();
-            let has_pending_input = has_outgoing || needs_question_gap;
             let has_status_or_footer = has_update
                 || status_row.is_some()
                 || has_stop_hint
@@ -2879,20 +2877,27 @@ impl BottomPane {
                 flex.push(/*flex*/ 1, RenderableItem::Borrowed(tip));
             }
             // Reserve activity and approval rows before the question; let spacing yield first.
-            let separator_flex = i32::from(options.question_preview);
-            let content_flex = i32::from(!options.question_preview);
-            if has_status_or_footer && (has_pending_thread_approvals || has_pending_input) {
-                flex.push(separator_flex, RenderableItem::Owned("".into()));
+            let layout = codex_status_format::FooterLayout::resolve(
+                has_status_or_footer,
+                has_pending_thread_approvals,
+                has_outgoing,
+                options.question_preview,
+                question_editor.is_some(),
+                options.composer_gap.map(|gap| gap.needs_separator),
+                self.inline_banner.is_some(),
+            );
+            if layout.activity_before_previews {
+                flex.push(layout.separator_flex, RenderableItem::Owned("".into()));
             }
             flex.push(
-                content_flex,
+                layout.content_flex,
                 RenderableItem::Borrowed(&self.pending_thread_approvals),
             );
-            if has_pending_thread_approvals && has_pending_input {
-                flex.push(separator_flex, RenderableItem::Owned("".into()));
+            if layout.approvals_before_input {
+                flex.push(layout.separator_flex, RenderableItem::Owned("".into()));
             }
             flex.push(
-                content_flex,
+                layout.content_flex,
                 if let Some(summary) = question_summary {
                     RenderableItem::Owned(Box::new(summary))
                 } else if self.has_pending_questions() {
@@ -2906,16 +2911,12 @@ impl BottomPane {
                 },
             );
             // An empty shared gap already separates activity from the composer.
-            if !has_inline_previews
-                && has_status_or_footer
-                && options.composer_gap.is_none_or(|gap| gap.needs_separator)
-                && question_editor.is_none()
-            {
+            if layout.activity_before_composer {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
             }
             // History overlays must not clear the status and previews above this composer.
             if options.command_popup_placement == CommandPopupPlacement::Overlay
-                && (has_status_or_footer || has_inline_previews || self.inline_banner.is_some())
+                && layout.move_command_popup_above_composer
             {
                 options.command_popup_placement = CommandPopupPlacement::AboveComposer;
             }
@@ -2944,29 +2945,33 @@ impl BottomPane {
                 activity
             };
             flex2.push(/*flex*/ 1, RenderableItem::Owned(above_composer));
-            let composer: RenderableItem<'_> = if let Some(questions) = question_editor {
-                RenderableItem::Borrowed(questions.as_ref())
-            // [ag] Replace only the composer so approvals and question replies remain available.
-            } else if let Some(notice) = composer_notice {
-                notice
-            } else if !options.question_preview
-                && !options.unfocused
-                && options.max_height.is_none()
-                && options.stream_interrupt_key.is_none()
-                && options.image_previews.is_none()
-                && options.textarea_right_reserve == 0
-                && options.warning_count == 0
-                && options.footer.is_none()
-                && !options.separate_status_line
-                && !options.is_dialog_backdrop
-                && options.command_popup_placement == CommandPopupPlacement::AboveComposer
-            {
-                RenderableItem::Borrowed(&self.composer)
-            } else {
-                RenderableItem::Owned(Box::new(ChatComposerPresentation {
-                    composer: &self.composer,
-                    options: self.composer.resolve_render_options(options),
-                }))
+            let composer = match codex_pane_policy::composer(question_editor, composer_notice) {
+                codex_pane_policy::Composer::Question(questions) => {
+                    RenderableItem::Borrowed(questions.as_ref())
+                }
+                codex_pane_policy::Composer::Notice(notice) => notice,
+                codex_pane_policy::Composer::Draft
+                    if !options.question_preview
+                        && !options.unfocused
+                        && options.max_height.is_none()
+                        && options.stream_interrupt_key.is_none()
+                        && options.image_previews.is_none()
+                        && options.textarea_right_reserve == 0
+                        && options.warning_count == 0
+                        && options.footer.is_none()
+                        && !options.separate_status_line
+                        && !options.is_dialog_backdrop
+                        && options.command_popup_placement
+                            == CommandPopupPlacement::AboveComposer =>
+                {
+                    RenderableItem::Borrowed(&self.composer)
+                }
+                codex_pane_policy::Composer::Draft => {
+                    RenderableItem::Owned(Box::new(ChatComposerPresentation {
+                        composer: &self.composer,
+                        options: self.composer.resolve_render_options(options),
+                    }))
+                }
             };
             flex2.push(/*flex*/ 0, composer);
             RenderableItem::Owned(Box::new(flex2))

@@ -59,3 +59,28 @@ impl Interruption {
         }
     }
 }
+
+pub fn send_interrupted_draft(
+    retry: bool,
+    has_draft: impl FnOnce() -> bool,
+    user_interrupt: bool,
+    disconnected: bool,
+    cloud: bool,
+) -> bool {
+    retry && has_draft() && user_interrupt && !disconnected && !cloud
+}
+
+pub fn attached_cloud_retry_turn<'a>(
+    source: super::Source,
+    disconnected: bool,
+    retrying_steers: bool,
+    cloud_idle_check: Option<&'a str>,
+    current_turn: Option<&str>,
+) -> Option<&'a str> {
+    cloud_idle_check.filter(|turn| {
+        !disconnected
+            && !retrying_steers
+            && source == super::Source::Prompt
+            && Some(*turn) == current_turn
+    })
+}

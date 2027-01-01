@@ -297,3 +297,26 @@ impl Header<'_> {
         }
     }
 }
+
+impl<'a> Header<'a> {
+    pub fn short_review_links(&self) -> Option<(&'static str, Vec<(&'a str, &'a str)>)> {
+        let mut results = self.summary.outcomes.iter().rev().flatten();
+        let first = results.next()?;
+        let verb = match first.kind {
+            Kind::NewReview if first.verb == "created" => "Created",
+            Kind::Review if first.verb.starts_with("updated ") => "Updated",
+            _ => return None,
+        };
+        let mut links = Vec::new();
+        for outcome in std::iter::once(first).chain(results).take(2) {
+            if outcome.kind != first.kind || outcome.verb != first.verb {
+                return None;
+            }
+            let [Part::Text("PR "), Part::Link(label, url), ..] = outcome.parts.as_slice() else {
+                return None;
+            };
+            links.push((label.as_str(), url.as_str()));
+        }
+        Some((verb, links))
+    }
+}
