@@ -30,3 +30,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/fork-tests
+
+  prune-test-caches:
+    name: Retain the two newest successful test caches per lockfile
+    needs: tests
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: ruby fork/release/test_cache.rb --delete
+        env:
+          GH_TOKEN: ${{ github.token }}
