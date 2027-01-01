@@ -279,15 +279,13 @@ pub(super) fn prefixed_token_range_is_editable(
         return false;
     }
 
-    // [ag] Punctuation after a completed MCP mention must not reopen the picker.
-    if prefix == '$'
-        && token.contains(':')
-        && textarea.text_element_ranges().any(|element| {
-            element.start == range.start
-                && element.end <= range.end
-                && ends_plaintext_at_dollar_mention(textarea.text().as_bytes(), element.end)
-        })
-    {
+    if codex_mcp_commands::mentions::completed_command(
+        prefix,
+        token,
+        range,
+        textarea.text_element_ranges(),
+        |end| ends_plaintext_at_dollar_mention(textarea.text().as_bytes(), end),
+    ) {
         return false;
     }
     let name_len = token

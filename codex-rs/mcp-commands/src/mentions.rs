@@ -1,5 +1,6 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use std::ops::Range;
 
 pub fn command_label(server: &str, name: &str) -> String {
     let segment = |name: &str| {
@@ -45,4 +46,19 @@ pub fn mentions(text: &str) -> impl Iterator<Item = (&str, &str)> {
 
 pub fn is_binding(path: &str) -> bool {
     path.starts_with("mcp-command://")
+}
+
+/// A completed command stays bound when the next byte terminates the mention.
+pub fn completed_command<'a>(
+    prefix: char,
+    token: &str,
+    range: &Range<usize>,
+    mut elements: impl Iterator<Item = &'a Range<usize>>,
+    terminates: impl Fn(usize) -> bool,
+) -> bool {
+    prefix == '$'
+        && token.contains(':')
+        && elements.any(|element| {
+            element.start == range.start && element.end <= range.end && terminates(element.end)
+        })
 }

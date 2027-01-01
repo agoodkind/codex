@@ -52,10 +52,10 @@ pub(crate) fn remember_title(id: ThreadId, title: Option<&str>) {
     }
 }
 
-pub(super) fn peer(raw: &str) -> Option<String> {
+pub(super) fn peer(raw: &str) -> Option<(ThreadId, String)> {
     let id = ThreadId::from_string(raw).ok()?;
     let home = codex_utils_home_dir::find_codex_home().ok();
-    Some(display_name(home.as_ref().map(|p| p.as_path()), id))
+    Some((id, display_name(home.as_ref().map(|p| p.as_path()), id)))
 }
 
 fn display_name(home: Option<&Path>, id: ThreadId) -> String {
@@ -112,7 +112,7 @@ mod tests {
         let lines = received.raw_lines();
         assert_eq!(
             lines[0].to_string(),
-            format!("Received message from {}", peer(&id).unwrap())
+            format!("Received message from {}", peer(&id).unwrap().1)
         );
         assert_eq!(lines[1].to_string(), "Build & test");
         let initial = DeliveredPromptCell::from_tool_output(&item("create_thread")).unwrap();

@@ -30,16 +30,9 @@ mod make; // [ag] Describe active and completed Make invocations.
 mod reviews;
 mod tools;
 
-/// A receipt without a queue flag confirms immediate delivery.
-pub fn thread_receipt(id: &str, receipt: &serde_json::Value) -> Option<bool> {
-    if receipt.get("threadId")?.as_str()? != id {
-        return None;
-    }
-    match receipt.get("queued") {
-        Some(value) => value.as_bool(),
-        None => Some(false),
-    }
-}
+mod thread_message; // [ag]
+pub use thread_message::ThreadMessage;
+pub use thread_message::thread_receipt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
