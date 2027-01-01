@@ -26,6 +26,7 @@ use crate::pets::ImageProtocol;
 use crate::tui::FrameRequester;
 
 // Six columns by three rows is square with typical 8 × 16 pixel cells.
+use codex_image_preview::DraftLayout;
 use codex_image_preview::WIDTH;
 const HEIGHT: u16 = 3;
 
@@ -95,8 +96,9 @@ impl ComposerImages {
         self.available.set(available);
         let mut rows = codex_image_preview::PreviewRows::new(width);
         let cache = self.cache.borrow();
+        let layouts = DraftLayout::new(width, available, self.draft.preferred);
         for attachment in images {
-            let layout = self.draft.layout(width, available, attachment);
+            let layout = layouts.for_image(attachment, &self.draft.expanded);
             if layout.visible == 0 {
                 continue;
             }
@@ -152,22 +154,12 @@ impl ComposerImages {
         }
         let mut rows = codex_image_preview::PreviewRows::new(area.width);
         let mut valid_keys = std::collections::HashSet::new();
-        let alternate_extent = |expanded: bool| {
-            let layout = codex_image_preview::Layout::new(
-                area.width,
-                self.available.get(),
-                1,
-                draft.preferred.max(3),
-                expanded.then_some(0),
-            );
-            (layout.columns, layout.rows)
-        };
-        let thumbnail_extent = alternate_extent(false);
-        let expanded_extent = alternate_extent(true);
+        let layouts = DraftLayout::new(area.width, self.available.get(), draft.preferred);
+        let [thumbnail_extent, expanded_extent] = layouts.extents();
         let mut rendered = Vec::new();
         let mut row_tiles = Vec::new();
         for attachment in ordered {
-            let layout = draft.layout(area.width, self.available.get(), attachment);
+            let layout = layouts.for_image(attachment, &draft.expanded);
             if layout.visible == 0 {
                 continue;
             }

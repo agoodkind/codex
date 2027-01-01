@@ -2,7 +2,6 @@
 mod corners;
 use super::TranscriptImage;
 use super::local::ImageFile;
-use crate::bottom_pane::LocalImageAttachment;
 use crate::image_decode::Preview;
 use crate::pets::ImageProtocol;
 pub(crate) use codex_image_preview::Action;
@@ -63,19 +62,6 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    pub(super) fn layout(&self, width: u16, height: u16, image: &LocalImageAttachment) -> Layout {
-        let expanded = self.expanded.iter().any(
-            |source| matches!(source, Attachment::Draft(selected) if image == selected.as_ref()),
-        );
-        Layout::new(
-            width,
-            height,
-            1,
-            self.preferred.max(3),
-            expanded.then_some(0),
-        )
-    }
-
     pub(crate) fn scroll_to(&self, row: u16) {
         let limit = self
             .content_height

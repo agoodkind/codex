@@ -5,8 +5,11 @@ use ratatui::text::Line;
 use ratatui::text::Span;
 
 pub mod disclosure;
+mod hook;
 mod reasoning;
 pub mod tools;
+pub use hook::blocked_hook_label;
+pub use hook::style_blocked_hook;
 pub use reasoning::Summary;
 
 #[cfg(test)]
@@ -14,13 +17,6 @@ mod tests;
 
 pub fn disclosure_indent(width: u16) -> u16 {
     (width / 4).min(4)
-}
-
-pub fn style_blocked_hook(line: &mut Line<'_>) {
-    // Hook output can specify its own foreground color on individual spans.
-    for span in &mut line.spans {
-        span.style = span.style.fg(Color::Red);
-    }
 }
 
 pub fn reaction_edge(emoji: &'static str, prompt: Style, width: u16) -> Option<Line<'static>> {
