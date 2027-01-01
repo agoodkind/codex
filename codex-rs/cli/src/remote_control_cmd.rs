@@ -439,7 +439,6 @@ mod presentation; // [ag]
 use presentation::daemon_app_server_human_lines;
 use presentation::format_remote_control_pairing_output;
 use presentation::remote_control_start_human_lines;
-use presentation::remote_control_start_human_message;
 use presentation::remote_control_stop_human_message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -475,6 +474,7 @@ mod tests {
     use serde_json::json;
     use std::path::PathBuf;
 
+    use super::presentation::remote_control_start_human_message;
     use super::*;
 
     fn remote_control_status(
