@@ -277,6 +277,7 @@ mod permission_shortcuts;
 mod pets;
 mod platform_actions;
 mod plugin_mentions;
+mod background_storage; // [ag]
 // [ag] Generate prompt suggestions in temporary threads.
 mod prompt_suggestions;
 pub(crate) mod provider;

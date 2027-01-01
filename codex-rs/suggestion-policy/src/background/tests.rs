@@ -63,14 +63,35 @@ fn ag_only_current_automatic_requests_load_a_saved_suggestion_once() {
         temporary_side: false,
         ephemeral: false,
     };
-    assert_eq!(ready().cache(false), Some(Cache::Persistent { load: true }));
-    assert_eq!(ready().cache(true), Some(Cache::Persistent { load: false }));
+    assert_eq!(
+        ready().cache(true, || true),
+        Some(Cache {
+            persistent: true,
+            initialization: Initialization::Refresh
+        })
+    );
+    assert_eq!(
+        ready().cache(false, || false),
+        Some(Cache {
+            persistent: true,
+            initialization: Initialization::Load
+        })
+    );
+    assert_eq!(
+        ready().cache(true, || false),
+        Some(Cache {
+            persistent: true,
+            initialization: Initialization::Reuse
+        })
+    );
     assert_eq!(
         Request {
             same_thread: false,
             ..ready()
         }
-        .cache(false),
+        .cache(false, || panic!(
+            "ineligible request must preserve the stash refresh"
+        )),
         None
     );
     assert_eq!(
@@ -78,7 +99,7 @@ fn ag_only_current_automatic_requests_load_a_saved_suggestion_once() {
             model_available: false,
             ..ready()
         }
-        .cache(false),
+        .cache(false, || false),
         None
     );
     assert_eq!(
@@ -86,7 +107,7 @@ fn ag_only_current_automatic_requests_load_a_saved_suggestion_once() {
             automatic_enabled: false,
             ..ready()
         }
-        .cache(false),
+        .cache(false, || false),
         None
     );
     assert_eq!(
@@ -95,24 +116,35 @@ fn ag_only_current_automatic_requests_load_a_saved_suggestion_once() {
             manual: true,
             ..ready()
         }
-        .cache(false),
-        Some(Cache::Persistent { load: false })
+        .cache(false, || panic!(
+            "manual request must preserve the stash refresh"
+        )),
+        Some(Cache {
+            persistent: true,
+            initialization: Initialization::Reuse
+        })
     );
     assert_eq!(
         Request {
             ephemeral: true,
             ..ready()
         }
-        .cache(false),
-        Some(Cache::Memory)
+        .cache(false, || false),
+        Some(Cache {
+            persistent: false,
+            initialization: Initialization::Reuse
+        })
     );
     assert_eq!(
         Request {
             temporary_side: true,
             ..ready()
         }
-        .cache(false),
-        Some(Cache::Memory)
+        .cache(false, || false),
+        Some(Cache {
+            persistent: false,
+            initialization: Initialization::Reuse
+        })
     );
 }
 
