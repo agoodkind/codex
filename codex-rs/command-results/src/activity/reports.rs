@@ -13,126 +13,14 @@ fn count(line: &str) -> Option<u64> {
     line.split_whitespace().next()?.parse().ok()
 }
 
-fn rust_tests(program: &str, exit: i32, output: &str) -> Option<Outcome> {
-    let hashed = program
-        .rsplit_once('-')
-        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|c| c.is_ascii_hexdigit()));
-    let mut lines = output.lines();
-    let started = lines.find_map(|line| {
-        let text = line.strip_prefix("running ")?;
-        text.strip_suffix(" tests")
-            .or_else(|| text.strip_suffix(" test"))?
-            .parse::<u64>()
-            .ok()
-    })?;
-    if hashed
-        && output
-            .lines()
-            .any(|line| line.starts_with("fatal runtime error: stack overflow"))
-    {
-        return Some(status("test process stopped after a stack overflow"));
-    }
-    let mut reports = lines.filter_map(|l| l.strip_prefix("test result: FAILED. "));
-    let report = reports.next()?;
-    if reports.next().is_some() {
-        return hashed.then(|| status("Rust test runs reported failures"));
-    }
-    let (passed, rest) = report.split_once(" passed; ")?;
-    let (failed, rest) = rest.split_once(" failed;")?;
-    let passed = passed.parse::<u64>().ok()?;
-    let failed = failed.parse::<u64>().ok().filter(|n| *n > 0)?;
-    let total = passed.checked_add(failed)?;
-    if !hashed {
-        // A renamed binary needs a complete, consistent libtest report.
-        let (ignored, rest) = rest.trim_start().split_once(" ignored; ")?;
-        let (measured, rest) = rest.split_once(" measured; ")?;
-        let (filtered, _) = rest.split_once(" filtered out; finished in ")?;
-        filtered.parse::<u64>().ok()?;
-        if exit != 101
-            || total
-                .checked_add(ignored.parse().ok()?)?
-                .checked_add(measured.parse().ok()?)?
-                != started
-        {
-            return None;
-        }
-    }
-    Some(
-        status("ran")
-            .name(&total.to_string())
-            .text(if total == 1 { " test (" } else { " tests (" })
-            .name(&passed.to_string())
-            .text(" passed, ")
-            .name(&failed.to_string())
-            .text(" failed)"),
-    )
-}
+mod rust; // [ag]
+use rust::rust_tests;
 
-fn python(tool: &'static str, output: &str) -> Option<Outcome> {
-    let mut summaries = output.lines().filter_map(|line| {
-        let text = if tool == "basedpyright" {
-            line
-        } else {
-            line.strip_prefix("Found ")?
-        };
-        let (n, tail) = text.split_once(' ')?;
-        if !matches!(
-            tail.split_whitespace().next()?.trim_end_matches([',', '.']),
-            "error" | "errors"
-        ) {
-            return None;
-        }
-        let errors = n.parse::<u64>().ok().filter(|n| *n > 0)?;
-        let remaining = tail.split_once(" fixed, ").and_then(|(_, s)| count(s));
-        Some((errors, remaining))
-    });
-    let (errors, remaining) = summaries.next()?;
-    if summaries.next().is_some() {
-        return None;
-    }
-    let mut result = status(tool)
-        .text("found ")
-        .name(&errors.to_string())
-        .text(if errors == 1 { " error" } else { " errors" });
-    if let Some(left) = remaining {
-        result = result
-            .text(" (")
-            .name(&left.to_string())
-            .text(" remaining)");
-    }
-    Some(result)
-}
+mod python; // [ag]
+use python::python;
 
-fn swift(output: &str) -> Option<Outcome> {
-    for line in output.lines().rev() {
-        if let Some((_, report)) = line.split_once("Test run with ")
-            && let Some((_, tail)) = report.split_once(" failed after ")
-            && let Some((_, issues)) = tail.split_once(" with ")
-            && matches!(report.split_whitespace().nth(1), Some("test" | "tests"))
-            && matches!(issues.split_whitespace().nth(1), Some("issue." | "issues."))
-        {
-            let total = count(report)?;
-            let issues = count(issues)?;
-            return Some(
-                status("ran")
-                    .name(&total.to_string())
-                    .text(if total == 1 {
-                        " Swift test ("
-                    } else {
-                        " Swift tests ("
-                    })
-                    .name(&issues.to_string())
-                    .text(if issues == 1 { " issue)" } else { " issues)" }),
-            );
-        }
-        if line.starts_with("error: emit-module command failed")
-            || line.starts_with("error: SwiftCompile ")
-        {
-            return Some(status("Swift compilation failed"));
-        }
-    }
-    None
-}
+mod swift; // [ag]
+use swift::swift;
 
 pub(super) fn result(cmd: &Command<'_>, exit: i32, output: &str) -> Option<Outcome> {
     let output = output.trim();
