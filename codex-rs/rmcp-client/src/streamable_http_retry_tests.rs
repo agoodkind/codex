@@ -10,6 +10,7 @@ use crate::http_client_adapter::StreamableHttpClientAdapterError;
 use crate::rmcp_client::ClientOperationError;
 
 use super::*;
+use super::policy::JSON_RPC_INTERNAL_ERROR_CODE;
 
 #[test]
 fn local_validation_never_retries_or_recovers_a_session() {

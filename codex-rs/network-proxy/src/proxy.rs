@@ -1110,14 +1110,7 @@ impl NetworkProxy {
         &self,
         environment: &codex_launch_environment::EnvironmentSnapshot,
     ) {
-        let proxy = crate::upstream::ProxyConfig::from_vars(&self.state, |key| {
-            environment.vars().get(key).cloned()
-        });
-        *self
-            .state
-            .turn_proxy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(proxy);
+        self.state.turn_proxy.publish(&self.state, environment);
     }
 
     pub fn builder() -> NetworkProxyBuilder {

@@ -42,6 +42,10 @@
 //! - those subprocess tests also scrub inherited CA environment variables before launch so their
 //!   result depends only on the test fixtures and env vars set by the test itself
 
+mod selection; // [ag]
+
+use selection::EnvSource;
+
 use codex_launch_environment as env;
 use std::fs;
 use std::io;
@@ -391,50 +395,6 @@ fn build_reqwest_client_with_env(
     }
 }
 
-/// Abstracts environment access so tests can cover precedence rules without mutating process-wide
-/// variables.
-trait EnvSource {
-    /// Returns the environment variable value for `key`, if this source considers it set.
-    ///
-    /// Implementations should return `None` for absent values and may also collapse unreadable
-    /// process-environment states into `None`, because the custom CA logic treats both cases as
-    /// "no override configured". Callers build precedence and empty-string handling on top of this
-    /// method, so implementations should not trim or normalize the returned string.
-    fn var(&self, key: &str) -> Option<String>;
-
-    /// Returns a non-empty environment variable value interpreted as a filesystem path.
-    ///
-    /// Empty strings are treated as unset because presence here acts as a boolean "custom CA
-    /// override requested" signal. This keeps the precedence logic from treating `VAR=""` as an
-    /// attempt to open the current working directory or some other platform-specific oddity once
-    /// it is converted into a path.
-    fn non_empty_path(&self, key: &str) -> Option<PathBuf> {
-        self.var(key)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    }
-
-    /// Returns the configured CA bundle and which environment variable selected it.
-    ///
-    /// `CODEX_CA_CERTIFICATE` wins over `SSL_CERT_FILE` because it is the Codex-specific override.
-    /// Keeping the winning variable name with the path lets later logging explain not only which
-    /// file was used but also why that file was chosen.
-    fn configured_ca_bundle(&self) -> Option<ConfiguredCaBundle> {
-        self.non_empty_path(CODEX_CA_CERT_ENV)
-            .map(|path| ConfiguredCaBundle {
-                source_env: CODEX_CA_CERT_ENV,
-                path,
-            })
-            .or_else(|| {
-                self.non_empty_path(SSL_CERT_FILE_ENV)
-                    .map(|path| ConfiguredCaBundle {
-                        source_env: SSL_CERT_FILE_ENV,
-                        path,
-                    })
-            })
-    }
-}
-
 /// Codex ignores empty overrides. Native root loaders can independently
 /// consult both SSL variables, so preserve their presence checks.
 pub(crate) fn has_custom_trust() -> bool {
@@ -749,13 +709,11 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use pretty_assertions::assert_eq;
     use tempfile::TempDir;
 
     use super::BuildCustomCaTransportError;
     use super::CODEX_CA_CERT_ENV;
     use super::EnvSource;
-    use super::SSL_CERT_FILE_ENV;
     use super::maybe_build_rustls_client_config_with_env;
 
     const TEST_CERT: &str = include_str!("../tests/fixtures/test-ca.pem");
@@ -785,42 +743,6 @@ mod tests {
             panic!("write cert fixture failed for {}: {error}", path.display())
         });
         path
-    }
-
-    #[test]
-    fn ca_path_prefers_codex_env() {
-        let env = map_env(&[
-            (CODEX_CA_CERT_ENV, "/tmp/codex.pem"),
-            (SSL_CERT_FILE_ENV, "/tmp/fallback.pem"),
-        ]);
-
-        assert_eq!(
-            env.configured_ca_bundle().map(|bundle| bundle.path),
-            Some(PathBuf::from("/tmp/codex.pem"))
-        );
-    }
-
-    #[test]
-    fn ca_path_falls_back_to_ssl_cert_file() {
-        let env = map_env(&[(SSL_CERT_FILE_ENV, "/tmp/fallback.pem")]);
-
-        assert_eq!(
-            env.configured_ca_bundle().map(|bundle| bundle.path),
-            Some(PathBuf::from("/tmp/fallback.pem"))
-        );
-    }
-
-    #[test]
-    fn ca_path_ignores_empty_values() {
-        let env = map_env(&[
-            (CODEX_CA_CERT_ENV, ""),
-            (SSL_CERT_FILE_ENV, "/tmp/fallback.pem"),
-        ]);
-
-        assert_eq!(
-            env.configured_ca_bundle().map(|bundle| bundle.path),
-            Some(PathBuf::from("/tmp/fallback.pem"))
-        );
     }
 
     #[test]

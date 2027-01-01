@@ -1,8 +1,15 @@
+mod checkout; // [ag]
 mod git;
 mod metadata;
 mod paths;
 mod settings;
 
+use crate::checkout::has_managed_layout;
+use crate::checkout::is_safe_worktree_cwd;
+use crate::checkout::linked_worktree_common_dir;
+use crate::checkout::registered_checkout;
+use crate::checkout::repository_root;
+use crate::checkout::resolve_git_path;
 use crate::git::GitOperation;
 use crate::git::git_output;
 use crate::git::git_path;
@@ -15,8 +22,6 @@ use anyhow::Result;
 use anyhow::bail;
 use serde::Serialize;
 use std::ffi::OsStr;
-use std::fs;
-use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -208,48 +213,11 @@ impl WorktreeManager {
             let Some(root) = root else {
                 continue;
             };
-            let Some(bucket) = root.parent() else {
+            let Some(canonical_root) =
+                registered_checkout(&managed_root, &source_common_dir, &root)
+            else {
                 continue;
             };
-            // Keep aliases from changing which registration supplies the metadata.
-            if ![root.as_path(), bucket].into_iter().all(|path| {
-                fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_dir())
-            }) {
-                continue;
-            }
-            let canonical_root = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
-            let linked_git_file = fs::symlink_metadata(canonical_root.join(".git"))
-                .is_ok_and(|metadata| metadata.file_type().is_file());
-            if !has_managed_layout(&managed_root, &canonical_root) || !linked_git_file {
-                continue;
-            }
-            if linked_worktree_common_dir(&canonical_root).ok().as_ref() != Some(&source_common_dir)
-            {
-                continue;
-            }
-            // A different linked checkout can occupy a stale registration's path.
-            // Require its administration directory to point back to this checkout.
-            let Ok(git_dir) = resolve_git_path(&canonical_root, "--git-dir") else {
-                continue;
-            };
-            let Ok(backlink) = fs::read(git_dir.join("gitdir")) else {
-                continue;
-            };
-            let backlink = backlink.strip_suffix(b"\n").unwrap_or(&backlink);
-            #[cfg(windows)]
-            let backlink = backlink.strip_suffix(b"\r").unwrap_or(backlink);
-            let Ok(backlink) = git_path_from_bytes(backlink) else {
-                continue;
-            };
-            let Ok(backlink) = dunce::canonicalize(git_dir.join(backlink)) else {
-                continue;
-            };
-            let Ok(git_file) = dunce::canonicalize(canonical_root.join(".git")) else {
-                continue;
-            };
-            if backlink != git_file {
-                continue;
-            }
             let cwd = root.join(relative_cwd);
             if !is_safe_worktree_cwd(&canonical_root, &cwd) {
                 continue;
@@ -359,52 +327,4 @@ fn remove_worktree(source_root: &Path, root: &Path) -> Result<()> {
     );
     remove_empty_bucket(root);
     result.map(|_| ())
-}
-
-fn is_safe_worktree_cwd(root: &Path, cwd: &Path) -> bool {
-    let Ok(root) = dunce::canonicalize(root) else {
-        return false;
-    };
-    dunce::canonicalize(cwd).is_ok_and(|resolved| resolved.is_dir() && resolved.starts_with(&root))
-}
-
-fn linked_worktree_common_dir(checkout: &Path) -> Result<PathBuf> {
-    if checkout != repository_root(checkout)? {
-        bail!("{} is not a worktree root", checkout.display());
-    }
-    let git_dir = resolve_git_path(checkout, "--git-dir")?;
-    let common_dir = resolve_git_path(checkout, "--git-common-dir")?;
-    if git_dir == common_dir {
-        bail!("{} is not a linked worktree", checkout.display());
-    }
-    Ok(common_dir)
-}
-
-fn has_managed_layout(root: &Path, checkout: &Path) -> bool {
-    let Ok(relative) = checkout.strip_prefix(root) else {
-        return false;
-    };
-    let mut components = relative.components();
-    let Some(Component::Normal(bucket)) = components.next() else {
-        return false;
-    };
-    let Some(bucket) = bucket.to_str() else {
-        return false;
-    };
-    bucket.len() == 4
-        && bucket.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && matches!(components.next(), Some(Component::Normal(_)))
-        && components.next().is_none()
-}
-
-fn resolve_git_path(checkout: &Path, argument: &str) -> Result<PathBuf> {
-    let path = checkout.join(git_path(checkout, ["rev-parse", argument])?);
-    dunce::canonicalize(&path)
-        .with_context(|| format!("cannot resolve Git path {}", path.display()))
-}
-
-fn repository_root(cwd: &Path) -> Result<PathBuf> {
-    let path = git_path(cwd, ["rev-parse", "--show-toplevel"])?;
-    dunce::canonicalize(&path)
-        .with_context(|| format!("cannot resolve repository root {}", path.display()))
 }

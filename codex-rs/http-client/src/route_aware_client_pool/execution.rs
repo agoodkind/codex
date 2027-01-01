@@ -22,13 +22,10 @@ use crate::client::TransportClient;
 use crate::client::apply_default_headers;
 use crate::request_draft::RequestDraft;
 use crate::request_draft::prevent_body_redirects;
-use crate::route_aware_redirect::MAX_REDIRECTS;
-use crate::route_aware_redirect::insert_referer;
 use crate::route_aware_redirect::is_redirect;
+use crate::route_aware_redirect::prepare_next_hop;
 use crate::route_aware_redirect::redirect_request;
 use crate::route_aware_redirect::redirect_url;
-use crate::route_aware_redirect::remove_sensitive_headers;
-use crate::route_aware_redirect::same_origin;
 use crate::tls_backend_fallback::should_retry_with_rustls;
 #[cfg(windows)]
 use crate::windows_proxy_auth::ProxyPipe;
@@ -219,25 +216,13 @@ impl RouteAwareClientPool {
             if let Some(redirect_observed) = &self.client_builder.redirect_observed {
                 redirect_observed.store(/*val*/ true, Ordering::Relaxed);
             }
-            let next_request_url = next_request.url().clone();
-            if !matches!(next_request_url.scheme(), "http" | "https") {
-                return Err(RouteAwareRequestError::UnsupportedRedirectScheme(
-                    next_request_url.scheme().to_string(),
-                ));
-            }
-            if redirects >= MAX_REDIRECTS {
-                return Err(RouteAwareRequestError::TooManyRedirects);
-            }
-            if draft.same_origin_redirects_only && !same_origin(&current_url, &next_request_url) {
-                return Err(crate::NetworkPolicyDenied::Destination.into());
-            }
-            remove_sensitive_headers(
-                next_request.headers_mut(),
+            prepare_next_hop(
+                &mut next_request,
                 &current_url,
-                &next_request_url,
-                self.http_client_factory.protects_sensitive_headers(),
-            );
-            insert_referer(next_request.headers_mut(), &current_url, &next_request_url);
+                redirects,
+                draft.same_origin_redirects_only,
+                || self.http_client_factory.protects_sensitive_headers(),
+            )?;
             request = next_request;
             redirects += 1;
         }

@@ -3,19 +3,21 @@
 
 mod dialer;
 
+mod tls; // [ag]
+
 use std::io;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
+use tls::ConnectorTls;
 
 use codex_http_client::BuildCustomCaTransportError;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::NetworkPermit;
 use codex_http_client::NetworkPolicyDenied;
 use codex_http_client::OutboundProxyRoute;
-use codex_http_client::build_rustls_client_config_with_custom_ca;
 use futures::FutureExt;
 use futures::Sink;
 use futures::Stream;
@@ -60,17 +62,6 @@ pub struct WebSocketConnector {
     tcp_nodelay: TcpNodelay,
 }
 
-#[derive(Clone)]
-enum ConnectorTls {
-    Fixed(Option<Arc<ClientConfig>>),
-    Codex(Arc<std::sync::Mutex<CachedTls>>),
-}
-
-struct CachedTls {
-    environment: codex_http_client::CertificateEnvironment,
-    config: Arc<ClientConfig>,
-}
-
 /// Selects the TLS configuration used for WebSocket connections.
 #[derive(Clone)]
 pub enum WebSocketTlsMode {
@@ -104,16 +95,7 @@ impl WebSocketConnector {
         http_client_factory: &HttpClientFactory,
         tls_mode: WebSocketTlsMode,
     ) -> Result<Self, BuildCustomCaTransportError> {
-        let tls_config = match tls_mode {
-            WebSocketTlsMode::ExplicitCodexTls => {
-                ConnectorTls::Codex(Arc::new(std::sync::Mutex::new(CachedTls {
-                    environment: codex_http_client::CertificateEnvironment::current(),
-                    config: build_rustls_client_config_with_custom_ca()?,
-                })))
-            }
-            WebSocketTlsMode::Rustls(config) => ConnectorTls::Fixed(Some(config)),
-            WebSocketTlsMode::TungsteniteDefault => ConnectorTls::Fixed(None),
-        };
+        let tls_config = ConnectorTls::new(tls_mode)?;
         Ok(Self {
             http_client_factory: http_client_factory.clone(),
             tls_config,
@@ -177,23 +159,6 @@ impl WebSocketConnector {
         .await
     }
 
-    // [ag] Refresh trust before a new handshake. Existing sockets keep their TLS settings.
-    fn current_tls_config(&self) -> io::Result<Option<Arc<ClientConfig>>> {
-        let cache = match &self.tls_config {
-            ConnectorTls::Fixed(config) => return Ok(config.clone()),
-            ConnectorTls::Codex(cache) => cache,
-        };
-        let environment = codex_http_client::CertificateEnvironment::current();
-        let mut cached = cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cached.environment != environment {
-            cached.config = build_rustls_client_config_with_custom_ca()?;
-            cached.environment = environment;
-        }
-        Ok(Some(Arc::clone(&cached.config)))
-    }
-
     // Build the boxed dial future here so proxy routes and callers share its poll code.
     fn dial(
         &self,
@@ -202,7 +167,7 @@ impl WebSocketConnector {
         proxy_route: OutboundProxyRoute,
         loopback_direct: bool,
     ) -> BoxFuture<'static, Result<(ConnectionInner, Response), WebSocketError>> {
-        let tls_config = match self.current_tls_config() {
+        let tls_config = match self.tls_config.current() {
             Ok(config) => config,
             Err(error) => return std::future::ready(Err(WebSocketError::Io(error))).boxed(),
         };

@@ -24,6 +24,7 @@ use crate::reasons::REASON_NOT_ALLOWED;
 use crate::reasons::REASON_PROXY_DISABLED;
 use crate::reasons::REASON_UNIX_SOCKET_UNSUPPORTED;
 use crate::request_disconnect::NetworkRequestDisconnect;
+use crate::request_policy::validate_absolute_form_host_header;
 use crate::responses::PolicyDecisionDetails;
 use crate::responses::blocked_header_value;
 use crate::responses::blocked_message_with_policy;
@@ -58,8 +59,6 @@ use rama_http::Request;
 use rama_http::Response;
 use rama_http::StatusCode;
 use rama_http::header;
-use rama_http::headers::HeaderMapExt;
-use rama_http::headers::Host;
 use rama_http::layer::remove_header::RemoveResponseHeaderLayer;
 use rama_http::matcher::MethodMatcher;
 use rama_http_backend::server::HttpServer;
@@ -1135,39 +1134,6 @@ fn client_addr<T: ExtensionsRef>(input: &T) -> Option<String> {
         .map(|info| info.peer_addr().to_string())
 }
 
-fn validate_absolute_form_host_header(
-    req: &Request,
-    request_ctx: &RequestContext,
-) -> Result<(), &'static str> {
-    if req.uri().scheme_str().is_none() {
-        return Ok(());
-    }
-
-    let Some(host_header) = req
-        .headers()
-        .typed_try_get::<Host>()
-        .map_err(|_| "invalid Host header")?
-    else {
-        return Ok(());
-    };
-
-    if host_header.0.host != request_ctx.authority.host {
-        return Err("Host header does not match request target");
-    }
-
-    if let Some(host_port) = host_header.0.port {
-        if Some(host_port) != request_ctx.authority.port {
-            return Err("Host header does not match request target");
-        }
-        return Ok(());
-    }
-
-    if !request_ctx.authority_has_default_port() {
-        return Err("Host header does not match request target");
-    }
-
-    Ok(())
-}
 pub(crate) fn remove_hop_by_hop_request_headers(headers: &mut HeaderMap) {
     while let Some(raw_connection) = headers.get(header::CONNECTION).cloned() {
         headers.remove(header::CONNECTION);
@@ -2236,51 +2202,6 @@ mod tests {
         )
         .await;
         assert_eq!(response.unwrap().status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[test]
-    fn validate_absolute_form_host_header_allows_matching_default_port() {
-        let req = Request::builder()
-            .method(Method::GET)
-            .uri("http://example.com/")
-            .header("host", "example.com")
-            .body(Body::empty())
-            .unwrap();
-
-        assert_eq!(
-            validate_absolute_form_host_header(&req, &RequestContext::try_from(&req).unwrap(),),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn validate_absolute_form_host_header_rejects_mismatched_host() {
-        let req = Request::builder()
-            .method(Method::GET)
-            .uri("http://raw.githubusercontent.com/")
-            .header("host", "api.github.com")
-            .body(Body::empty())
-            .unwrap();
-
-        assert_eq!(
-            validate_absolute_form_host_header(&req, &RequestContext::try_from(&req).unwrap(),),
-            Err("Host header does not match request target")
-        );
-    }
-
-    #[test]
-    fn validate_absolute_form_host_header_rejects_missing_non_default_port() {
-        let req = Request::builder()
-            .method(Method::GET)
-            .uri("http://example.com:8080/")
-            .header("host", "example.com")
-            .body(Body::empty())
-            .unwrap();
-
-        assert_eq!(
-            validate_absolute_form_host_header(&req, &RequestContext::try_from(&req).unwrap(),),
-            Err("Host header does not match request target")
-        );
     }
 
     #[test]

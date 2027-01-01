@@ -1,3 +1,9 @@
+mod callback_policy; // [ag]
+
+use callback_policy::CallbackOutcome;
+use callback_policy::OauthCallbackResult;
+use callback_policy::parse_oauth_callback;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;
@@ -32,7 +38,6 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use url::Host;
 use url::Url;
-use urlencoding::decode;
 
 use crate::StoredOAuthTokens;
 use crate::WrappedOAuthTokenResponse;
@@ -425,13 +430,6 @@ fn spawn_callback_server(
     });
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct OauthCallbackResult {
-    code: String,
-    state: String,
-    issuer: Option<String>,
-}
-
 #[derive(Debug)]
 enum CallbackResult {
     Success(OauthCallbackResult),
@@ -444,60 +442,6 @@ fn send_oauth_callback(
 ) -> std::result::Result<(), &'static str> {
     tx.send(result)
         .map_err(|_| "OAuth callback receiver closed")
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum CallbackOutcome {
-    Success(OauthCallbackResult),
-    Error(OAuthProviderError),
-    Invalid,
-}
-
-fn parse_oauth_callback(path: &str, expected_callback_path: &str) -> CallbackOutcome {
-    let Some((route, query)) = path.split_once('?') else {
-        return CallbackOutcome::Invalid;
-    };
-    if route != expected_callback_path {
-        return CallbackOutcome::Invalid;
-    }
-
-    let mut code = None;
-    let mut state = None;
-    let mut error = None;
-    let mut error_description = None;
-    let mut issuer = None;
-
-    for pair in query.split('&') {
-        let Some((key, value)) = pair.split_once('=') else {
-            continue;
-        };
-        let Ok(decoded) = decode(value) else {
-            continue;
-        };
-        let decoded = decoded.into_owned();
-        match key {
-            "code" => code = Some(decoded),
-            "state" => state = Some(decoded),
-            "error" => error = Some(decoded),
-            "error_description" => error_description = Some(decoded),
-            "iss" => issuer = Some(decoded),
-            _ => {}
-        }
-    }
-
-    if let (Some(code), Some(state)) = (code, state) {
-        return CallbackOutcome::Success(OauthCallbackResult {
-            code,
-            state,
-            issuer,
-        });
-    }
-
-    if error.is_some() || error_description.is_some() {
-        return CallbackOutcome::Error(OAuthProviderError::new(error, error_description));
-    }
-
-    CallbackOutcome::Invalid
 }
 
 pub struct OauthLoginHandle {
@@ -1101,12 +1045,10 @@ mod tests {
 
     use wiremock::matchers::path;
 
-    use super::CallbackOutcome;
     use super::McpOAuthClientRegistration;
     use super::OAuthHttpClientAdapter;
     use super::OAuthHttpContext;
     use super::OAuthLoginPurpose;
-    use super::OAuthProviderError;
     use super::OauthLoginFlow;
     use super::StreamableHttpRedirectMode;
     use super::append_callback_id_to_redirect_uri;
@@ -1114,7 +1056,6 @@ mod tests {
     use super::callback_id_from_server_url;
     use super::callback_path_from_redirect_uri;
     use super::login_discovery_error;
-    use super::parse_oauth_callback;
     use super::perform_oauth_login;
     use super::perform_oauth_login_silent;
     use super::resolve_authorization_manager;
@@ -1676,69 +1617,6 @@ mod tests {
         .expect_err("OAuth metadata discovery should fail through the supplied client");
 
         assert!(http_client.requests.load(Ordering::SeqCst) > 0);
-    }
-
-    #[test]
-    fn parse_oauth_callback_accepts_default_path() {
-        let parsed = parse_oauth_callback("/callback?code=abc&state=xyz", "/callback");
-        assert!(matches!(parsed, CallbackOutcome::Success(_)));
-    }
-
-    #[test]
-    fn parse_oauth_callback_preserves_rfc_9207_issuer() {
-        let parsed = parse_oauth_callback(
-            "/callback?code=abc&state=xyz&iss=https%3A%2F%2Fissuer.example",
-            "/callback",
-        );
-        assert_eq!(
-            parsed,
-            CallbackOutcome::Success(super::OauthCallbackResult {
-                code: "abc".to_string(),
-                state: "xyz".to_string(),
-                issuer: Some("https://issuer.example".to_string()),
-            })
-        );
-    }
-
-    #[test]
-    fn parse_oauth_callback_accepts_custom_path() {
-        let parsed = parse_oauth_callback("/oauth/callback?code=abc&state=xyz", "/oauth/callback");
-        assert!(matches!(parsed, CallbackOutcome::Success(_)));
-    }
-
-    #[test]
-    fn parse_oauth_callback_accepts_callback_id_path() {
-        let parsed =
-            parse_oauth_callback("/callback/abc123?code=abc&state=xyz", "/callback/abc123");
-        assert!(matches!(parsed, CallbackOutcome::Success(_)));
-    }
-
-    #[test]
-    fn parse_oauth_callback_rejects_missing_callback_id_path() {
-        let parsed = parse_oauth_callback("/callback?code=abc&state=xyz", "/callback/abc123");
-        assert!(matches!(parsed, CallbackOutcome::Invalid));
-    }
-
-    #[test]
-    fn parse_oauth_callback_rejects_wrong_path() {
-        let parsed = parse_oauth_callback("/callback?code=abc&state=xyz", "/oauth/callback");
-        assert!(matches!(parsed, CallbackOutcome::Invalid));
-    }
-
-    #[test]
-    fn parse_oauth_callback_returns_provider_error() {
-        let parsed = parse_oauth_callback(
-            "/callback?error=invalid_scope&error_description=scope%20rejected",
-            "/callback",
-        );
-
-        assert_eq!(
-            parsed,
-            CallbackOutcome::Error(OAuthProviderError::new(
-                Some("invalid_scope".to_string()),
-                Some("scope rejected".to_string()),
-            ))
-        );
     }
 
     #[test]

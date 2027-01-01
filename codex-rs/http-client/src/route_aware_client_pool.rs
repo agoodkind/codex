@@ -1,4 +1,8 @@
 mod execution;
+mod identity; // [ag]
+
+pub use identity::CertificateEnvironment;
+pub(crate) use identity::TransportKey;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -30,35 +34,6 @@ use crate::client_builder::ProxyRouting;
 use crate::tls_backend_fallback::RustlsClientCache;
 
 const MAX_CACHED_ROUTES: usize = 16;
-
-// [ag] A connection can only serve requests that use the same route and trust inputs.
-#[derive(Clone, Hash, PartialEq, Eq)]
-pub(crate) struct TransportKey {
-    route: OutboundProxyRoute,
-    trust: CertificateEnvironment,
-}
-
-#[derive(Clone, Hash, PartialEq, Eq)]
-pub struct CertificateEnvironment(Option<[Option<String>; 3]>);
-
-impl CertificateEnvironment {
-    pub fn current() -> Self {
-        Self(codex_launch_environment::snapshot().map(|environment| {
-            ["CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "SSL_CERT_DIR"]
-                .map(|name| environment.vars().get(name).cloned())
-        }))
-    }
-}
-
-impl TransportKey {
-    pub(crate) fn new(route: &OutboundProxyRoute) -> Self {
-        let trust = CertificateEnvironment::current();
-        Self {
-            route: route.clone(),
-            trust,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum CustomCaFallback {

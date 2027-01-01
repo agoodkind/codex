@@ -355,7 +355,7 @@ pub struct NetworkProxyState {
     pub(crate) local_binding_policy: LocalBindingPolicy,
     standalone: bool,
     pub(crate) proxy_private_ips_via_upstream: bool,
-    pub(crate) turn_proxy: Arc<std::sync::RwLock<Option<crate::upstream::ProxyConfig>>>,
+    pub(crate) turn_proxy: Arc<crate::upstream::LaunchProxy>,
     pub(crate) tcp_upstream_proxy: Option<crate::TcpUpstreamProxy>,
     reloader: Arc<dyn ConfigReloader>,
     blocked_request_observer: Arc<RwLock<Option<Arc<dyn BlockedRequestObserver>>>>,

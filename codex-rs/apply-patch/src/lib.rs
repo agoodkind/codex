@@ -1,5 +1,6 @@
 mod file_update;
 mod invocation;
+mod outcome; // [ag]
 mod parser;
 mod seek_sequence;
 mod standalone_executable;
@@ -8,7 +9,6 @@ mod text_file;
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -28,6 +28,12 @@ pub use parser::UpdateFileChunk;
 pub use parser::parse_patch;
 pub use streaming_parser::StreamingPatchParser;
 use thiserror::Error;
+
+pub use outcome::AffectedPaths;
+pub use outcome::AppliedPatchChange;
+pub use outcome::AppliedPatchDelta;
+pub use outcome::AppliedPatchFileChange;
+pub use outcome::ApplyPatchFailure;
 
 use file_update::AppliedPatch;
 pub use file_update::ApplyPatchFileUpdate;
@@ -210,99 +216,6 @@ impl ApplyPatchAction {
     }
 }
 
-/// Textual file changes that were actually committed while applying a patch.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AppliedPatchDelta {
-    changes: Vec<AppliedPatchChange>,
-    exact: bool,
-}
-
-impl AppliedPatchDelta {
-    fn new(changes: Vec<AppliedPatchChange>, exact: bool) -> Self {
-        Self { changes, exact }
-    }
-
-    fn empty() -> Self {
-        Self::new(Vec::new(), /*exact*/ true)
-    }
-
-    pub fn changes(&self) -> &[AppliedPatchChange] {
-        &self.changes
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
-    }
-
-    pub fn is_exact(&self) -> bool {
-        self.exact
-    }
-
-    /// Appends a later committed prefix while preserving the aggregate exactness.
-    pub fn append(&mut self, other: Self) {
-        self.changes.extend(other.changes);
-        self.exact &= other.exact;
-    }
-}
-
-impl Default for AppliedPatchDelta {
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-/// A committed file change, preserved in the order it was applied.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AppliedPatchChange {
-    pub path: PathUri,
-    pub change: AppliedPatchFileChange,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum AppliedPatchFileChange {
-    Add {
-        content: String,
-        overwritten_content: Option<String>,
-    },
-    Delete {
-        content: String,
-    },
-    Update {
-        move_path: Option<PathUri>,
-        old_content: String,
-        overwritten_move_content: Option<String>,
-        new_content: String,
-    },
-}
-
-/// A failed patch application together with the textual mutations that were
-/// definitely committed before the failure was observed.
-#[derive(Debug, Error)]
-#[error("{error}")]
-pub struct ApplyPatchFailure {
-    #[source]
-    error: ApplyPatchError,
-    delta: AppliedPatchDelta,
-}
-
-impl ApplyPatchFailure {
-    fn new(error: ApplyPatchError, delta: AppliedPatchDelta) -> Self {
-        Self { error, delta }
-    }
-
-    fn without_delta(error: ApplyPatchError) -> Self {
-        Self::new(error, AppliedPatchDelta::empty())
-    }
-
-    pub fn delta(&self) -> &AppliedPatchDelta {
-        &self.delta
-    }
-
-    pub fn into_parts(self) -> (ApplyPatchError, AppliedPatchDelta) {
-        (self.error, self.delta)
-    }
-}
-
 /// Applies the patch and prints the result to stdout/stderr.
 pub async fn apply_patch(
     patch: &str,
@@ -423,16 +336,6 @@ async fn apply_hunks_with_options(
     }
 }
 
-/// Applies each parsed patch hunk to the filesystem.
-/// Returns an error if any of the changes could not be applied.
-/// Tracks file paths affected by applying a patch, preserving the path spelling
-/// from the patch for user-facing summaries.
-pub struct AffectedPaths {
-    pub added: Vec<PathBuf>,
-    pub modified: Vec<PathBuf>,
-    pub deleted: Vec<PathBuf>,
-}
-
 /// Apply the hunks to the filesystem, returning which files were added, modified, or deleted.
 /// Returns an error if the patch could not be applied.
 async fn apply_hunks_to_files(
@@ -448,9 +351,7 @@ async fn apply_hunks_to_files(
         anyhow::bail!("No files were modified.");
     }
 
-    let mut added: Vec<PathBuf> = Vec::new();
-    let mut modified: Vec<PathBuf> = Vec::new();
-    let mut deleted: Vec<PathBuf> = Vec::new();
+    let mut affected = AffectedPaths::default();
     // A failed write can still have modified the target before surfacing an
     // error (for example by truncating before ENOSPC), so the accumulated
     // delta is no longer exact when a write fails.
@@ -496,7 +397,7 @@ async fn apply_hunks_to_files(
                         overwritten_content,
                     },
                 });
-                added.push(affected_path);
+                affected.added.push(affected_path);
             }
             Hunk::DeleteFile { .. } => {
                 note_existing_path_delta_support(
@@ -556,7 +457,7 @@ async fn apply_hunks_to_files(
                         change: AppliedPatchFileChange::Delete { content },
                     });
                 }
-                deleted.push(affected_path);
+                affected.deleted.push(affected_path);
             }
             Hunk::UpdateFile {
                 move_path, chunks, ..
@@ -653,7 +554,7 @@ async fn apply_hunks_to_files(
                             new_content: new_contents,
                         },
                     };
-                    modified.push(affected_path);
+                    affected.modified.push(affected_path);
                 } else {
                     try_write!(
                         fs.write_file(
@@ -677,16 +578,12 @@ async fn apply_hunks_to_files(
                             new_content: new_contents,
                         },
                     });
-                    modified.push(affected_path);
+                    affected.modified.push(affected_path);
                 }
             }
         }
     }
-    Ok(AffectedPaths {
-        added,
-        modified,
-        deleted,
-    })
+    Ok(affected)
 }
 
 async fn ensure_not_directory(

@@ -7,7 +7,11 @@ use codex_file_system::find_nearest_native_ancestor_with_markers;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 
-const MAX_GIT_METADATA_FILE_BYTES: u64 = 64 * 1024;
+mod observations; // [ag]
+
+use observations::MAX_GIT_METADATA_FILE_BYTES;
+use observations::metadata_file;
+use observations::parse_gitdir;
 
 /// A broken pointer marks a project boundary, but cannot supply a trust root.
 pub struct GitCheckout {
@@ -161,10 +165,7 @@ async fn validate_checkout(fs: &dyn ExecutorFileSystem, repo_root: TrustPath) ->
     if dot_git_metadata.is_directory {
         return Some(repo_root);
     }
-    if !dot_git_metadata.is_file
-        || dot_git_metadata.is_symlink
-        || dot_git_metadata.size > MAX_GIT_METADATA_FILE_BYTES
-    {
+    if !metadata_file(&dot_git_metadata) {
         return None;
     }
 
@@ -257,11 +258,9 @@ async fn validate_checkout(fs: &dyn ExecutorFileSystem, repo_root: TrustPath) ->
 
 async fn read_gitdir_file(fs: &dyn ExecutorFileSystem, path: &PathUri) -> Option<PathUri> {
     let contents = read_metadata_file(fs, path).await?;
-    let target = contents.trim_ascii().strip_prefix(b"gitdir:")?.trim_ascii();
-    if target.is_empty() {
-        return None;
-    }
-    path.parent()?.join_native_bytes(target).ok()
+    path.parent()?
+        .join_native_bytes(parse_gitdir(&contents)?)
+        .ok()
 }
 
 async fn read_metadata_file(fs: &dyn ExecutorFileSystem, path: &PathUri) -> Option<Vec<u8>> {
@@ -269,7 +268,7 @@ async fn read_metadata_file(fs: &dyn ExecutorFileSystem, path: &PathUri) -> Opti
         .get_metadata(path, Default::default(), /*sandbox*/ None)
         .await
         .ok()?;
-    if !metadata.is_file || metadata.is_symlink || metadata.size > MAX_GIT_METADATA_FILE_BYTES {
+    if !metadata_file(&metadata) {
         return None;
     }
     // Keep using fs/readFile for independently deployed older exec-servers.
