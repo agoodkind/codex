@@ -60,31 +60,15 @@ pub struct InterruptedTurn {
     pub upgrade: Option<UpgradeContext>,
 }
 
-// Old servers accept the array and skip this non-thread entry during best-effort
-// restoration. Keeping metadata in the same atomic file avoids stale sidecars.
-const INTERRUPTION_PREFIX: &str = "codex-interrupted-v1:";
+mod records; // [ag]
 
 pub fn read_snapshot(path: &Path) -> io::Result<RecoverySnapshot> {
-    let mut loaded: BTreeSet<String> = match std::fs::read(path) {
+    let loaded: BTreeSet<String> = match std::fs::read(path) {
         Ok(contents) => serde_json::from_slice(&contents).map_err(io::Error::other)?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(RecoverySnapshot::default()),
         Err(err) => return Err(err),
     };
-    let mut snapshot = RecoverySnapshot::default();
-    loaded.retain(|entry| {
-        if let Some(metadata) = entry.strip_prefix(INTERRUPTION_PREFIX) {
-            if let Ok(saved) = serde_json::from_str::<RecoverySnapshot>(metadata) {
-                snapshot = saved;
-            }
-            false
-        } else {
-            true
-        }
-    });
-    snapshot.interrupted.retain(|id, _| loaded.contains(id));
-    snapshot.reviews.retain(|id, _| loaded.contains(id));
-    snapshot.loaded = loaded;
-    Ok(snapshot)
+    Ok(records::decode(loaded))
 }
 
 pub fn read_candidates(path: &Path) -> io::Result<BTreeSet<String>> {
@@ -102,13 +86,7 @@ pub fn write_candidates(path: &Path, candidates: &BTreeSet<String>) -> io::Resul
 }
 
 pub fn write_snapshot(path: &Path, snapshot: &RecoverySnapshot) -> io::Result<()> {
-    let mut saved = snapshot.loaded.clone();
-    if !snapshot.interrupted.is_empty() || !snapshot.reviews.is_empty() {
-        saved.insert(format!(
-            "{INTERRUPTION_PREFIX}{}",
-            serde_json::to_string(snapshot).map_err(io::Error::other)?
-        ));
-    }
+    let saved = records::encode(snapshot).map_err(io::Error::other)?;
     write_atomically(
         path,
         &serde_json::to_string(&saved).map_err(io::Error::other)?,

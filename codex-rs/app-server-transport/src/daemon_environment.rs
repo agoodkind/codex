@@ -105,8 +105,8 @@ async fn forward(socket: &Path, vars: &HashMap<String, String>) -> io::Result<()
 
 // [ag] A transfer ID refers to one in-memory snapshot. Do not publish a
 // running turn's variables as the defaults for other chats.
-static TURNS: std::sync::LazyLock<std::sync::Mutex<HashMap<uuid::Uuid, Vec<u8>>>> =
-    std::sync::LazyLock::new(Default::default);
+mod snapshots; // [ag]
+pub use snapshots::take_turn_snapshot;
 
 pub async fn send_turn_snapshot(socket: &Path, id: uuid::Uuid, payload: &[u8]) -> io::Result<()> {
     let path = verified_local_daemon_socket(socket)?.ok_or(ErrorKind::PermissionDenied)?;
@@ -114,14 +114,6 @@ pub async fn send_turn_snapshot(socket: &Path, id: uuid::Uuid, payload: &[u8]) -
         return Err(ErrorKind::Unsupported.into());
     }
     Ok(())
-}
-
-pub fn take_turn_snapshot(id: uuid::Uuid) -> io::Result<Vec<u8>> {
-    TURNS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&id)
-        .ok_or_else(|| io::Error::other("Missing private snapshot for a migrating turn"))
 }
 
 async fn exchange(physical: &Path, vars: &HashMap<String, String>) -> io::Result<bool> {
@@ -231,13 +223,7 @@ async fn receive(
     let mut payload = vec![0; size];
     stream.read_exact(&mut payload).await?;
     if let Some(id) = turn {
-        let mut turns = TURNS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if turns.contains_key(&id) {
-            return Err(ErrorKind::AlreadyExists.into());
-        }
-        turns.insert(id, payload);
+        snapshots::store(id, payload)?;
         // Release abandoned snapshots if the sender disconnects before Load.
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(60)).await;
