@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 pub mod reaction;
+pub mod step;
 
 #[cfg(test)]
 mod tests;
