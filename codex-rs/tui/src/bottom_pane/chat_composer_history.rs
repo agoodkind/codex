@@ -493,7 +493,7 @@ impl ChatComposerHistory {
         entry: Option<String>,
         app_event_tx: &AppEventSender,
     ) -> HistoryEntryResponse {
-        if self.persistent_log_id != Some(log_id) {
+        if !codex_message_history::recall::current_log(self.persistent_log_id, log_id) {
             return HistoryEntryResponse::Ignored;
         }
 

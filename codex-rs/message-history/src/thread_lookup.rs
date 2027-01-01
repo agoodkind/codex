@@ -65,7 +65,7 @@ fn scan(file: impl Read, conversation_id: &str) -> std::io::Result<Vec<(usize, H
         // Most rows belong to other conversations. Parse only rows that contain the ID.
         if finder.find(&line).is_some()
             && let Ok(entry) = serde_json::from_slice::<HistoryEntry>(&line)
-            && entry.session_id == conversation_id
+            && entry.belongs_to(conversation_id)
         {
             entries.push((offset, entry));
         }

@@ -3,9 +3,10 @@
 use super::super::ChatWidget;
 use super::MessageDelivery;
 use super::QueuedInputAction;
-use super::UserMessageSource;
 use crate::app_server_session::LocalUpdateReceipts;
 use crate::chatwidget::user_messages::UpdateRetry;
+use codex_input_dispatch::receipts;
+use codex_input_dispatch::receipts::Resolution;
 
 impl MessageDelivery {
     pub(in crate::chatwidget) fn from_retry(retry: Option<UpdateRetry>) -> Self {
@@ -38,22 +39,32 @@ impl ChatWidget {
                     client_id: id,
                     ready: false,
                     ..
-                } if !id.is_empty() && !id.starts_with("offline-") => Some(id.clone()),
+                } if receipts::trackable(id) => Some(id.clone()),
                 _ => None,
             })
             .collect();
     }
 
     pub(in crate::chatwidget) fn can_retry_update_steer(&self) -> bool {
-        self.pending_image_submission.is_none()
-            && !self.input_queue.user_turn_pending_start
-            && self.input_queue.rejected_steers_queue.is_empty()
-            && !self.review.is_review_mode
-            && !self.server_retiring()
-            && self.input_queue.queued_user_messages.front().is_some_and(|row| {
-                matches!(&row.delivery, MessageDelivery::VerifiedMissing(retry)
-                    if retry.continuation.is_some() && self.handoff_turn_id() == retry.continuation.as_deref())
-            })
+        let target = self
+            .input_queue
+            .queued_user_messages
+            .front()
+            .and_then(|row| {
+                if let MessageDelivery::VerifiedMissing(retry) = &row.delivery {
+                    retry.continuation.as_deref()
+                } else {
+                    None
+                }
+            });
+        receipts::Continuation {
+            target,
+            preparing_images: self.pending_image_submission.is_some(),
+            pending_start: self.input_queue.user_turn_pending_start,
+            rejected_steers: !self.input_queue.rejected_steers_queue.is_empty(),
+            reviewing: self.review.is_review_mode,
+        }
+        .can_steer(|| self.server_retiring(), self.handoff_turn_id())
     }
 
     pub(in crate::chatwidget) fn show_update_review_notice(&mut self) {
@@ -102,31 +113,38 @@ impl ChatWidget {
             .collect::<Vec<_>>();
         self.reconcile_recovered_messages(&confirmed);
         let queue = &mut self.input_queue;
+        let mut recovery = receipts::Recovery {
+            tracked: &mut queue.fork.recovery_ids,
+            missing: &receipts.missing,
+            continuations: &receipts.continuations,
+            retry_later: receipts.retry_later,
+        };
         for message in &mut queue.queued_user_messages {
-            if !message.is_unconfirmed()
-                || matches!(
-                    message.source,
-                    UserMessageSource::QuestionAnswer | UserMessageSource::SafetyRecourse
-                )
-            {
+            if !message.is_unconfirmed() {
                 continue;
             }
-            if let Some(id) = message.unconfirmed_user_message_id()
-                && message.legacy_steer_turn.is_none()
-                && receipts.missing.contains(id)
-                && queue.fork.recovery_ids.remove(id)
-            {
-                // The original submission already resolved shell and slash commands.
-                message.delivery = MessageDelivery::VerifiedMissing(UpdateRetry {
-                    client_id: id.to_owned(),
-                    continuation: receipts.continuations.get(id).cloned(),
-                });
-                message.action = QueuedInputAction::Literal;
-            } else if !receipts.retry_later
-                && let Some(id) = message.unconfirmed_user_message_id()
-                && queue.fork.recovery_ids.contains(id)
-            {
-                message.delivery = MessageDelivery::ReviewRequired(Some(id.to_owned()));
+            let Some(id) = message.unconfirmed_user_message_id() else {
+                continue;
+            };
+            match recovery.reconcile(
+                message.source.into(),
+                id,
+                message.legacy_steer_turn.is_some(),
+            ) {
+                Resolution::Keep => {}
+                Resolution::Review(id) => {
+                    message.delivery = MessageDelivery::ReviewRequired(Some(id))
+                }
+                Resolution::RetryLiteral {
+                    client_id,
+                    continuation,
+                } => {
+                    message.delivery = MessageDelivery::VerifiedMissing(UpdateRetry {
+                        client_id,
+                        continuation,
+                    });
+                    message.action = QueuedInputAction::Literal;
+                }
             }
         }
         if self.queue_needs_review() {

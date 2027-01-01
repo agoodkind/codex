@@ -33,29 +33,36 @@ impl ChatWidget {
     }
 
     pub(crate) fn update_blocks_composer(&self) -> bool {
-        self.daemon_updating()
-            // [ag] Offline input uses the draft-only composer until the owner replies.
-            && !self.statusline_disconnected
-            && !self.bottom_pane.has_active_view()
-            && !self
-                .bottom_pane
+        codex_pane_policy::input::update_blocks_composer(
+            self.daemon_updating(),
+            self.statusline_disconnected,
+            self.bottom_pane.has_active_view(),
+            self.bottom_pane
                 .questions
                 .as_ref()
-                .is_some_and(|q| q.expanded)
+                .is_some_and(|q| q.expanded),
+        )
     }
 
     // [ag] The update only changes the controls. Keep approvals and live output active.
     pub(crate) fn locked_thread(&self) -> Option<ReadOnlyThread> {
-        match self.read_only_thread {
-            Some(ReadOnlyThread::ExternalWriter)
-                if self.thread_server().is_some_and(|server| server.updating) =>
-            {
-                Some(ReadOnlyThread::Updating)
-            }
-            Some(reason) => Some(reason),
-            None => self
-                .update_blocks_composer()
-                .then_some(ReadOnlyThread::Updating),
-        }
+        lock_reason(
+            self.read_only_thread,
+            || self.thread_server().is_some_and(|server| server.updating),
+            || self.update_blocks_composer(),
+        )
+    }
+}
+
+// A daemon update cannot hide an independent writer on another server.
+fn lock_reason(
+    current: Option<ReadOnlyThread>,
+    writer_updating: impl FnOnce() -> bool,
+    update_blocks_composer: impl FnOnce() -> bool,
+) -> Option<ReadOnlyThread> {
+    match current {
+        Some(ReadOnlyThread::ExternalWriter) if writer_updating() => Some(ReadOnlyThread::Updating),
+        Some(reason) => Some(reason),
+        None => update_blocks_composer().then_some(ReadOnlyThread::Updating),
     }
 }

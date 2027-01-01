@@ -3,6 +3,7 @@
 
 use super::AsyncQuestions;
 use super::QuestionState;
+use codex_question_policy::answers;
 use std::io;
 use std::path::PathBuf;
 
@@ -32,7 +33,7 @@ impl AsyncQuestions {
                 Err(err) => return Err(err),
             };
             let saved: QuestionState = serde_json::from_slice(&bytes)?;
-            if !saved.pending.is_empty() && saved.current_idx >= saved.pending.len() {
+            if !answers::valid_selection(saved.pending.len(), saved.current_idx) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "invalid selected question",
@@ -45,7 +46,7 @@ impl AsyncQuestions {
 
     pub(super) fn persist(&mut self) {
         let Some(path) = &self.storage else { return };
-        if self.state.seen_ids.is_empty() && self.state.answered_ids.is_empty() {
+        if !answers::should_save(&self.state.seen_ids, &self.state.answered_ids) {
             return;
         }
         self.state.expanded = self.expanded;

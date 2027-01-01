@@ -46,9 +46,10 @@ impl ChatWidget {
 
     pub(crate) fn finish_mode_switch(&mut self, mode: ModeKind, result: color_eyre::Result<()>) {
         let accepted = result.is_ok();
-        if self.turn_lifecycle.fork.pending_mode == Some(mode) {
-            self.turn_lifecycle.fork.pending_mode = None;
-        }
+        codex_turn_stream::lifecycle::settle_mode(
+            &mut self.turn_lifecycle.fork.pending_mode,
+            &mode,
+        );
         if let Err(error) = result {
             self.cancel_startup_submission();
             self.add_error_message(format!(

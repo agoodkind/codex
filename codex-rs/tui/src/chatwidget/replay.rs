@@ -130,8 +130,12 @@ impl ChatWidget {
     /// The first reasoning update after resume can arrive without an item/started event.
     /// Returns false for unrelated reasoning while waiting for the resumed turn's first update.
     pub(super) fn recover_resumed_reasoning(&mut self, notification: &ServerNotification) -> bool {
-        let Some(resumed_turn_id) = self.status_state.reasoning_resume_turn_id.clone() else {
+        let Some(turn) = self.status_state.reasoning_resume_turn_id.as_deref() else {
             return true;
+        };
+        let resumed = codex_turn_stream::lifecycle::ResumedReasoning {
+            turn,
+            item: self.status_state.reasoning_item_id.as_deref(),
         };
         let (turn_id, item_id) = match notification {
             ServerNotification::ReasoningSummaryTextDelta(delta) => {
@@ -151,9 +155,11 @@ impl ChatWidget {
                 },
             ) => (turn_id, id),
             ServerNotification::ItemStarted(item)
-                if resumed_turn_id == item.turn_id
-                    && !matches!(item.item.payload, ThreadItemPayload::UserMessage { .. })
-                    && self.status_state.reasoning_item_id.as_deref() != Some(item.item.id()) =>
+                if resumed.finish_before(
+                    &item.turn_id,
+                    item.item.id(),
+                    matches!(item.item.payload, ThreadItemPayload::UserMessage { .. }),
+                ) =>
             {
                 // A new item closes a trailing snapshot that was already complete at resume.
                 self.on_agent_reasoning_final();
@@ -161,9 +167,9 @@ impl ChatWidget {
             }
             _ => return true,
         };
-        if resumed_turn_id != *turn_id
-            || self.is_realtime_delegated_reasoning_item(turn_id, item_id)
-        {
+        if !resumed.accepts_update(turn_id, || {
+            self.is_realtime_delegated_reasoning_item(turn_id, item_id)
+        }) {
             return false;
         }
         self.restore_active_reasoning_item(

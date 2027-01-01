@@ -40,6 +40,8 @@ pub use batch::HistoryBatch;
 pub use batch::HistoryBatchCursor;
 pub use batch::HistoryBatchEntry;
 pub use batch::lookup_batch;
+// [ag] History readers share one conversation filter.
+pub mod recall;
 mod thread_lookup;
 pub use thread_lookup::lookup_thread_entries;
 

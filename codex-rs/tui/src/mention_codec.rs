@@ -2,8 +2,6 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::collections::HashSet;
-use std::collections::VecDeque;
 use std::ops::Range;
 
 use codex_app_server_protocol::ByteRange;
@@ -320,14 +318,8 @@ pub(crate) fn encode_history_mentions(text: &str, mentions: &[LinkedMention]) ->
     encode_history_mentions_at_elements(text, mentions, &[], HistoryMentionMode::Standard)
 }
 
-// Same-label tools must also keep their spans so recall binds them in selection order.
-fn plugin_tokens(mentions: &[LinkedMention]) -> HashSet<(char, &str)> {
-    mentions
-        .iter()
-        .filter(|mention| is_cloud_plugin_mention_path(&mention.path))
-        .map(|mention| (mention.sigil, mention.mention.as_str()))
-        .collect()
-}
+// [ag] Match selected mentions before considering plain text.
+mod history;
 
 pub(crate) fn encode_history_mentions_at_elements(
     text: &str,
@@ -338,31 +330,8 @@ pub(crate) fn encode_history_mentions_at_elements(
     if mentions.is_empty() || text.is_empty() {
         return text.to_string();
     }
-    // [ag] Preserve the server and original target even when two entries share a label.
-    let uses_span = |path| {
-        is_mcp_command_path(path)
-            || match mode {
-                HistoryMentionMode::Standard => {
-                    is_cloud_skill_uri(path) || is_cloud_plugin_mention_path(path)
-                }
-                HistoryMentionMode::Cloud => is_cloud_mention_path(path),
-            }
-    };
     let mut may_bind = mention_position(text);
-    let plugin_tokens = plugin_tokens(mentions);
-    let mut mentions_by_token: HashMap<(char, &str), VecDeque<&str>> = HashMap::new();
-    for mention in mentions {
-        if !matches!(
-            mention.sigil,
-            TOOL_MENTION_SIGIL | PLUGIN_TEXT_MENTION_SIGIL
-        ) {
-            continue;
-        }
-        mentions_by_token
-            .entry((mention.sigil, mention.mention.as_str()))
-            .or_default()
-            .push_back(mention.path.as_str());
-    }
+    let mut bindings = history::Bindings::new(mentions, mode);
 
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -379,18 +348,7 @@ pub(crate) fn encode_history_mentions_at_elements(
                 .iter()
                 .find(|element| element.byte_range.start == index)
                 && let Some(name) = text.get(index + 1..element.byte_range.end)
-                && mentions_by_token
-                    .get(&(sigil, name))
-                    .and_then(VecDeque::front)
-                    .is_some_and(|path| {
-                        uses_span(path)
-                            || plugin_tokens.contains(&(sigil, name))
-                            || (sigil == PLUGIN_TEXT_MENTION_SIGIL
-                                && crate::task_mentions::valid_thread_path(path).is_some())
-                    })
-                && let Some(path) = mentions_by_token
-                    .get_mut(&(sigil, name))
-                    .and_then(VecDeque::pop_front)
+                && let Some(path) = bindings.selected(sigil, name)
             {
                 if path.starts_with(crate::task_mentions::CLOUD_THREAD_PREFIX) {
                     // Text history cannot authenticate a selection. Keep the label inert on recall.
@@ -418,18 +376,7 @@ pub(crate) fn encode_history_mentions_at_elements(
 
                     let name = &text[name_start..name_end];
                     if (sigil == TOOL_MENTION_SIGIL || ends_plaintext_mention(bytes, name_end))
-                        && mentions_by_token
-                            .get(&(sigil, name))
-                            .and_then(VecDeque::front)
-                            .is_some_and(|path| {
-                                crate::task_mentions::valid_thread_path(path).is_none()
-                                    && ((!uses_span(path)
-                                        && !plugin_tokens.contains(&(sigil, name)))
-                                        || elements.is_empty() && !is_cloud_skill_uri(path))
-                            })
-                        && let Some(path) = mentions_by_token
-                            .get_mut(&(sigil, name))
-                            .and_then(VecDeque::pop_front)
+                        && let Some(path) = bindings.plaintext(sigil, name, !elements.is_empty())
                     {
                         out.push('[');
                         out.push(sigil);
@@ -557,18 +504,7 @@ pub(crate) fn decode_history_mentions_with_at_mentions(
         index += ch.len_utf8();
     }
 
-    let plugin_tokens = plugin_tokens(&mentions);
-    let linked_mention_ranges = linked_mention_ranges
-        .into_iter()
-        .zip(&mentions)
-        .filter_map(|(range, mention)| {
-            (is_cloud_mention_path(&mention.path)
-                || is_mcp_command_path(&mention.path)
-                || crate::task_mentions::valid_thread_path(&mention.path).is_some()
-                || plugin_tokens.contains(&(mention.sigil, mention.mention.as_str())))
-            .then_some(range)
-        })
-        .collect();
+    let linked_mention_ranges = history::selected_ranges(&mentions, linked_mention_ranges);
     DecodedHistoryText {
         text: out,
         mentions,

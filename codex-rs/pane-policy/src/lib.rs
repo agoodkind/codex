@@ -1,5 +1,7 @@
 //! [ag] Decide which queue shortcuts to show and when a refreshed menu keeps its search.
 
+pub mod input;
+
 #[cfg(test)]
 mod tests;
 

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+pub mod lifecycle;
 pub mod reaction;
 
 #[cfg(test)]

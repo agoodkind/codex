@@ -8,6 +8,7 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 
+pub mod answers;
 pub mod command;
 
 #[cfg(test)]
