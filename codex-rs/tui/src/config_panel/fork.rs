@@ -11,15 +11,12 @@ use crate::chatwidget::ChatWidget;
 use crate::local_settings::LocalSettings;
 use codex_config::config_toml::ModelPickerPreference;
 use codex_config::types::Tui;
-use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ReasoningEffort;
 pub(crate) use codex_settings::Event;
 use codex_settings::Menu;
 pub(crate) use codex_settings::Page;
 use codex_settings::Section;
 use codex_settings::Status;
-
-pub(crate) const LOADING: &str = "fork-model-loading";
 
 pub(super) trait PanelPage {
     fn row(self, tui: &Tui, status: &ConfigPanelStatus) -> ConfigSetting;
@@ -94,30 +91,6 @@ pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams 
         &settings.tui,
         settings.question_mode,
         settings.keep_recent_percent,
-    ))
-}
-
-pub(crate) fn picker_providers(
-    settings: &LocalSettings,
-    choices: Result<Vec<(String, String)>, String>,
-) -> SelectionViewParams {
-    view(codex_settings::picker_providers(
-        &settings.provider_reasoning,
-        ChatWidget::reasoning_effort_label,
-        choices,
-    ))
-}
-
-pub(crate) fn picker_models(
-    settings: &LocalSettings,
-    provider: String,
-    models: Result<Vec<ModelPreset>, String>,
-) -> SelectionViewParams {
-    view(codex_settings::picker_models(
-        &settings.provider_reasoning,
-        ChatWidget::is_advanced_reasoning_effort,
-        provider,
-        models,
     ))
 }
 

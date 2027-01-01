@@ -37,8 +37,16 @@ fn ag_suggestions_and_titles_ignore_replies_to_a_previous_turn() {
 
 #[test]
 fn ag_provider_override_uses_the_chat_model_only_without_a_task_model() {
-    let select = |output: Output, provider| output.model(None, Some("title"), provider, "chat");
-    assert_eq!(select(Output::Suggestion, false), None);
-    assert_eq!(select(Output::Suggestion, true), Some("chat"));
-    assert_eq!(select(Output::Title, true), Some("title"));
+    let select = |output: Output, provider| {
+        output.target((provider, None), (Some("work"), Some("title")), "chat")
+    };
+    assert_eq!(select(Output::Suggestion, None), (None, None));
+    assert_eq!(
+        select(Output::Suggestion, Some("personal")),
+        (Some("personal".into()), Some("chat".into()))
+    );
+    assert_eq!(
+        select(Output::Title, Some("personal")),
+        (Some("work".into()), Some("title".into()))
+    );
 }

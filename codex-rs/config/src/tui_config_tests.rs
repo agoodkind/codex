@@ -223,13 +223,39 @@ fn ag_background_model_defaults_are_independent() {
     "#,
     )
     .unwrap();
-    assert_eq!(settings.suggestion_model(), Some("draft"));
-    assert_eq!(settings.title_model(), Some("title"));
+    assert_eq!(settings.suggestion_target(), (Some("work"), Some("draft")));
+    assert_eq!(settings.title_target(), (Some("work"), Some("title")));
     settings.suggestions.model = None;
-    assert_eq!(settings.suggestion_model(), Some("shared"));
-    assert_eq!(settings.title_model(), Some("title"));
+    assert_eq!(settings.suggestion_target(), (Some("work"), Some("shared")));
+    assert_eq!(settings.title_target(), (Some("work"), Some("title")));
     settings.chat_titles.model = None;
-    assert_eq!(settings.title_model(), Some("shared"));
+    assert_eq!(settings.title_target(), (Some("work"), Some("shared")));
+}
+
+#[test]
+fn ag_feature_models_override_shared_settings_independently() {
+    let settings: Tui = toml::from_str(
+        r#"
+        [background]
+        provider = "work"
+        model = "shared"
+        [chat_titles]
+        model = "old"
+        [feature_models]
+        chat_titles = { provider = "openai", model = "gpt-6-luna" }
+        suggestions = "chat"
+    "#,
+    )
+    .unwrap();
+    assert_eq!(
+        settings.title_target(),
+        (Some("openai"), Some("gpt-6-luna"))
+    );
+    assert_eq!(settings.suggestion_target(), (None, None));
+    assert!(
+        toml::from_str::<Tui>(r#"feature_models.chat_titles = { model = "missing-provider" }"#)
+            .is_err()
+    );
 }
 
 fn notification_settings(toml: &str) -> TuiNotificationSettings {

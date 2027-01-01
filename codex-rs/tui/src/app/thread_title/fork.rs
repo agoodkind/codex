@@ -9,26 +9,14 @@ pub(super) struct TitleTarget {
 
 impl App {
     pub(super) fn title_target(&self, handle: &AppServerRequestHandle) -> Option<TitleTarget> {
-        let provider = self
-            .chat_widget
-            .local_settings
-            .tui
-            .background
-            .provider
-            .clone();
+        let (provider, model) = self.chat_widget.local_settings.tui.title_target();
         if provider.is_some() && matches!(handle, AppServerRequestHandle::Cloud(_)) {
             tracing::warn!("Configured background providers require a local or remote app server.");
             return None;
         }
-        let model = codex_prompt_suggestions::Output::Title.model(
-            None,
-            self.chat_widget.local_settings.tui.title_model(),
-            provider.is_some(),
-            self.chat_widget.current_model(),
-        );
         Some(TitleTarget {
             model: model.map(str::to_owned),
-            provider,
+            provider: provider.map(str::to_owned),
         })
     }
 }

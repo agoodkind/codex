@@ -18,7 +18,6 @@ pub enum Action {
     Apply(Launch, Pair),
     Edit(Draft),
     Providers(Draft, bool),
-    Models(Draft, bool, String),
     Save(Draft),
     Move(usize, usize),
     Delete(usize),
@@ -228,40 +227,17 @@ impl Draft {
     }
 }
 
-fn eligible(model: &ModelPreset) -> bool {
+pub fn eligible(model: &ModelPreset) -> bool {
     model.show_in_picker && model.multi_agent_version != Some(MultiAgentVersion::Disabled)
 }
 
-pub fn models(
-    draft: Draft,
-    main: bool,
-    provider: String,
-    models: Vec<ModelPreset>,
-) -> color_eyre::Result<Menu> {
-    let items = models
-        .into_iter()
-        .filter(eligible)
-        .map(|model| {
-            let mut draft = draft.clone();
-            let target = Target {
-                provider: provider.clone(),
-                model: model.model,
-            };
-            if main {
-                draft.coordinator = target;
-            } else {
-                draft.subagent = Some(target);
-            }
-            item(model.display_name, Action::Edit(draft))
-        })
-        .collect::<Vec<_>>();
-    ensure!(
-        !items.is_empty(),
-        "This account does not offer models for Delegation."
-    );
-    let mut menu = menu("Choose model", items);
-    menu.is_searchable = true;
-    Ok(menu)
+pub fn choose(mut draft: Draft, main: bool, target: Target) -> Event {
+    if main {
+        draft.coordinator = target;
+    } else {
+        draft.subagent = Some(target);
+    }
+    event(Action::Edit(draft))
 }
 
 pub fn validate_target(

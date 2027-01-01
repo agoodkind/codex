@@ -70,6 +70,9 @@ impl LocalSettings {
         self.tui.suggestions.clone_from(&source.tui.suggestions);
         self.tui.background.clone_from(&source.tui.background);
         self.tui.chat_titles.clone_from(&source.tui.chat_titles);
+        self.tui
+            .feature_models
+            .clone_from(&source.tui.feature_models);
         self.tui.prompt_hooks.clone_from(&source.tui.prompt_hooks);
         self.question_mode = source.question_mode;
         self.keep_recent_percent = source.keep_recent_percent;

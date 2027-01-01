@@ -5610,7 +5610,6 @@ dependencies = [
  "codex-protocol",
  "color-eyre",
  "serde_json",
- "tokio",
  "toml_edit 0.24.0+spec-1.1.0",
 ]
 

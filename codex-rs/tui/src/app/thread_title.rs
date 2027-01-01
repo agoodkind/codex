@@ -98,23 +98,9 @@ impl App {
             return;
         };
         let cancellation = entry.insert(CancellationToken::new()).clone();
-        let model = codex_title_policy::default_model(
-            target.model,
-            || {
-                (matches!(&request_handle, AppServerRequestHandle::Cloud(_))
-                    || self.chat_widget.config_ref().model_provider_id == "openai")
-                    && self.chat_widget.has_chatgpt_account()
-                    && self
-                        .chat_widget
-                        .model_catalog()
-                        .try_list_models()
-                        .is_ok_and(|models| {
-                            models.iter().any(|model| model.model == THREAD_TITLE_MODEL)
-                        })
-            },
-            THREAD_TITLE_MODEL,
-            self.chat_widget.current_model(),
-        );
+        let model = target
+            .model
+            .unwrap_or_else(|| self.chat_widget.current_model().to_owned());
         let effort = (model == THREAD_TITLE_MODEL).then_some(ReasoningEffort::Low);
         let backend_id = app_server.backend_id();
         let event_sender = self.backend_completion_sender(backend_id);

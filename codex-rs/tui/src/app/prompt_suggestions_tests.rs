@@ -578,8 +578,16 @@ async fn run_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
             ));
     }
     if override_model {
-        app.chat_widget.local_settings.tui.background.provider = Some("background".into());
-        app.chat_widget.local_settings.tui.suggestions.model = Some("gpt-5.1".into());
+        app.chat_widget
+            .local_settings
+            .tui
+            .feature_models
+            .suggestions = Some(codex_config::types::FeatureModel::Fixed(
+            codex_config::config_toml::delegation::Target {
+                provider: "background".into(),
+                model: "gpt-5.1".into(),
+            },
+        ));
     }
     app.chat_widget.local_settings.tui.chat_titles.model = Some("gpt-5.4".into());
     if scenario != Scenario::Success {
@@ -797,7 +805,16 @@ async fn run_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
     );
     if rename {
         app.chat_widget.local_settings.tui.suggestions.automatic = Some(false);
-        app.chat_widget.local_settings.tui.background.provider = Some("background".into());
+        app.chat_widget
+            .local_settings
+            .tui
+            .feature_models
+            .chat_titles = Some(codex_config::types::FeatureModel::Fixed(
+            codex_config::config_toml::delegation::Target {
+                provider: "background".into(),
+                model: "gpt-5.4".into(),
+            },
+        ));
         for (text, expected) in [
             ("invalid", "Timeout fix"),
             (r#"{"title":"Fix daemon updates."}"#, "Timeout fix"),

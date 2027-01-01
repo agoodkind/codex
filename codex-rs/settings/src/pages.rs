@@ -22,15 +22,12 @@ pub enum Page {
     InlineReasoning,
     ReasoningStatus,
     Suggestions,
-    Background,
     TitleModel,
     Compaction,
     Hooks,
     Stash,
     AcceptKey,
     SuggestionModel,
-    Provider,
-    SharedModel,
     ModelPicker,
     Subagent,
 }
@@ -41,15 +38,7 @@ impl Page {
     pub fn requires_workspace(self) -> bool {
         matches!(
             self,
-            Questions
-                | Compaction
-                | Subagent
-                | Background
-                | ModelPicker
-                | TitleModel
-                | SuggestionModel
-                | Provider
-                | SharedModel
+            Questions | Compaction | Subagent | ModelPicker | TitleModel | SuggestionModel
         )
     }
 
@@ -109,11 +98,6 @@ impl Page {
                 "Choose model pairs and coordinator access",
                 "provider subagent delegation model pairs",
             ),
-            Background => (
-                Section::Models,
-                "Choose the shared provider and model for suggestions and chat titles",
-                "provider default",
-            ),
             TitleModel => (
                 Section::Models,
                 "Choose a model for chat titles and /rename",
@@ -134,7 +118,7 @@ impl Page {
                 "Change the keyboard shortcut for stashing and restoring drafts",
                 "stash draft composer shortcut",
             ),
-            AcceptKey | SuggestionModel | Provider | SharedModel => unreachable!("child setting"),
+            AcceptKey | SuggestionModel => unreachable!("child setting"),
         }
     }
 
@@ -146,15 +130,12 @@ impl Page {
             InlineReasoning => "Inline reasoning",
             ReasoningStatus => "Reasoning status",
             Suggestions => "Prompt suggestions",
-            Background => "Background models",
             TitleModel => "Chat title model",
             Compaction => "Compaction",
             Hooks => "Prompt hooks",
             Stash => "Stash draft",
             AcceptKey => "Accept with",
-            SuggestionModel => "Suggestion model",
-            Provider => "Provider",
-            SharedModel => "Shared model",
+            SuggestionModel => "Model",
             ModelPicker => "Model preferences",
             Subagent => "Delegation",
         }
@@ -169,33 +150,39 @@ impl Page {
             ReasoningStatus => "tui.reasoning.status",
             Suggestions => "tui.suggestions.automatic",
             AcceptKey => "tui.suggestions.accept_key",
-            SuggestionModel => "tui.suggestions.model",
-            Provider => "tui.background.provider",
-            SharedModel => "tui.background.model",
-            TitleModel => "tui.chat_titles.model",
+            SuggestionModel => "tui.feature_models.suggestions",
+            TitleModel => "tui.feature_models.chat_titles",
             Compaction => "compaction.keep_recent_percent",
             Hooks => "tui.prompt_hooks.share_env",
             ModelPicker => "model_picker",
             Subagent => "delegation",
-            Stash | Background => unreachable!("navigation has no preference"),
+            Stash => unreachable!("navigation has no preference"),
         }
     }
 
     pub fn parent(self) -> Self {
         match self {
             AcceptKey | SuggestionModel => Suggestions,
-            Provider | SharedModel => Background,
             _ => self,
         }
     }
 
-    pub fn selection(self, tui: &Tui) -> Option<&str> {
+    pub fn target(self, tui: &Tui) -> (Option<&str>, Option<&str>) {
         match self {
-            Provider => tui.background.provider.as_deref(),
-            SharedModel => tui.background.model.as_deref(),
-            SuggestionModel => tui.suggestions.model.as_deref(),
-            TitleModel => tui.chat_titles.model.as_deref(),
-            _ => None,
+            SuggestionModel => tui.suggestion_target(),
+            TitleModel => tui.title_target(),
+            _ => unreachable!("only titles and suggestions use a feature model"),
+        }
+    }
+
+    pub fn model_label(self, tui: &Tui) -> String {
+        match self.target(tui) {
+            (None, None) => "Use chat model".into(),
+            (provider, model) => format!(
+                "{} / {}",
+                provider.unwrap_or("Chat provider"),
+                model.unwrap_or("Chat model")
+            ),
         }
     }
 
@@ -212,13 +199,7 @@ impl Page {
                 "Off"
             }
             .into(),
-            Background => tui
-                .background
-                .provider
-                .as_deref()
-                .unwrap_or("Use chat provider")
-                .into(),
-            TitleModel => tui.title_model().unwrap_or("Automatic").into(),
+            TitleModel => self.model_label(tui),
             Compaction => percent_label(status.keep_recent_percent),
             Hooks => format!("{} selected", tui.prompt_hooks.share_env.len()),
             Stash => "Edit shortcut".into(),

@@ -1,5 +1,4 @@
 //! [ag] Define fork preferences, selection state, menu choices and edit validation.
-mod catalog;
 mod edit;
 mod pages;
 mod picker_menu;
@@ -13,7 +12,6 @@ pub mod provider;
 pub mod subagent;
 #[cfg(test)]
 mod tests;
-pub use catalog::catalog;
 use codex_config::config_toml::ModelPickerPreference;
 use codex_config::config_toml::ProviderReasoning;
 use codex_config::config_toml::QuestionMode;
@@ -25,6 +23,7 @@ use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ReasoningEffort;
 pub use edit::LocalEdit;
 pub use edit::PreferenceEdit;
+pub use edit::feature_edit;
 pub use edit::model_edits;
 pub use edit::percentage;
 pub use edit::preference_edit;
@@ -32,10 +31,8 @@ pub use pages::Page;
 pub use pages::Section;
 pub use pages::Status;
 pub use picker_menu::picker_efforts;
-pub use picker_menu::picker_models;
 pub use picker_menu::picker_plan_efforts;
-pub use picker_menu::picker_providers;
-use tokio::sync::watch;
+pub use picker_menu::preference_event;
 
 pub struct Choice {
     pub name: String,
@@ -62,14 +59,9 @@ pub enum Event {
     Type(Page),
     Save(Page, Option<String>),
     Remove(String),
-    PickModel(Page, String),
+    EnterModel(Page, String),
+    SetFeatureModel(Page, Option<codex_config::config_toml::delegation::Target>),
     Delegation(Box<subagent::Action>),
-    Models {
-        page: Page,
-        provider: String,
-        dismissed: watch::Receiver<()>,
-        models: Result<Vec<ModelPreset>, String>,
-    },
     PickEffort {
         provider: String,
         model: String,
@@ -85,11 +77,6 @@ pub enum Event {
         Option<ModelPickerPreference>,
         Option<ReasoningEffort>,
     ),
-    Catalog {
-        page: Page,
-        dismissed: watch::Receiver<()>,
-        choices: Result<Vec<(String, String)>, String>,
-    },
 }
 
 fn row(name: impl Into<String>, event: Event, selected: bool, dismiss: bool) -> Choice {
@@ -202,10 +189,7 @@ pub fn menu(page: Page, tui: &Tui, question_mode: QuestionMode, keep_recent_perc
                         TuiPromptSuggestionKey::Right => "Right Arrow",
                     },
                 ),
-                child(
-                    SuggestionModel,
-                    tui.suggestion_model().unwrap_or("Use chat model"),
-                ),
+                child(SuggestionModel, &SuggestionModel.model_label(tui)),
             ]
         }
         AcceptKey => [
@@ -217,19 +201,6 @@ pub fn menu(page: Page, tui: &Tui, question_mode: QuestionMode, keep_recent_perc
         .into_iter()
         .map(|(key, label, id)| choice(page, label, id, tui.suggestions.accept_key == key))
         .collect(),
-        Background => vec![
-            child(
-                Provider,
-                tui.background
-                    .provider
-                    .as_deref()
-                    .unwrap_or("Use chat provider"),
-            ),
-            child(
-                SharedModel,
-                tui.background.model.as_deref().unwrap_or("Automatic"),
-            ),
-        ],
         Compaction => vec![
             row(
                 format!(
@@ -273,7 +244,6 @@ pub fn menu(page: Page, tui: &Tui, question_mode: QuestionMode, keep_recent_perc
             Some("Choose a percentage from 0 to 99. Codex keeps whole messages and tool exchanges.")
         }
         Hooks => Some("Share only nonsecret variable names with local prompt hooks."),
-        Background => Some("The chosen provider receives chat context for suggestions and titles."),
         AcceptKey => Some("Auto uses Tab and also accepts Space on Rex mobile."),
         _ => None,
     }
@@ -330,10 +300,6 @@ impl Page {
             _ => ViewPreference::Backend,
         }
     }
-}
-
-pub fn discovery_view_is_present(dismissed: &tokio::sync::watch::Receiver<()>) -> bool {
-    matches!(dismissed.has_changed(), Ok(false))
 }
 
 pub fn cycle_mode<Mode>(
