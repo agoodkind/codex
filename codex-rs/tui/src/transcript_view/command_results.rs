@@ -80,7 +80,15 @@ impl Turn {
             };
             results.extend(activity);
         }
-        if !results.is_empty() {
+        if codex_command_results::brief::State::shell(true, Some(exit), &results)
+            == codex_command_results::brief::State::Failed
+            && !call.is_unified_exec_interaction()
+            && results.len() <= 1
+        {
+            if let Some(title) = action_label(call) {
+                output.activity.label.get_or_init(|| title);
+            }
+        } else if !results.is_empty() {
             output
                 .activity
                 .label
@@ -88,6 +96,38 @@ impl Turn {
         }
         results
     }
+}
+
+// An action can have a useful target even when the command never produces a result.
+fn action_label(call: &ExecCall) -> Option<String> {
+    match call.parsed.as_slice() {
+        [
+            ParsedCommand::ListFiles {
+                path: Some(path), ..
+            },
+        ] => return Some(format!("List files in {path}")),
+        [
+            ParsedCommand::Search {
+                query: Some(query),
+                path,
+                ..
+            },
+        ] => {
+            let scope = path
+                .as_ref()
+                .map(|p| format!(" in {p}"))
+                .unwrap_or_default();
+            return Some(format!("Search for {query}{scope}"));
+        }
+        _ => {}
+    }
+    if let Some(action) = codex_command_results::action_target(&call.command) {
+        return Some(label(&action));
+    }
+    if let [ParsedCommand::Read { name, .. }] = call.parsed.as_slice() {
+        return Some(format!("Read {name}"));
+    }
+    None
 }
 
 pub(super) fn label(op: &Outcome) -> String {

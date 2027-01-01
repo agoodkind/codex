@@ -80,7 +80,7 @@ pub(crate) struct TextLayout {
     pub(super) separated: bool,
     pub(super) disclosure: bool,
     // The nested command shares this header. Keep its ID and label out of selectable text.
-    pub(super) first_command: Option<(String, String)>,
+    pub(super) first_command: Option<(String, Line<'static>)>,
     leading_blank_hidden: bool,
     disclosure_control: Option<DisclosureControl>,
 }
@@ -282,7 +282,10 @@ impl TextLayout {
         layout.first_command.clone_from(&self.first_command);
         if let Some(control) = &self.disclosure_control {
             layout = if let Some(summary) = &control.summary {
-                layout.with_command_summary(std::sync::Arc::clone(summary))
+                layout.with_command_summary(
+                    std::sync::Arc::clone(summary),
+                    control.label.starts_with('▾'),
+                )
             } else {
                 layout.with_control_variants(
                     control.line.clone(),
@@ -343,8 +346,15 @@ impl TextLayout {
     pub(super) fn with_command_summary(
         self,
         summary: std::sync::Arc<super::turn_details::brief::Brief>,
+        expanded: bool,
     ) -> Self {
-        let header = summary.render(self.width);
+        let mut header = summary.render(self.width);
+        if expanded {
+            header.line.spans[0].content = "▾ ".into();
+        }
+        if summary.executed == 1 && summary.failed == 1 {
+            header.line = header.line.red();
+        }
         let mut layout = self.with_group_header(header, true);
         if let Some(control) = &mut layout.disclosure_control {
             control.summary = Some(summary);
@@ -443,10 +453,9 @@ impl TextLayout {
         }
         if let Some((_, command)) = &self.first_command {
             let indent = detail::Detail::Nested.bar_column(self.width);
-            let line = truncate_line_with_ellipsis_if_overflow(
-                Line::from(format!("{}{command}", " ".repeat(indent))).dim(),
-                usize::from(self.width),
-            );
+            let mut line = command.clone();
+            line.spans.insert(0, " ".repeat(indent).into());
+            let line = truncate_line_with_ellipsis_if_overflow(line, usize::from(self.width));
             self.insert_presentation_row(control_row + height, source_offset, indent, line);
         }
         self.disclosure = true;

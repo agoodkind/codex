@@ -168,7 +168,7 @@ fn ag_ordinary_exit_codes_keep_the_lookup_target() {
             "git show HEAD:missing",
             128,
             "fatal: missing path",
-            "Ran 1 command, 1 failed",
+            "View missing at HEAD, 1 failed",
         ),
     ] {
         let mut cell = new_active_exec_command(
@@ -325,7 +325,7 @@ fn ag_repeated_worktrees_keep_their_targets_and_count_hidden_commands() {
     assert!(view.toggle_disclosure_at(&cells, 4, y as u16));
     let open = text(&render(&mut view, &cells, 90, 36));
     assert!(
-        open.contains("Ran 26 commands")
+        open.contains("▾ Created worktrees rust-drain and rust-transfer, +24 more")
             && open.contains("rust-drain")
             && open.contains("rust-transfer"),
         "{open}"
@@ -342,10 +342,16 @@ fn ag_command_groups_update_in_first_seen_order() {
     ];
     let mut view = TranscriptView::default();
     for (n, expected) in [
-        (1, "Ran 1 command, 1 failed"),
-        (2, "Ran 2 commands, 1 failed"),
-        (3, "Ran 3 commands, 2 failed"),
-        (4, "Ran 4 commands, 2 failed"),
+        (1, "View one at HEAD, 1 failed"),
+        (2, "View one at HEAD, Ran cargo fmt, 1 failed"),
+        (
+            3,
+            "View one at HEAD, Ran cargo fmt, View two at HEAD, 2 failed",
+        ),
+        (
+            4,
+            "View one at HEAD, Ran cargo fmt and check, View two at HEAD, 2 failed",
+        ),
     ] {
         view.sync_turn_details(&cells[..n], true, None);
         let screen = text(&render(&mut view, &cells[..n], 90, 15));
@@ -360,16 +366,22 @@ fn ag_command_groups_update_in_first_seen_order() {
     let order = vec![cells[1].clone(), cells[0].clone(), cells[3].clone()];
     reverse.sync_turn_details(&order, true, None);
     let closed = text(&render(&mut reverse, &order, 90, 15));
-    assert!(closed.contains("Ran 3 commands, 1 failed"), "{closed}");
-    let row = closed.lines().position(|s| s.contains("Ran 3")).unwrap() as u16;
+    assert!(
+        closed.contains("Ran cargo fmt and check, View one at HEAD, 1 failed"),
+        "{closed}"
+    );
+    let row = closed
+        .lines()
+        .position(|s| s.contains("Ran cargo"))
+        .unwrap() as u16;
     assert!(reverse.toggle_disclosure_at(&order, 4, row));
     let open = text(&render(&mut reverse, &order, 90, 15));
     assert!(
-        open.find("✓ cargo fmt").unwrap() < open.find("✗ git show HEAD:one").unwrap(),
+        open.find("▸ Ran cargo fmt").unwrap() < open.find("▸ View one at HEAD").unwrap(),
         "{open}"
     );
     assert!(
-        open.find("✗ git show HEAD:one").unwrap() < open.find("✓ cargo check").unwrap(),
+        open.find("▸ View one at HEAD").unwrap() < open.find("▸ Ran cargo check").unwrap(),
         "{open}"
     );
 }
@@ -384,19 +396,22 @@ fn ag_queued_results_match_individual_updates_on_the_next_frame() {
     ];
     let mut view = TranscriptView::default();
     view.sync_turn_details(&cells[..2], true, None);
-    let first = text(&render(&mut view, &cells[..2], 42, 14));
-    assert!(first.contains("Ran 1 command, 1 failed"), "{first}");
+    let first = text(&render(&mut view, &cells[..2], 48, 14));
+    assert!(first.contains("View one at HEAD, 1 failed"), "{first}");
     view.sync_turn_details(&cells[..3], true, None);
     view.sync_turn_details(&cells, true, None);
-    let combined = text(&render(&mut view, &cells, 42, 14));
-    assert!(combined.contains("Ran 3 commands, 2 failed"), "{combined}");
+    let combined = text(&render(&mut view, &cells, 48, 14));
+    assert!(
+        combined.contains("View one at HEAD, +2 more, 2 failed"),
+        "{combined}"
+    );
     assert_eq!(
         first.lines().position(|s| s.contains("Previous answer")),
         combined.lines().position(|s| s.contains("Previous answer"))
     );
     let mut replay = TranscriptView::default();
     replay.sync_turn_details(&cells, true, None);
-    assert_eq!(text(&render(&mut replay, &cells, 42, 14)), combined);
+    assert_eq!(text(&render(&mut replay, &cells, 48, 14)), combined);
 }
 
 #[test]
@@ -425,11 +440,7 @@ fn ag_both_counters_grow_without_displacing_the_first_target() {
                 } else {
                     i.to_string()
                 };
-                let hidden = if j == 0 {
-                    i
-                } else {
-                    i.saturating_sub(if j == 1 { 1 } else { 3 })
-                };
+                let hidden = i.saturating_sub(if w == 120 { 2 } else { 0 });
                 if hidden > 0 {
                     let hidden = if hidden == 1000 {
                         "1k".to_owned()
@@ -482,7 +493,7 @@ fn ag_rejected_and_interrupted_calls_are_separate_from_failure_totals() {
     view.sync_turn_details(&cells, true, None);
     assert_eq!(
         text(&render(&mut view, &cells, 100, 8)).trim(),
-        "▸ Ran 1 command, 1 rejected, 1 interrupted, 1 failed"
+        "▸ View missing at HEAD, 1 rejected, 1 interrupted, 1 failed"
     );
 }
 

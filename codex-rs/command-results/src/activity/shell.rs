@@ -9,6 +9,7 @@ pub(super) struct Invocation {
     pub redirects: Vec<(&'static str, Option<String>)>,
     pub filtered: bool,
     pattern: Option<String>,
+    pub(super) pattern_directory: Option<String>,
 }
 
 pub(super) fn displayable(path: &str) -> bool {
@@ -144,6 +145,15 @@ pub(super) fn parse(script: &str) -> Option<Invocation> {
                 // Only display a trailing, unquoted extension pattern. Never expand it.
                 if child.kind() == "word" && child.end_byte() == node.end_byte() {
                     let pattern = script.get(child.byte_range())?;
+                    if let Some((dir, glob)) = pattern.rsplit_once('/')
+                        && let Some(extension) = glob.strip_prefix("*.")
+                        && !extension.is_empty()
+                        && extension.bytes().all(|b| b.is_ascii_alphanumeric())
+                        && super::identifier(dir)
+                        && displayable(dir)
+                    {
+                        invocation.pattern_directory = dir.rsplit('/').next().map(str::to_owned);
+                    }
                     if let Some(ext) = pattern.strip_prefix("*.")
                         && !ext.is_empty()
                         && ext.len() <= 12

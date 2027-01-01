@@ -10,6 +10,8 @@ mod failures;
 mod git;
 mod github;
 mod invocation; // [ag] Identify operations inside command wrappers.
+mod labels; // [ag] Identify action targets separately from diagnostics.
+pub use labels::action_target;
 mod reports; // [ag] Interpret confirmed outcomes before attempted actions.
 mod shell; // [ag] Read syntax hints only for display.
 #[cfg(test)]
