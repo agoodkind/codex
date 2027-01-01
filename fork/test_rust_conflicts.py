@@ -11,6 +11,7 @@ from unittest.mock import patch
 from pydantic import BaseModel
 
 import resolve
+from footprint import reverse_matches
 from git_test_support import (
     GIT_EMAIL,
     GIT_USER,
@@ -23,6 +24,7 @@ from releases import (
     MARKER,
     REGULAR_MODE,
     RESOLUTIONS,
+    REVERSE_ROOT,
     WHOLE_FILE_SUFFIX,
     WORKFLOWS,
     MergeResult,
@@ -432,6 +434,42 @@ class ResolutionTests(GitTestCase):
         _, resolved, pending = merge_files(refs.snapshot, updated, refs.snapshot)
         assert pending == [changed]
         assert set(resolved) == SNAPSHOTS - {changed}
+
+    def test_reverse_patch_requires_the_snapshot_and_both_split_files(self) -> None:
+        source = f"{RUST}/src/lib.rs"
+        child = f"{RUST}/src/budget.rs"
+        snapshot = CODEX_180.snapshot
+        path = f"{REVERSE_ROOT}/{snapshot}/{source}.patch"
+        stage_text(source, "mod budget;\n")
+        stage_text(child, "pub const LIMIT: u64 = 20;\n")
+        original = git("write-tree")
+        listing = git("ls-tree", original, "--", source, child)
+        stage_text(child, "pub const LIMIT: u64 = 10;\n")
+        result = git("write-tree")
+        patch_text = git("diff", "--full-index", "--unified=0", original, result)
+        record = f"Result: {result}\n{listing}\n\n{patch_text}\n"
+        git("read-tree", original)
+        stage_text(path, record)
+        tree = git("write-tree")
+
+        assert reverse_matches(tree, snapshot, {source}) == {source}
+        assert git("write-tree") == tree
+        assert not reverse_matches(tree, snapshot, set())
+        assert not reverse_matches(tree, FIRST_SNAPSHOT, {source})
+        registry = reviewed_records(tree)
+        assert not registry.files
+        assert not registry.conflicts
+
+        for changed in (source, child):
+            with self.subTest(path=changed):
+                git("read-tree", tree)
+                stage_text(changed, UNRELATED_EDIT.decode())
+                assert not reverse_matches(git("write-tree"), snapshot, {source})
+
+        git("read-tree", tree)
+        stage_text(path, record.replace(result, original, 1))
+        with expect_error(ValueError, "Review the reverse patch result"):
+            reverse_matches(git("write-tree"), snapshot, {source})
 
     def test_reject_unlisted_snapshots(self) -> None:
         path = f"{KEYMAP_IMPORT}/{OTHER_SNAPSHOT}{WHOLE_FILE_SUFFIX}"

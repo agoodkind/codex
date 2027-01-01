@@ -16,6 +16,11 @@ if TYPE_CHECKING:
 
 MARKER = "fork/upstream.txt"
 RESOLUTIONS = "fork/resolutions"
+REVERSE_ROOT = f"{RESOLUTIONS}/reverse"
+REVERSE_PATCH = re.compile(
+    rf"{REVERSE_ROOT}/(?P<snapshot>[0-9a-f]{{40}})/(?P<source>codex-rs/[\w./-]+\.rs)\.patch",
+    re.ASCII,
+)
 RESOLUTION_FILE = re.compile(
     rf"{RESOLUTIONS}/[\w.-]+/(?P<source>[\w./-]+\.(?:rs|snap))\.(?:\d{{3,}}|file)\.json",
     re.ASCII,
@@ -51,10 +56,11 @@ FileContents = dict[str, bytes]
 MergeResult = tuple[str, FileContents, list[str]]
 
 
-def git(*args: str, stdin: str | None = None) -> str:
+def git(*args: str, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
     result = subprocess.run(
         ["git", *args],
         input=stdin,
+        env=env,
         stdout=subprocess.PIPE,
         encoding=GIT_ENCODING,
         errors="replace",
@@ -146,6 +152,9 @@ def reviewed_records(main: str) -> Registry:
         if not entry:
             continue
         metadata, path = entry.split("\t", 1)
+        # Only the reverse comparison reads patches for older releases.
+        if metadata.startswith(f"{REGULAR_MODE} blob ") and REVERSE_PATCH.fullmatch(path):
+            continue
         match = RESOLUTION_FILE.fullmatch(path)
         if not metadata.startswith(f"{REGULAR_MODE} blob ") or not match:
             raise RuntimeError(f"Expected a regular resolution file at {path}.")

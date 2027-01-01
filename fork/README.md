@@ -879,7 +879,9 @@ Both Linux targets compile on ARM64 runners. For x86-64, the setup installs a pi
 
 The setup caches the finished OpenSSL and libcap libraries for each target. A change to the setup scripts or the pinned cross-compiler compiles both libraries again.
 
-On pull requests, **Fork Edit Count** prints the number of upstream Rust files that the fork edits, the number of edit locations, and the files that conflict when Git merges the last upstream release in reverse. This job does not block merges.
+On pull requests, **Fork Edit Count** reports how many upstream Rust files the fork edits and how many locations it changes. It also reverses the last upstream import and lists every file that conflicts. This job does not block merges.
+
+[Reverse patches](resolutions/reverse/) record how to apply an older release change after code moves between files. Each patch lists the exact source and destination files and the expected Git tree. Fork Edit Count replays a patch in a temporary Git index only when the upstream snapshot and every listed file match. It reports verified results separately and keeps the original conflict count. Forward imports never apply these patches.
 
 The [pull request workflow](../.github/workflows/fork-check.yml) skips drafts. A new push cancels earlier test runs for that pull request. The required **Fork Tests (x86-64)** job runs Linux-compatible `ag_` unit tests in Rust libraries and the CLI binary. The [test selector](test_packages.py) reads Cargo metadata and scans library source directories for fork tests. The job also checks all six keyboard picker snapshots and runs the CLI, model provider and message board integration targets.
 

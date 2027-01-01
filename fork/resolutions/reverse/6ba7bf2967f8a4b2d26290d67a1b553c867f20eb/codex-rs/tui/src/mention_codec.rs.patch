@@ -1,0 +1,61 @@
+Result: 11c0dd7c18b79ef22c865cd883ca2d1c3836342f
+100644 blob 22a1e3836fab94efc9fba09fe84d4069df8ce5c5	codex-rs/tui/src/mention_codec.rs
+100644 blob 8ec35e7ec99c99bea088e8fd6abe8c88564658d5	codex-rs/tui/src/mention_codec/history.rs
+
+diff --git a/codex-rs/tui/src/mention_codec.rs b/codex-rs/tui/src/mention_codec.rs
+index 22a1e3836fab94efc9fba09fe84d4069df8ce5c5..5936671736a3b70d1c23b08d526bc3c75e4bf32d 100644
+--- a/codex-rs/tui/src/mention_codec.rs
++++ b/codex-rs/tui/src/mention_codec.rs
+@@ -194,10 +193,0 @@ fn parse_cloud_skill_link(text: &str, start: usize) -> Option<(String, &str, usi
+-/// History and Cloud replay visit links in byte order. A link from the
+-/// question must never acquire a binding when a reply is recalled.
+-fn mention_position(text: &str) -> impl FnMut(usize) -> bool + '_ {
+-    let mut sections = codex_skills::mention_sections(text).peekable();
+-    move |at| {
+-        while sections.next_if(|section| section.end <= at).is_some() {}
+-        sections.peek().is_some_and(|section| section.contains(&at))
+-    }
+-}
+-
+@@ -209 +198,0 @@ pub(crate) fn inline_cloud_mentions(
+-    let mut may_bind = mention_position(text);
+@@ -221,3 +209,0 @@ pub(crate) fn inline_cloud_mentions(
+-            if !may_bind(range.start) {
+-                return None;
+-            }
+@@ -333 +318,0 @@ pub(crate) fn encode_history_mentions_at_elements(
+-    let mut may_bind = mention_position(text);
+@@ -344,2 +329 @@ pub(crate) fn encode_history_mentions_at_elements(
+-        ) && may_bind(index)
+-        {
++        ) {
+@@ -425 +408,0 @@ pub(crate) fn decode_history_mentions_with_at_mentions(
+-    let mut may_bind = mention_position(text);
+@@ -442,5 +424,0 @@ pub(crate) fn decode_history_mentions_with_at_mentions(
+-        if bytes[index] == b'[' && !may_bind(index) {
+-            out.push('[');
+-            index += 1;
+-            continue;
+-        }
+@@ -826,21 +803,0 @@ mod tests {
+-    #[test]
+-    fn recalled_question_links_stay_literal_and_do_not_take_the_answers_binding() {
+-        let quote = "> Re: Try [@Site](plugin://sites@custom) or $route?\n\n";
+-        let text = format!("{quote}$route");
+-        let mention = LinkedMention {
+-            sigil: '$',
+-            mention: "route".into(),
+-            path: "/tmp/route/SKILL.md".into(),
+-        };
+-        let saved = encode_history_mentions(&text, std::slice::from_ref(&mention));
+-        assert_eq!(saved, format!("{quote}[$route](/tmp/route/SKILL.md)"));
+-        let decoded =
+-            decode_history_mentions_with_at_mentions(&saved, /*at_mentions_enabled*/ true);
+-        assert_eq!(decoded.text, text);
+-        assert_eq!(decoded.mentions, [mention]);
+-        assert_eq!(
+-            inline_cloud_mentions(quote, /*plugins_enabled*/ true).count(),
+-            0
+-        );
+-    }
+-

@@ -1,0 +1,45 @@
+Result: 1aa6d4a36ab0d974039dec08aa7ed2c5c599d3af
+100644 blob 7bc7d68014c97746dd670d0fef07ed11bc6099c2	codex-rs/compaction-policy/src/lib.rs
+100644 blob 5f9b2179fe0be67f3eb35f3e79ccc9931e562658	codex-rs/core/src/compact_remote_v2.rs
+100644 blob 3a25d3492b77c67450d4200aacc7c07ed7a6ee5b	codex-rs/core/src/compact_remote_v2_installation.rs
+
+diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
+index 5f9b2179fe0be67f3eb35f3e79ccc9931e562658..9f99d8f96f93402f65bb732d062e2d0b8e3065c7 100644
+--- a/codex-rs/core/src/compact_remote_v2.rs
++++ b/codex-rs/core/src/compact_remote_v2.rs
+@@ -225,0 +226,5 @@ async fn run_remote_compact_task_inner(
++    let candidate = if candidate.is_none() && fallback == CompactionFallback::Foreground {
++        crate::session::async_compaction::wait_for_pending(sess, step_context).await
++    } else {
++        candidate
++    };
+@@ -1384 +1389 @@ mod tests {
+-                        image_url: Arc::from("data:image/png;base64,abc"),
++                        image_url: "data:image/png;base64,abc".to_string(),
+@@ -1390 +1395 @@ mod tests {
+-                        image_url: Arc::from("data:image/png;base64,def"),
++                        image_url: "data:image/png;base64,def".to_string(),
+@@ -1458 +1463 @@ mod tests {
+-                        image_url: Arc::from("data:image/png;base64,abc"),
++                        image_url: "data:image/png;base64,abc".to_string(),
+@@ -1472 +1477 @@ mod tests {
+-                        image_url: Arc::from("data:image/png;base64,def"),
++                        image_url: "data:image/png;base64,def".to_string(),
+@@ -1532 +1537 @@ mod tests {
+-                            image_url: Arc::from("data:image/png;base64,abc")
++                            image_url: "data:image/png;base64,abc".to_string()
+@@ -1543 +1548 @@ mod tests {
+-                            image_url: Arc::from("data:image/png;base64,def")
++                            image_url: "data:image/png;base64,def".to_string()
+@@ -1574 +1579 @@ mod tests {
+-                    image_url: Arc::from("data:image/png;base64,abc"),
++                    image_url: "data:image/png;base64,abc".to_string(),
+@@ -1602 +1607 @@ mod tests {
+-                    image_url: Arc::from("data:image/png;base64,abc"),
++                    image_url: "data:image/png;base64,abc".to_string(),
+@@ -1651 +1655,0 @@ mod tests {
+-                interrupted: false,
+@@ -1800 +1803,0 @@ mod tests {
+-                interrupted: false,
+@@ -1871 +1873,0 @@ mod tests {
+-                interrupted: false,
