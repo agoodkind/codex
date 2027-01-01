@@ -676,15 +676,11 @@ async fn load_user_config_layer(
     .await
 }
 
-fn insert_layer_by_precedence(layers: &mut Vec<ConfigLayerEntry>, layer: ConfigLayerEntry) {
-    match layers
-        .iter()
-        .position(|existing| existing.name.precedence() > layer.name.precedence())
-    {
-        Some(index) => layers.insert(index, layer),
-        None => layers.push(layer),
-    }
-}
+mod precedence; // [ag]
+use precedence::insert_layer_by_precedence;
+#[cfg(test)]
+use precedence::legacy_requirements_to_toml_value;
+use precedence::requirements_layers_from_legacy_scheme;
 
 /// Attempts to load a config.toml file from `config_toml`.
 /// - If the file exists and is valid TOML, passes the parsed `toml::Value` to
@@ -875,24 +871,19 @@ pub async fn load_requirements_toml(
     }
 }
 
-#[cfg(unix)]
-fn system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    AbsolutePathBuf::from_absolute_path(Path::new("/etc/codex/requirements.toml"))
-}
-
-#[cfg(windows)]
-fn system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    windows_system_requirements_toml_file()
-}
-
-fn system_requirements_toml_file_with_overrides(
-    overrides: &LoaderOverrides,
-) -> io::Result<AbsolutePathBuf> {
-    match &overrides.system_requirements_path {
-        Some(path) => AbsolutePathBuf::from_absolute_path(path),
-        None => system_requirements_toml_file(),
-    }
-}
+mod system_paths; // [ag]
+#[cfg(any(unix, windows))]
+pub use system_paths::system_config_toml_file;
+use system_paths::system_config_toml_file_with_overrides;
+#[cfg(any(unix, windows))]
+use system_paths::system_requirements_toml_file;
+use system_paths::system_requirements_toml_file_with_overrides;
+#[cfg(all(test, windows))]
+use system_paths::windows_codex_system_dir;
+#[cfg(all(test, windows))]
+use system_paths::windows_program_data_dir_from_known_folder;
+#[cfg(all(test, windows))]
+use system_paths::windows_system_config_toml_file;
 
 /// Check local managed configuration sources without loading or parsing configuration.
 ///
@@ -928,220 +919,6 @@ fn has_local_managed_configuration_with_system_requirements_path(
     }
 
     Ok(false)
-}
-
-#[cfg(unix)]
-pub fn system_config_toml_file() -> io::Result<AbsolutePathBuf> {
-    AbsolutePathBuf::from_absolute_path(Path::new(SYSTEM_CONFIG_TOML_FILE_UNIX))
-}
-
-#[cfg(windows)]
-pub fn system_config_toml_file() -> io::Result<AbsolutePathBuf> {
-    windows_system_config_toml_file()
-}
-
-fn system_config_toml_file_with_overrides(
-    overrides: &LoaderOverrides,
-) -> io::Result<AbsolutePathBuf> {
-    match &overrides.system_config_path {
-        Some(path) => AbsolutePathBuf::from_absolute_path(path),
-        None => system_config_toml_file(),
-    }
-}
-
-#[cfg(windows)]
-fn windows_codex_system_dir() -> PathBuf {
-    let program_data = windows_program_data_dir_from_known_folder().unwrap_or_else(|err| {
-        tracing::warn!(
-            error = %err,
-            "Failed to resolve ProgramData known folder; using default path"
-        );
-        PathBuf::from(DEFAULT_PROGRAM_DATA_DIR_WINDOWS)
-    });
-    program_data.join("OpenAI").join("Codex")
-}
-
-#[cfg(windows)]
-fn windows_system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    if let Ok(path) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(
-            r"SOFTWARE\Policies\OpenAI\Codex",
-            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
-        )
-        .and_then(|key| key.get_value::<std::ffi::OsString, _>("RequirementsPath"))
-    {
-        return AbsolutePathBuf::from_absolute_path_checked(path);
-    }
-
-    let requirements_toml_file = windows_codex_system_dir().join("requirements.toml");
-    AbsolutePathBuf::try_from(requirements_toml_file)
-}
-
-#[cfg(windows)]
-fn windows_system_config_toml_file() -> io::Result<AbsolutePathBuf> {
-    let config_toml_file = windows_codex_system_dir().join("config.toml");
-    AbsolutePathBuf::try_from(config_toml_file)
-}
-
-#[cfg(windows)]
-fn windows_program_data_dir_from_known_folder() -> io::Result<PathBuf> {
-    use std::ffi::OsString;
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
-    use windows_sys::Win32::UI::Shell::KF_FLAG_DEFAULT;
-    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
-
-    let mut path_ptr = std::ptr::null_mut::<u16>();
-    let known_folder_flags = u32::try_from(KF_FLAG_DEFAULT).map_err(|_| {
-        io::Error::other(format!(
-            "KF_FLAG_DEFAULT did not fit in u32: {KF_FLAG_DEFAULT}"
-        ))
-    })?;
-    // Known folder IDs reference:
-    // https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid
-    // SAFETY: SHGetKnownFolderPath initializes path_ptr with a CoTaskMem-allocated,
-    // null-terminated UTF-16 string on success.
-    let hr = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_ProgramData,
-            known_folder_flags,
-            std::ptr::null_mut(),
-            &mut path_ptr,
-        )
-    };
-    if hr != 0 {
-        return Err(io::Error::other(format!(
-            "SHGetKnownFolderPath(FOLDERID_ProgramData) failed with HRESULT {hr:#010x}"
-        )));
-    }
-    if path_ptr.is_null() {
-        return Err(io::Error::other(
-            "SHGetKnownFolderPath(FOLDERID_ProgramData) returned a null pointer",
-        ));
-    }
-
-    // SAFETY: path_ptr is a valid null-terminated UTF-16 string allocated by
-    // SHGetKnownFolderPath and must be freed with CoTaskMemFree.
-    let path = unsafe {
-        let mut len = 0usize;
-        while *path_ptr.add(len) != 0 {
-            len += 1;
-        }
-        let wide = std::slice::from_raw_parts(path_ptr, len);
-        let path = PathBuf::from(OsString::from_wide(wide));
-        CoTaskMemFree(path_ptr.cast());
-        path
-    };
-
-    Ok(path)
-}
-
-fn requirements_layers_from_legacy_scheme(
-    loaded_config_layers: LoadedConfigLayers,
-    codex_home: &Path,
-) -> io::Result<Vec<RequirementsLayerEntry>> {
-    // List the file-backed legacy layer first because requirements layers are
-    // composed lowest-precedence to highest-precedence, and MDM has higher
-    // precedence than the legacy managed_config.toml file.
-    let LoadedConfigLayers {
-        managed_config,
-        managed_config_from_mdm,
-        ..
-    } = loaded_config_layers;
-
-    let layer_count =
-        usize::from(managed_config.is_some()) + usize::from(managed_config_from_mdm.is_some());
-    let mut layers = Vec::with_capacity(layer_count);
-    let codex_home = AbsolutePathBuf::from_absolute_path(codex_home)?;
-    for (source, config, base_dir) in managed_config
-        .map(|c| {
-            let base_dir = c.file.parent().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "Managed config file {} has no parent directory",
-                        c.file.as_path().display()
-                    ),
-                )
-            })?;
-            Ok::<_, io::Error>((
-                RequirementSource::LegacyManagedConfigTomlFromFile { file: c.file },
-                c.managed_config,
-                base_dir,
-            ))
-        })
-        .transpose()?
-        .into_iter()
-        .chain(managed_config_from_mdm.map(|config| {
-            (
-                RequirementSource::LegacyManagedConfigTomlFromMdm,
-                config.managed_config,
-                codex_home.clone(),
-            )
-        }))
-    {
-        let legacy_config: LegacyManagedConfigToml =
-            config.try_into().map_err(|err: toml::de::Error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Failed to parse config requirements as TOML: {err}"),
-                )
-            })?;
-
-        layers.push(
-            RequirementsLayerEntry::from_toml_value(
-                source,
-                legacy_requirements_to_toml_value(legacy_config)?,
-            )
-            .with_base_dir(base_dir),
-        );
-    }
-
-    Ok(layers)
-}
-
-fn legacy_requirements_to_toml_value(legacy: LegacyManagedConfigToml) -> io::Result<TomlValue> {
-    let LegacyManagedConfigToml {
-        approval_policy,
-        approvals_reviewer,
-        sandbox_mode,
-    } = legacy;
-    let mut table = toml::map::Map::new();
-    if let Some(approval_policy) = approval_policy {
-        table.insert(
-            "allowed_approval_policies".to_string(),
-            toml_value_from_serializable(vec![approval_policy])?,
-        );
-    }
-    if let Some(approvals_reviewer) = approvals_reviewer {
-        let mut allowed_reviewers = vec![approvals_reviewer];
-        if approvals_reviewer == ApprovalsReviewer::AutoReview {
-            allowed_reviewers.push(ApprovalsReviewer::User);
-        }
-        table.insert(
-            "allowed_approvals_reviewers".to_string(),
-            toml_value_from_serializable(allowed_reviewers)?,
-        );
-    }
-    if let Some(sandbox_mode) = sandbox_mode {
-        let required_mode: SandboxModeRequirement = sandbox_mode.into();
-        // Allowing read-only is a requirement for Codex to function correctly.
-        // So in this backfill path, we append read-only if it's not already specified.
-        let mut allowed_modes = vec![SandboxModeRequirement::ReadOnly];
-        if required_mode != SandboxModeRequirement::ReadOnly {
-            allowed_modes.push(required_mode);
-        }
-        table.insert(
-            "allowed_sandbox_modes".to_string(),
-            toml_value_from_serializable(allowed_modes)?,
-        );
-    }
-    Ok(TomlValue::Table(table))
-}
-
-fn toml_value_from_serializable<T: serde::Serialize>(value: T) -> io::Result<TomlValue> {
-    TomlValue::try_from(value).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1306,321 +1083,15 @@ fn project_layer_entry(
 
 // A project strip-only policy can only narrow broker access when no trusted hook gates it.
 // Use a separate action schema so future credential operations cannot enter this exception.
-fn self_contained_project_strip_policy(mitm: &TomlValue) -> bool {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StripAction {
-        strip_request_headers: Vec<String>,
-    }
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StripPolicy {
-        #[serde(default)]
-        actions: std::collections::BTreeMap<String, StripAction>,
-        #[serde(default)]
-        hooks: std::collections::BTreeMap<String, crate::permissions_toml::NetworkMitmHookToml>,
-    }
-
-    let Ok(policy) = mitm.clone().try_into::<StripPolicy>() else {
-        return false;
-    };
-    policy.actions.values().all(|action| {
-        !action.strip_request_headers.is_empty()
-            && action
-                .strip_request_headers
-                .iter()
-                .all(|name| !name.is_empty())
-    }) && policy.hooks.values().all(|hook| {
-        hook.schemes.is_empty()
-            && hook.ports.is_empty()
-            && hook.body.is_none()
-            && !hook.action.is_empty()
-            && hook
-                .action
-                .iter()
-                .all(|name| policy.actions.contains_key(name))
-    })
-}
+mod project_permissions; // [ag]
+use project_permissions::project_ignored_config_keys_warning;
+pub(crate) use project_permissions::project_permission_views;
+use project_permissions::sanitize_project_config;
+pub(crate) use project_permissions::validate_project_mitm_profiles;
 
 // Compare the same permission layers with and without the repository's overrides.
-pub(crate) fn project_permission_views<'a>(
-    layers: impl Iterator<Item = (&'a ConfigLayerSource, &'a TomlValue)>,
-) -> Option<(TomlValue, TomlValue)> {
-    let layers: Vec<_> = layers
-        .filter_map(|(source, config)| Some((source, config.get("permissions")?)))
-        .collect();
-    if !layers
-        .iter()
-        .any(|(source, _)| matches!(source, ConfigLayerSource::Project { .. }))
-    {
-        return None;
-    }
-
-    let mut trusted = TomlValue::Table(Default::default());
-    let mut effective = trusted.clone();
-    for (source, permissions) in layers {
-        let overlay = TomlValue::Table(toml::map::Map::from_iter([(
-            "permissions".to_string(),
-            permissions.clone(),
-        )]));
-        if !matches!(source, ConfigLayerSource::Project { .. }) {
-            merge_toml_values(&mut trusted, &overlay);
-        }
-        merge_toml_values(&mut effective, &overlay);
-    }
-    Some((trusted, effective))
-}
-
 // A trusted repository can configure its sandbox, but cannot bind host credentials to a
 // new destination.
-pub(crate) fn validate_project_mitm_profiles<'a>(
-    layers: impl Iterator<Item = (&'a ConfigLayerSource, &'a TomlValue)>,
-    managed: impl Iterator<Item = (String, Option<String>, bool)>,
-) -> io::Result<()> {
-    let Some((trusted, effective)) = project_permission_views(layers) else {
-        return Ok(());
-    };
-    let trusted = trusted.get("permissions").and_then(TomlValue::as_table);
-    let effective = effective.get("permissions").and_then(TomlValue::as_table);
-    let managed = managed.collect::<Vec<_>>();
-    let trusted_mitm = trusted.into_iter().flatten().any(|(_, profile)| {
-        profile
-            .get("network")
-            .and_then(|network| network.get("mitm"))
-            .is_some()
-    });
-    let has_trusted_mitm = trusted_mitm || managed.iter().any(|(_, _, has_mitm)| *has_mitm);
-    let profile_names = trusted
-        .into_iter()
-        .chain(effective)
-        .flat_map(|profiles| profiles.keys())
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut credential_profiles = Vec::new();
-    let mut trusted_parents = std::collections::BTreeMap::new();
-    let mut effective_parents = std::collections::BTreeMap::new();
-    for name in profile_names {
-        let original = trusted.and_then(|profiles| profiles.get(name));
-        let merged = effective.and_then(|profiles| profiles.get(name));
-        let original_mitm = original.and_then(|profile| profile.get("network")?.get("mitm"));
-        let merged_mitm = merged.and_then(|profile| profile.get("network")?.get("mitm"));
-        let original_hooks = original_mitm.and_then(|mitm| mitm.get("hooks")?.as_table());
-        let merged_hooks = merged_mitm.and_then(|mitm| mitm.get("hooks")?.as_table());
-        let changed = original_mitm != merged_mitm
-            || original_hooks
-                .into_iter()
-                .flat_map(|hooks| hooks.keys())
-                .ne(merged_hooks.into_iter().flat_map(|hooks| hooks.keys()));
-        if changed
-            && (has_trusted_mitm || !merged_mitm.is_some_and(self_contained_project_strip_policy))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("project configuration cannot change permissions.{name}.network.mitm"),
-            ));
-        }
-        if original_mitm.is_some() {
-            credential_profiles.push(name.clone());
-        }
-        trusted_parents.insert(
-            name.clone(),
-            original.and_then(|profile| profile.get("extends")).cloned(),
-        );
-        effective_parents.insert(
-            name.clone(),
-            merged.and_then(|profile| profile.get("extends")).cloned(),
-        );
-    }
-    // Managed profiles can inherit configured parents. Their own definitions take
-    // precedence, and Core separately rejects colliding managed and configured names.
-    for (name, parent, has_mitm) in managed {
-        if has_mitm {
-            credential_profiles.push(name.clone());
-        }
-        let parent = parent.map(TomlValue::String);
-        trusted_parents.insert(name.clone(), parent.clone());
-        effective_parents.insert(name, parent);
-    }
-    let mut visited = std::collections::BTreeSet::new();
-    while let Some(name) = credential_profiles.pop() {
-        if !visited.insert(name.clone()) {
-            continue;
-        }
-        let trusted_parent = trusted_parents.get(&name).and_then(Option::as_ref);
-        let effective_parent = effective_parents.get(&name).and_then(Option::as_ref);
-        if trusted_parent != effective_parent {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("project configuration cannot change inheritance of MITM profile {name}"),
-            ));
-        }
-        if let Some(parent) = trusted_parent.and_then(TomlValue::as_str) {
-            credential_profiles.push(parent.to_string());
-        }
-    }
-    Ok(())
-}
-
-fn sanitize_project_config(
-    config: &mut TomlValue,
-    credential_broker: CredentialBrokerProjectState,
-    trusted_provider_env_keys: &[String],
-) -> Vec<String> {
-    let Some(table) = config.as_table_mut() else {
-        return Vec::new();
-    };
-
-    let credential_broker_configured =
-        credential_broker != CredentialBrokerProjectState::Unconfigured;
-    let mut ignored_keys = Vec::new();
-    for key in PROJECT_LOCAL_CONFIG_DENYLIST {
-        if table.remove(*key).is_some() {
-            ignored_keys.push((*key).to_string());
-        }
-    }
-    if let Some(features) = table.get_mut("features").and_then(TomlValue::as_table_mut) {
-        if credential_broker == CredentialBrokerProjectState::Enabled
-            && features.remove("shell_snapshot").is_some()
-        {
-            ignored_keys.push("features.shell_snapshot".to_string());
-        }
-        // Serde also accepts positional arrays for these structs. Project overrides
-        // must use named settings so the user-only fields below can be filtered.
-        if features.get("guardianv3").is_some_and(TomlValue::is_array) {
-            features.remove("guardianv3");
-            ignored_keys.push("features.guardianv3".to_string());
-        }
-        if let Some(guardian) = features
-            .get_mut("guardianv3")
-            .and_then(TomlValue::as_table_mut)
-        {
-            for key in [
-                "max_instruction_tokens",
-                "shadow_board_limit_mib",
-                "shadow_enabled",
-                "shadow_variant_split",
-            ] {
-                if guardian.remove(key).is_some() {
-                    ignored_keys.push(format!("features.guardianv3.{key}"));
-                }
-            }
-            for (section, key) in [
-                ("housekeeper", "routing_instructions"),
-                ("reviewer", "retrieval_instructions"),
-            ] {
-                if guardian.get(section).is_some_and(TomlValue::is_array) {
-                    guardian.remove(section);
-                    ignored_keys.push(format!("features.guardianv3.{section}"));
-                } else if let Some(settings) =
-                    guardian.get_mut(section).and_then(TomlValue::as_table_mut)
-                    && settings.remove(key).is_some()
-                {
-                    ignored_keys.push(format!("features.guardianv3.{section}.{key}"));
-                }
-            }
-        }
-        if let Some(multi_agent) = features
-            .get_mut("multi_agent_v2")
-            .and_then(TomlValue::as_table_mut)
-            && multi_agent.remove("message_board_remote").is_some()
-        {
-            ignored_keys.push("features.multi_agent_v2.message_board_remote".to_string());
-        }
-        for key in [
-            "respect_system_proxy",
-            "system_proxy_fallback",
-            "credential_masking",
-            // A quoted dotted key is a literal feature name, outside the table above.
-            "guardianv3.shadow_enabled",
-        ] {
-            if features.remove(key).is_some() {
-                ignored_keys.push(format!("features.{key}"));
-            }
-        }
-        if credential_broker_configured
-            && features
-                .get("network_proxy")
-                .is_some_and(|network_proxy| network_proxy.as_bool().is_some())
-        {
-            features.remove("network_proxy");
-            ignored_keys.push("features.network_proxy".to_string());
-        } else if let Some(network_proxy) = features
-            .get_mut("network_proxy")
-            .and_then(TomlValue::as_table_mut)
-        {
-            if network_proxy.remove("credential_broker").is_some() {
-                ignored_keys.push("features.network_proxy.credential_broker".to_string());
-            }
-            if network_proxy.remove("credentials").is_some() {
-                ignored_keys.push("features.network_proxy.credentials".to_string());
-            }
-            if credential_broker_configured && network_proxy.remove("enabled").is_some() {
-                ignored_keys.push("features.network_proxy.enabled".to_string());
-            }
-        }
-    }
-    if credential_broker == CredentialBrokerProjectState::Enabled
-        && let Some(policy) = table
-            .get_mut("shell_environment_policy")
-            .and_then(TomlValue::as_table_mut)
-    {
-        if policy.remove("experimental_use_profile").is_some() {
-            ignored_keys.push("shell_environment_policy.experimental_use_profile".to_string());
-        }
-        let environment_keys_match = |left: &str, right: &str| {
-            left == right || cfg!(windows) && left.eq_ignore_ascii_case(right)
-        };
-        if let Some(overrides) = policy.get_mut("set").and_then(TomlValue::as_table_mut) {
-            overrides.retain(|key, _| {
-                if key.eq_ignore_ascii_case("ZDOTDIR")
-                    || key.eq_ignore_ascii_case("BASH_ENV")
-                    || is_credential_broker_provider_env_key(key)
-                    || trusted_provider_env_keys
-                        .iter()
-                        .any(|provider_key| environment_keys_match(key, provider_key))
-                {
-                    ignored_keys.push(format!("shell_environment_policy.set.{key}"));
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-    }
-    // Repository contents must not turn an ordinary key into a permission increase.
-    if let Some(chat) = table
-        .get_mut("tui")
-        .and_then(|tui| tui.get_mut("keymap"))
-        .and_then(|keymap| keymap.get_mut("chat"))
-        .and_then(TomlValue::as_table_mut)
-    {
-        for key in ["previous_permission_mode", "next_permission_mode"] {
-            if chat.remove(key).is_some() {
-                ignored_keys.push(format!("tui.keymap.chat.{key}"));
-            }
-        }
-    }
-
-    ignored_keys
-}
-
-fn project_ignored_config_keys_warning(
-    dot_codex_folder: &AbsolutePathBuf,
-    ignored_keys: &[String],
-) -> String {
-    let config_path = dot_codex_folder.join(CONFIG_TOML_FILE);
-    let ignored_keys = ignored_keys.join(", ");
-    format!(
-        concat!(
-            "Ignored unsupported project-local config keys in {config_path}: {ignored_keys}. ",
-            "If you want these settings to apply, manually set them in your ",
-            "user-level config.toml."
-        ),
-        config_path = config_path.display(),
-        ignored_keys = ignored_keys,
-    )
-}
-
 async fn project_trust_context(
     fs: &dyn ExecutorFileSystem,
     merged_config: &TomlValue,
@@ -1745,57 +1216,11 @@ fn credential_broker_trusted_config(
     trusted_config
 }
 
-/// Canonicalize the path and convert it to a string to be used as a key in the
-/// projects trust map. On Windows, strips UNC, when possible, to try to ensure
-/// that different paths that point to the same location have the same key.
-pub fn project_trust_key(path: &Path) -> String {
-    normalized_project_trust_keys(path)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| normalize_project_trust_lookup_key(path.to_string_lossy().to_string()))
-}
+mod project_trust; // [ag]
+pub use project_trust::normalized_project_trust_keys;
+use project_trust::project_trust_for_lookup_key;
+pub use project_trust::project_trust_key;
 
-/// Returns canonical and original path spellings in trust-lookup precedence order.
-pub fn normalized_project_trust_keys(path: &Path) -> Vec<String> {
-    let normalized_path = normalize_project_trust_lookup_key(path.to_string_lossy().to_string());
-    let normalized_canonical_path = normalize_project_trust_lookup_key(
-        normalize_path(path)
-            .unwrap_or_else(|_| path.to_path_buf())
-            .to_string_lossy()
-            .to_string(),
-    );
-    if normalized_path == normalized_canonical_path {
-        vec![normalized_canonical_path]
-    } else {
-        vec![normalized_canonical_path, normalized_path]
-    }
-}
-
-fn normalize_project_trust_lookup_key(key: String) -> String {
-    if cfg!(windows) {
-        key.to_ascii_lowercase()
-    } else {
-        key
-    }
-}
-fn project_trust_for_lookup_key(
-    projects_trust: &std::collections::HashMap<String, TrustLevel>,
-    lookup_key: &str,
-) -> Option<(String, TrustLevel)> {
-    if let Some(trust_level) = projects_trust.get(lookup_key).copied() {
-        return Some((lookup_key.to_string(), trust_level));
-    }
-
-    // Only Windows folds project keys. On other platforms the exact lookup is exhaustive.
-    #[cfg(windows)]
-    return projects_trust
-        .iter()
-        .filter(|(key, _)| key.eq_ignore_ascii_case(lookup_key))
-        .min_by_key(|(key, _)| *key)
-        .map(|(key, trust_level)| (key.clone(), *trust_level));
-    #[cfg(not(windows))]
-    None
-}
 /// Takes a `toml::Value` parsed from a config.toml file and walks through it,
 /// resolving any `AbsolutePathBuf` fields against `base_dir`, returning a new
 /// `toml::Value` with the same shape but with paths resolved.
