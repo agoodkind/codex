@@ -1,6 +1,7 @@
 mod answered_question;
 pub use answered_question::AnsweredQuestion;
 mod annotated_content;
+mod fork; // [ag] Distinguish inherited work from new instructions.
 mod fragment;
 mod recap_prompt;
 mod side_conversation;
@@ -12,6 +13,7 @@ pub use annotated_content::replace_unavailable_message_images;
 pub use annotated_content::set_annotated_content;
 pub use annotated_content::to_annotated_content;
 pub use annotated_content::truncate_annotated_text;
+pub use fork::chat_fork_instruction;
 pub use fragment::AttributedFragment;
 pub use fragment::ContextualUserFragment;
 pub use fragment::RenderedFragment;

@@ -2292,6 +2292,11 @@ impl AppServerSession {
             started.session.daybreak_enabled = false;
         }
         started.session.fork_parent_title = fork_parent.and_then(|thread| thread.name);
+        // [ag] Only CLI forks use local launch settings.
+        if config_source == ForkConfigSource::Local {
+            self.instruct_chat_fork(thread_id, started.session.thread_id)
+                .await?;
+        }
         if self.dynamic_tool_mcp.is_some() || self.task_tools_available(thread_id) {
             started.task_tools_available = true;
             self.remember_task_tool_thread(started.session.thread_id);

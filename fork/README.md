@@ -395,6 +395,10 @@ A message starts a turn in an idle chat or adds context to an active turn. Codex
 
 Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” Codex gives new saved and temporary side chats the parent chat ID. The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
 
+## Fork a chat
+
+When `/fork`, `codex fork`, `codex exec fork`, or `/continue` creates a chat, Codex tells the model to resume inherited work only if the user asks in the new chat. The original chat may still be working on that task. Codex saves this instruction with the new chat without displaying it in the transcript. Cloud forks do not support this instruction.
+
 ## Continue a side chat in its own saved session
 
 1. Enter `/continue` in a side chat. To give the session a title, enter `/continue Release notes`.
@@ -968,6 +972,7 @@ Fork Rust tests:
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat sessions | `ag_session_command_matches_the_active_chat`, `ag_queued_side_chat_fork_with_title_shows_continue_hint`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
+| Fork instructions | `ag_regular_forks_instruct_only_the_new_chat`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `exec_fork_creates_distinct_threads_with_and_without_a_prompt` |
 | Terminal launch | `ag_terminal_launch_uses_the_source_and_keeps_paths_intact`, `ag_unknown_terminal_stays_in_place`, `ag_only_the_requested_session_confirms_startup`, `ag_failed_launcher_and_missing_confirmation_have_distinct_outcomes` |
 | Provider reasoning settings | `ag_model_settings_validate_reasoning_levels_and_default`, `ag_api_key_requests_omit_unknown_effort_and_send_explicit_none`, `ag_provider_picker_distinguishes_omitted_effort_from_none`, `ag_provider_picker_uses_catalog_default_over_previous_effort` |
 | [Live model changes](../codex-rs/provider-request/src/switching/tests.rs) | The tests cover saved reasoning effort, provider changes and when to restart a request. |

@@ -193,6 +193,74 @@ async fn check_side_chat_model(storage: SideChatStorage) -> Result<()> {
     Ok(())
 }
 
+fn assert_fork_instruction(request: &serde_json::Value, before: &str, after: &str) {
+    let items = request["input"].as_array().expect("model input");
+    let positions = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.to_string()
+                .contains("This chat is a fork of another conversation.")
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let [index] = positions.as_slice() else {
+        panic!("Expected one fork instruction, found {positions:?}");
+    };
+    assert_eq!(items[*index]["role"], "developer");
+    assert!(
+        items[..*index]
+            .iter()
+            .any(|item| item.to_string().contains(before))
+    );
+    assert!(
+        items[*index + 1..]
+            .iter()
+            .any(|item| item.to_string().contains(after))
+    );
+}
+
+#[test]
+fn ag_regular_forks_instruct_only_the_new_chat() -> Result<()> {
+    super::session_lifecycle_requests::run_embedded_tui_scenario(
+        "regular-chat-fork",
+        check_regular_chat_forks,
+    )
+}
+
+async fn check_regular_chat_forks() -> Result<()> {
+    let mut app = make_test_app().await;
+    let tui = crate::tui::test_support::make_test_tui()?;
+    let (mut server, model, parent) = saved_chat_parent(&mut app, &tui).await?;
+    for interactive in [true, false] {
+        let child = if interactive {
+            boxed_future!(server.fork_current_session(
+                &app.local_settings,
+                app.config.clone(),
+                None,
+                parent,
+                false,
+                None,
+            ))
+            .await?
+        } else {
+            boxed_future!(server.fork_thread(&app.local_settings, app.config.clone(), parent))
+                .await?
+        };
+        let request = ask(&mut server, &model, child.session.thread_id, "New question").await?;
+        assert_fork_instruction(&request.body_json(), "Main-only prompt", "New question");
+    }
+    let original = ask(&mut server, &model, parent, "Still working").await?;
+    assert!(
+        !original
+            .body_json()
+            .to_string()
+            .contains("This chat is a fork")
+    );
+    server.shutdown().await?;
+    Ok(())
+}
+
 #[test]
 fn ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab() -> Result<()> {
     super::session_lifecycle_requests::run_embedded_tui_scenario("side-chat-fork", async || {
@@ -381,6 +449,10 @@ async fn check_side_chat_fork(storage: SideChatStorage, named: bool) -> Result<(
         .find(|body| String::from_utf8_lossy(body).contains("Continue independently"))
         .expect("model request from the resumed session");
     let request = serde_json::from_slice::<serde_json::Value>(resumed)?;
+    assert_fork_instruction(&request, "Follow-up answer", "Continue independently");
+    for previous in requests.iter().take_while(|body| *body != resumed) {
+        assert!(!String::from_utf8_lossy(previous).contains("This chat is a fork"));
+    }
     let input = request["input"].to_string();
     for message in [
         "Parent question",
