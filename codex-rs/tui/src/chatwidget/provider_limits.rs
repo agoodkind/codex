@@ -36,19 +36,17 @@ impl ChatWidget {
     fn provider_weekly_window(&self) -> Option<&RateLimitWindowDisplay> {
         let snapshot = self
             .rate_limit_snapshots_by_limit_id
-            .get(self.quota_provider_id())
-            .filter(|snapshot| snapshot.provider_windows)?;
-        snapshot
-            .primary
-            .iter()
-            .chain(&snapshot.secondary)
-            .find(|window| {
+            .get(self.quota_provider_id())?;
+        providers::weekly_window(
+            snapshot.provider_windows,
+            snapshot.primary.as_ref(),
+            snapshot.secondary.as_ref(),
+            |window| {
                 window
                     .window_minutes
                     .and_then(rate_limits::get_limits_duration)
-                    .as_deref()
-                    == Some("weekly")
-            })
+            },
+        )
     }
 
     pub(super) fn provider_status_line(&self, requests: bool) -> Option<String> {

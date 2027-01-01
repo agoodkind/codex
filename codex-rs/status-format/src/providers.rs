@@ -268,3 +268,19 @@ pub fn refresh_failure(openai: bool, chatgpt_account: bool) -> RefreshFailure {
         RefreshFailure::Failed
     }
 }
+
+/// A provider may report its weekly limit in either window.
+pub fn weekly_window<Window>(
+    provider_windows: bool,
+    primary: Option<Window>,
+    secondary: Option<Window>,
+    duration: impl Fn(&Window) -> Option<String>,
+) -> Option<Window> {
+    if !provider_windows {
+        return None;
+    }
+    primary
+        .into_iter()
+        .chain(secondary)
+        .find(|window| duration(window).as_deref() == Some("weekly"))
+}

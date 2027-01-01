@@ -57,3 +57,21 @@ async fn ag_offline_chat_restores_drafts_and_dispatches_messages_in_order() -> i
     assert!(!path.try_exists()?);
     Ok(())
 }
+
+#[tokio::test]
+async fn ag_offline_queue_excludes_the_active_composer_and_turn() {
+    let (mut chat, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.show_workspace_status(WorkspaceStatus::Waiting);
+    chat.submit_user_message(UserMessage::from("queued"));
+    chat.apply_external_edit("draft".into());
+    let mut state = chat.capture_thread_input_state().unwrap();
+    assert!(state.composer.is_some());
+    state.user_turn_pending_start = true;
+    state.safety_buffering_prompt = Some(UserMessage::from("pending"));
+    let saved = persistence::queue(state);
+    assert_eq!(saved.queued_user_messages[0].text, "queued");
+    assert!(saved.composer.is_none());
+    assert!(!saved.user_turn_pending_start);
+    assert!(saved.safety_buffering_prompt.is_none());
+}

@@ -78,6 +78,9 @@ impl RequestStatus {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod releases; // [ag] Compare installed and assigned releases.
+
 impl AppEventSender {
     pub(crate) fn header_update_status(&self, thread: ThreadKey) -> HeaderUpdateStatus {
         HeaderUpdateStatus {
@@ -143,20 +146,19 @@ impl AppEventSender {
         let packages = installed
             .iter()
             .flat_map(|(current, next)| std::iter::once(current).chain(next));
-        self.request_status
+        let assignments = self
+            .request_status
             .threads
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|(key, _)| key.backend_id == owner)
-            .map(|(_, server)| &server.version)
-            .chain(packages)
-            .filter_map(|server| {
-                let version = codex_app_server_daemon::fork_release::fork_version(server)?;
-                Some((version, server))
-            })
-            .max()
-            .map(|(_, version)| version.clone())
+            .unwrap_or_else(PoisonError::into_inner);
+        releases::newest(
+            owner,
+            assignments
+                .iter()
+                .map(|(key, server)| (key.backend_id, server.version.as_str())),
+            packages.map(String::as_str),
+        )
+        .map(str::to_owned)
     }
 
     pub(crate) fn any_daemon_updating(&self) -> bool {

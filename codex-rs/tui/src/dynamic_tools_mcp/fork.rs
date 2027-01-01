@@ -36,24 +36,16 @@ pub(crate) async fn probe_daemon_chat_tools(handle: &AppServerRequestHandle) -> 
         return false;
     };
     response.data.iter().any(|server| {
-        server.name == crate::dynamic_tools::DAEMON_NAMESPACE
-            && server.environment_id.is_none()
-            && server.tools.contains_key("read_thread")
+        codex_mcp_routing::chat::provides_chat_tools(
+            &server.name,
+            crate::dynamic_tools::DAEMON_NAMESPACE,
+            server.environment_id.as_deref(),
+            |tool| server.tools.contains_key(tool),
+        )
     })
 }
 
-// [ag] Omit the nine local chat tools from `codex_tui` when the daemon provides `codex_threads`,
-// while keeping `read_thread` when Cloud task routing is active.
-pub(super) fn should_include_chat_tool(
-    tool_name: &str,
-    daemon_chat_tools: bool,
-    cloud_task_routing: bool,
-) -> bool {
-    if !daemon_chat_tools {
-        return true;
-    }
-    tool_name == "read_thread" && cloud_task_routing
-}
+pub(super) use codex_mcp_routing::chat::should_include_chat_tool;
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 static LAUNCHER: std::sync::OnceLock<Callers> = std::sync::OnceLock::new();
@@ -73,7 +65,9 @@ pub(crate) fn restore_callers(saved: HashMap<String, ThreadId>) -> anyhow::Resul
 pub(super) fn callers() -> Callers {
     let callers = Callers::default();
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    if crate::cli_restart::enabled() && LAUNCHER.set(callers.clone()).is_ok() {
+    if codex_mcp_routing::chat::claim_launcher(crate::cli_restart::enabled(), || {
+        LAUNCHER.set(callers.clone()).is_ok()
+    }) {
         let saved = RESTORED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

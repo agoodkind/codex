@@ -1,12 +1,11 @@
 //! [ag] Apply both members of a pair only after checking both catalogs.
 use super::*;
 use codex_config::config_toml::delegation::Pair;
-use codex_config::config_toml::delegation::Selection;
 use codex_config::config_toml::delegation::Target;
 use codex_protocol::config_types::ModeKind;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_settings::subagent::Action;
 use codex_settings::subagent::Draft;
+use codex_settings::subagent::Edit;
 use codex_settings::subagent::Launch;
 use codex_settings::subagent::{self as ui};
 use color_eyre::eyre::Result;
@@ -83,8 +82,7 @@ impl App {
                 return Ok(());
             }
             Action::SetAccess(access) => {
-                self.save_delegation(server, "access", serde_json::to_value(access)?)
-                    .await?;
+                self.save_delegation(server, Edit::Access(access)).await?;
                 self.chat_widget.refresh_delegation_access();
                 self.open_delegation();
                 return Ok(());
@@ -143,66 +141,24 @@ impl App {
             }
             Action::Models(draft, main, provider) => {
                 let models = server.list_provider_models(provider.clone()).await?;
-                let items = models
-                    .into_iter()
-                    .filter(|m| {
-                        m.show_in_picker
-                            && m.multi_agent_version != Some(MultiAgentVersion::Disabled)
-                    })
-                    .map(|model| {
-                        let mut draft = draft.clone();
-                        let target = Target {
-                            provider: provider.clone(),
-                            model: model.model,
-                        };
-                        if main {
-                            draft.coordinator = target;
-                        } else {
-                            draft.subagent = Some(target);
-                        }
-                        ui::item(model.display_name, Action::Edit(draft))
-                    })
-                    .collect::<Vec<_>>();
-                ensure!(
-                    !items.is_empty(),
-                    "This account does not offer models for Delegation."
-                );
-                let mut menu = ui::menu("Choose model", items);
-                menu.is_searchable = true;
-                menu
+                ui::models(draft, main, provider, models)?
             }
             Action::Save(draft) => {
-                let pair = Pair {
-                    coordinator: draft.coordinator,
-                    subagent: draft
-                        .subagent
-                        .ok_or_else(|| eyre!("Choose a subagent model."))?,
-                };
-                let mut pairs = config.pairs.clone();
-                if let Some(index) = draft.index {
-                    *pairs
-                        .get_mut(index)
-                        .ok_or_else(|| eyre!("Reopen the pair list."))? = pair.clone();
-                } else {
-                    pairs.push(pair.clone());
-                }
-                self.save_delegation(server, "pairs", serde_json::to_value(pairs)?)
-                    .await?;
-                if let Some(mode) = draft.enter {
+                let enter = draft.enter;
+                let (edit, pair) = draft.save(config)?;
+                self.save_delegation(server, edit).await?;
+                if let Some(mode) = enter {
                     return self.try_pair(server, mode, pair).await;
                 }
                 return self.show_pairs(server, None, None).await;
             }
             Action::Move(index, _) | Action::Delete(index) => {
-                let mut pairs = config.pairs.clone();
-                ensure!(index < pairs.len(), "Reopen the pair list.");
-                if let Action::Move(_, to) = action {
-                    ensure!(to < pairs.len(), "Reopen the pair list.");
-                    pairs.swap(index, to);
+                let to = if let Action::Move(_, to) = action {
+                    Some(to)
                 } else {
-                    pairs.remove(index);
-                }
-                self.save_delegation(server, "pairs", serde_json::to_value(pairs)?)
+                    None
+                };
+                self.save_delegation(server, Edit::reorder(config, index, to)?)
                     .await?;
                 return self.show_pairs(server, None, None).await;
             }
@@ -214,25 +170,15 @@ impl App {
     pub(super) async fn save_delegation(
         &mut self,
         server: &mut AppServerSession,
-        key: &str,
-        value: serde_json::Value,
+        change: Edit,
     ) -> Result<()> {
-        let path = format!("delegation.{key}");
-        let edit = if value.is_null() {
-            config_update::clear_config_value(path)
-        } else {
-            config_update::replace_config_value(path, value.clone())
-        };
+        let (path, value) = change.setting()?;
+        let edit = config_update::replace_config_value(path, value);
         let reply = config_update::write_config_batch(server.request_handle(), vec![edit]).await?;
         if let Some(metadata) = reply.overridden_metadata {
             return Err(eyre!(metadata.message));
         }
-        let settings = &mut self.local_settings.delegation;
-        match key {
-            "pairs" => settings.pairs = serde_json::from_value(value)?,
-            "access" => settings.access = serde_json::from_value(value)?,
-            _ => return Err(eyre!("Unknown Delegation setting.")),
-        }
+        change.apply(&mut self.local_settings.delegation);
         self.reload_fork_preferences(server, Page::Subagent, None)
             .await
     }
@@ -302,36 +248,26 @@ impl App {
                 let models = server
                     .list_provider_models(target.provider.clone())
                     .await
-                    .map_err(|_| eyre!("Cannot list models for {}. Check the account or choose another pair.", target.provider))?;
-                let preset = models
-                    .iter()
-                    .find(|p| {
-                        p.model == target.model
-                            && p.show_in_picker
-                            && p.multi_agent_version != Some(MultiAgentVersion::Disabled)
-                    })
-                    .ok_or_else(|| {
-                        eyre!("{} is unavailable. Edit this pair.", ui::label(target))
+                    .map_err(|_| {
+                        eyre!(
+                            "Cannot list models for {}. Check the account or choose another pair.",
+                            target.provider
+                        )
                     })?;
-                effort = Some(preset.default_reasoning_effort.clone());
+                effort = Some(ui::validate_target(target, &models)?);
                 catalog
                     .catalogs
                     .insert(Some(target.provider.clone()), models, None);
             }
-            let mut selection = Selection {
-                pair: pair.clone(),
-                previous: self.current_target(),
-                effort: self
-                    .chat_widget
+            let selection = ui::select_pair(
+                pair.clone(),
+                self.current_target(),
+                self.chat_widget
                     .effective_collaboration_mode()
                     .reasoning_effort(),
-            };
-            if self.chat_widget.active_mode_kind().is_delegation()
-                && let Some(old) = &previous
-            {
-                selection.previous = old.previous.clone();
-                selection.effort = old.effort.clone();
-            }
+                self.chat_widget.active_mode_kind(),
+                previous.as_ref(),
+            );
             (pair.coordinator, effort, Some(selection))
         } else {
             let Some(old) = &previous else {

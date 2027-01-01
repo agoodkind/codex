@@ -1,5 +1,6 @@
 //! [ag] Select desktop tool hosts and decide when MCP clients need new launch settings.
 
+pub mod chat;
 pub mod desktop;
 pub mod preferences;
 #[cfg(test)]

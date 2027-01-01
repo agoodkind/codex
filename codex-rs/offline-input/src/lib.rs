@@ -119,3 +119,37 @@ impl SaveState {
 pub fn should_write(ready: bool, store_open: bool, became_ready: bool) -> bool {
     !ready || store_open || became_ready
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Persistence {
+    Unchanged,
+    Clear,
+    Save,
+}
+
+#[derive(Default)]
+pub struct Contents {
+    pub queued: bool,
+    pub text: bool,
+    pub local_images: bool,
+    pub remote_images: bool,
+    pub pending_pastes: bool,
+}
+
+impl Contents {
+    pub fn persistence(&self, dirty: bool, same_draft: bool) -> Persistence {
+        if !dirty && same_draft {
+            return Persistence::Unchanged;
+        }
+        if self.queued
+            || self.text
+            || self.local_images
+            || self.remote_images
+            || self.pending_pastes
+        {
+            Persistence::Save
+        } else {
+            Persistence::Clear
+        }
+    }
+}

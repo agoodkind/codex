@@ -115,11 +115,12 @@ impl ChatWidget {
     }
 
     fn select_thread_catalog(&mut self) {
-        if self.thread_params_mode == crate::ThreadParamsMode::Cloud
-            || self.model_catalog.provider().is_none()
-            || (self.model_catalog.provider() == Some(self.config.model_provider_id.as_str())
-                && self.model_catalog.snapshot_is_current())
-        {
+        if !codex_settings::provider::select_catalog(
+            self.thread_params_mode == crate::ThreadParamsMode::Cloud,
+            self.model_catalog.provider(),
+            &self.config.model_provider_id,
+            || self.model_catalog.snapshot_is_current(),
+        ) {
             return;
         }
         self.dismiss_stale_model_picker();

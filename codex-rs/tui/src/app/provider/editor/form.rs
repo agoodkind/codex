@@ -13,6 +13,7 @@ use codex_app_server_protocol::ProviderSettings;
 use codex_app_server_protocol::ProviderSettingsPatch;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
+use codex_settings::provider as policy;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -105,33 +106,16 @@ impl Draft {
                 });
             }
         }
-        if let Some(key) = self.changes.get(&Field::Variable)
-            && !key.is_empty()
-        {
+        if let Some(key) = self.changes.get(&Field::Variable) {
             let original_url = self.provider.as_ref().and_then(|p| p.base_url.as_deref());
-            if self.value(Field::Url, original_url).trim().is_empty() {
-                return Err("Enter a base URL to use this API key variable.");
-            }
-            if !(key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
-            {
-                return Err("Enter an environment variable name such as TEAM_API_KEY.");
-            }
+            policy::validate_variable(key, self.value(Field::Url, original_url))?;
         }
-        let changed = |field| {
-            self.changes
-                .get(&field)
-                .map(|s| (!s.is_empty()).then(|| s.clone()))
-        };
+        let changed = |field| policy::optional_field(self.changes.get(&field));
         let provider = self.provider.as_ref();
         let settings = match provider.map(|p| &p.settings) {
             None | Some(ProviderSettings::CustomGateway { .. }) => {
-                let discover_models = match self.changes.get(&Field::Discover).map(String::as_str) {
-                    Some("On") => Some(true),
-                    Some("Off") => Some(false),
-                    Some(_) => return Err("Select On or Off for model discovery."),
-                    None => None,
-                };
+                let discover_models =
+                    policy::discovery(self.changes.get(&Field::Discover).map(String::as_str))?;
                 ProviderSettingsPatch::CustomGateway(CustomGatewaySettingsParams {
                     provider_id: provider.map(|p| p.id.clone()),
                     new_id: self.changes.get(&Field::Id).cloned(),
@@ -141,14 +125,7 @@ impl Draft {
                     discover_models,
                     base_url: changed(Field::Url),
                     env_key: changed(Field::Variable),
-                    models: self.changes.get(&Field::Models).map(|value| {
-                        value
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|id| !id.is_empty())
-                            .map(str::to_owned)
-                            .collect()
-                    }),
+                    models: policy::model_ids(self.changes.get(&Field::Models).map(String::as_str)),
                 })
             }
             Some(ProviderSettings::Bedrock { .. }) => {

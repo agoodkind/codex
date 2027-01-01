@@ -122,3 +122,17 @@ fn ag_only_manual_reminders_reset_temporary_grants() {
     );
     assert_eq!(AccessChoice::Proceed.decide(false), Decision::CheckAccess);
 }
+
+#[test]
+fn ag_startup_requires_explicit_consent_for_keychain_access() {
+    for (input, expected) in [
+        ("1\n", AccessChoice::Proceed),
+        ("2\n", AccessChoice::Later),
+        ("3\n", AccessChoice::Never),
+        ("\n", AccessChoice::Later),
+        ("", AccessChoice::Later),
+        ("invalid\n", AccessChoice::Later),
+    ] {
+        assert_eq!(AccessChoice::from_prompt(input), expected);
+    }
+}

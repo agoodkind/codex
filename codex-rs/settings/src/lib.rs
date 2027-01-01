@@ -9,6 +9,7 @@ use pages::percent_label;
 use pages::question_label;
 use pages::status_label;
 pub mod picker;
+pub mod provider;
 pub mod subagent;
 #[cfg(test)]
 mod tests;

@@ -1,8 +1,10 @@
-use codex_terminal_detection::Multiplexer;
+mod target; // [ag] Select a launch target before building a process command.
 use codex_terminal_detection::TerminalInfo;
+#[cfg(target_os = "macos")]
 use codex_terminal_detection::TerminalName;
 use std::ffi::OsString;
 use std::path::Path;
+use target::Target;
 use tokio::process::Command;
 
 pub(super) struct Launch {
@@ -18,11 +20,6 @@ pub(super) fn plan(
     id: &str,
     embedded: bool,
 ) -> Result<Option<Launch>, String> {
-    let required = |key| {
-        env(key)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("Missing {key}"))
-    };
     let mut args = Vec::<OsString>::new();
     if cfg!(unix)
         && let Some(home) = env("CODEX_HOME")
@@ -39,90 +36,59 @@ pub(super) fn plan(
     args.push(cwd.into());
     args.push(id.into());
 
-    let (mut command, label) = match terminal.multiplexer {
-        Some(Multiplexer::Tmux { .. }) => {
+    let Some(target) = target::select(terminal.name, terminal.multiplexer, &env, &args)? else {
+        return Ok(None);
+    };
+    let (mut command, label) = match target {
+        Target::Tmux(session) => {
             let mut cmd = Command::new("tmux");
-            // TMUX ends with the server PID and numeric session ID.
-            let tmux = required("TMUX")?;
-            let session = tmux
-                .rsplit_once(',')
-                .and_then(|(_, id)| id.parse::<u64>().ok())
-                .ok_or("Cannot identify the tmux session")?;
             cmd.args(["new-window", "-t", &format!("${session}:"), "-c"])
                 .arg(cwd);
             (cmd, "tmux")
         }
-        Some(Multiplexer::Zellij { .. }) => {
+        Target::Zellij(session) => {
             let mut cmd = Command::new("zellij");
+            cmd.args(["--session", &session, "action", "new-tab", "--cwd"])
+                .arg(cwd)
+                .arg("--");
+            (cmd, "Zellij")
+        }
+        Target::Rex(block) => {
+            let mut cmd = Command::new("rex");
+            cmd.args(["run", "-s", &block, "--shell=none", "-c"])
+                .arg(cwd)
+                .arg("--");
+            (cmd, "Rex")
+        }
+        Target::WezTerm(pane) => {
+            let mut cmd = Command::new("wezterm");
+            cmd.args(["cli", "spawn", "--pane-id", &pane, "--cwd"])
+                .arg(cwd)
+                .arg("--");
+            (cmd, "WezTerm")
+        }
+        Target::Kitty(id) => {
+            let mut cmd = Command::new("kitten");
             cmd.args([
-                "--session",
-                &required("ZELLIJ_SESSION_NAME")?,
-                "action",
-                "new-tab",
+                "@",
+                "launch",
+                "--type=tab",
+                "--match",
+                &format!("window_id:{id}"),
                 "--cwd",
             ])
             .arg(cwd)
             .arg("--");
-            (cmd, "Zellij")
+            (cmd, "kitty")
         }
-        None => {
-            if env("SSH_CONNECTION").is_some() || env("SSH_TTY").is_some() {
-                return Ok(None);
-            }
-            match terminal.name {
-                TerminalName::Rex => {
-                    let mut cmd = Command::new("rex");
-                    cmd.args(["run", "-s", &required("REX_BLOCK")?, "--shell=none", "-c"])
-                        .arg(cwd)
-                        .arg("--");
-                    (cmd, "Rex")
-                }
-                TerminalName::WezTerm => {
-                    let mut cmd = Command::new("wezterm");
-                    cmd.args([
-                        "cli",
-                        "spawn",
-                        "--pane-id",
-                        &required("WEZTERM_PANE")?,
-                        "--cwd",
-                    ])
-                    .arg(cwd)
-                    .arg("--");
-                    (cmd, "WezTerm")
-                }
-                TerminalName::Kitty => {
-                    let id = required("KITTY_WINDOW_ID")?
-                        .parse::<u64>()
-                        .map_err(|_| "Invalid kitty window ID")?;
-                    let mut cmd = Command::new("kitten");
-                    cmd.args([
-                        "@",
-                        "launch",
-                        "--type=tab",
-                        "--match",
-                        &format!("window_id:{id}"),
-                        "--cwd",
-                    ])
-                    .arg(cwd)
-                    .arg("--");
-                    (cmd, "kitty")
-                }
-                TerminalName::WindowsTerminal if cfg!(windows) => {
-                    // wt -w 0 targets the last active window, which can change while a reply runs.
-                    if args.iter().any(|arg| arg.to_string_lossy().contains(';')) {
-                        return Ok(None);
-                    }
-                    let mut cmd = Command::new("wt.exe");
-                    cmd.args(["-w", "new", "new-tab", "-d"]).arg(cwd);
-                    (cmd, "Windows Terminal")
-                }
-                #[cfg(target_os = "macos")]
-                TerminalName::Ghostty | TerminalName::AppleTerminal | TerminalName::Iterm2 => {
-                    return apple(terminal.name, env, &args).map(Some);
-                }
-                _ => return Ok(None),
-            }
+        Target::WindowsTerminal => {
+            // wt -w 0 targets the last active window, which can change while a reply runs.
+            let mut cmd = Command::new("wt.exe");
+            cmd.args(["-w", "new", "new-tab", "-d"]).arg(cwd);
+            (cmd, "Windows Terminal")
         }
+        #[cfg(target_os = "macos")]
+        Target::Apple(name) => return apple(name, env, &args).map(Some),
     };
     command.args(args);
     Ok(Some(Launch { command, label }))

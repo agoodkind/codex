@@ -46,11 +46,7 @@ fn choose(mut input: impl BufRead, mut output: impl Write) -> io::Result<AccessC
     output.flush()?;
     let mut line = String::new();
     input.read_line(&mut line)?;
-    match line.trim() {
-        "1" => Ok(AccessChoice::Proceed),
-        "3" => Ok(AccessChoice::Never),
-        _ => Ok(AccessChoice::Later),
-    }
+    Ok(AccessChoice::from_prompt(&line))
 }
 
 pub(crate) async fn offer_at_startup(home: &Path, mode: OAuthCredentialsStoreMode) {
@@ -151,21 +147,6 @@ mod tests {
             )?
             .expect("manual choice")
         );
-        Ok(())
-    }
-
-    #[test]
-    fn ag_startup_requires_explicit_consent_for_keychain_access() -> io::Result<()> {
-        for (input, expected) in [
-            ("1\n", AccessChoice::Proceed),
-            ("2\n", AccessChoice::Later),
-            ("3\n", AccessChoice::Never),
-            ("\n", AccessChoice::Later),
-            ("", AccessChoice::Later),
-            ("invalid\n", AccessChoice::Later),
-        ] {
-            assert_eq!(choose(input.as_bytes(), io::sink())?, expected);
-        }
         Ok(())
     }
 }

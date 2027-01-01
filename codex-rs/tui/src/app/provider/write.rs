@@ -60,15 +60,20 @@ impl Write {
             return None;
         };
         let provider = settings.0.provider.as_ref()?;
-        if let ProviderSettingsPatch::CustomGateway(patch) = &settings.1.settings
-            && patch.base_url.is_none()
-            && patch.env_key.is_none()
-            && let Some(name) = &patch.name
-            && is_display_rename(&provider.name, name)
-        {
-            return None;
-        }
-        Some(&provider.id)
+        let gateway = match &settings.1.settings {
+            ProviderSettingsPatch::CustomGateway(patch) => {
+                Some(codex_settings::provider::GatewayEdit {
+                    endpoint_changed: patch.base_url.is_some(),
+                    key_changed: patch.env_key.is_some(),
+                    display_rename: patch
+                        .name
+                        .as_ref()
+                        .is_some_and(|name| is_display_rename(&provider.name, name)),
+                })
+            }
+            _ => None,
+        };
+        codex_settings::provider::affected_catalog(&provider.id, gateway)
     }
 
     pub(super) fn start(self, app: &mut App, server: &AppServerSession) {

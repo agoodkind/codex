@@ -428,7 +428,7 @@ impl ModelCatalog {
 
     // An unscoped list can belong to the edited provider if provider discovery timed out.
     pub(crate) fn affected_by_provider_edit(&self, id: &str) -> bool {
-        self.provider().is_none_or(|provider| provider == id)
+        codex_settings::provider::includes_catalog(id, self.provider())
     }
 
     pub(crate) fn clear_provider_models(&self, id: &str) {

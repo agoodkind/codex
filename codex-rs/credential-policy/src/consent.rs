@@ -32,6 +32,14 @@ pub enum Decision {
 }
 
 impl AccessChoice {
+    pub fn from_prompt(line: &str) -> Self {
+        match line.trim() {
+            "1" => Self::Proceed,
+            "3" => Self::Never,
+            _ => Self::Later,
+        }
+    }
+
     pub fn decide(self, manual: bool) -> Decision {
         match self {
             Self::Proceed => Decision::CheckAccess,
