@@ -140,24 +140,43 @@ fn ag_declined_update_recovery_records_update_interruption_notice() {
         upgrade: None,
         ..update_turn.clone()
     };
-    assert!(should_record_declined_interruption(
-        &RecoveryOutcome::Ineligible,
-        &update_turn
-    ));
-    assert!(should_record_declined_interruption(
-        &RecoveryOutcome::PermanentFailure,
-        &update_turn
-    ));
-    assert!(!should_record_declined_interruption(
-        &RecoveryOutcome::UserInterrupted,
-        &update_turn
-    ));
-    assert!(!should_record_declined_interruption(
-        &RecoveryOutcome::Completed,
-        &update_turn
-    ));
-    assert!(!should_record_declined_interruption(
-        &RecoveryOutcome::Ineligible,
-        &plain_turn
-    ));
+    for (outcome, status, record_interruption) in [
+        (
+            RecoveryOutcome::Ineligible,
+            ContinuationStatus::Skipped,
+            true,
+        ),
+        (
+            RecoveryOutcome::PermanentFailure,
+            ContinuationStatus::Failed,
+            true,
+        ),
+        (
+            RecoveryOutcome::RetryableFailure,
+            ContinuationStatus::Failed,
+            false,
+        ),
+        (
+            RecoveryOutcome::UserInterrupted,
+            ContinuationStatus::Skipped,
+            false,
+        ),
+        (
+            RecoveryOutcome::Completed,
+            ContinuationStatus::Skipped,
+            false,
+        ),
+        (
+            RecoveryOutcome::Started {
+                turn_id: "next".into(),
+            },
+            ContinuationStatus::Started { turn_id: "next" },
+            false,
+        ),
+    ] {
+        let report = continuation_report(&outcome, &update_turn);
+        assert_eq!(report.status, status);
+        assert_eq!(report.record_interruption, record_interruption);
+        assert!(!continuation_report(&outcome, &plain_turn).record_interruption);
+    }
 }
