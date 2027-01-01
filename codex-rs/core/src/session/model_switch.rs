@@ -16,6 +16,7 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_provider_request::switching;
+use codex_provider_request::switching::RequestChanges;
 use codex_provider_request::switching::Sampling;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -123,17 +124,6 @@ impl Session {
         let mut next = ResolvedStepSettings::new(Arc::new(selected), model_info, &self.features);
         next.mode_revision = current.mode_revision;
         next.mcp_approvals_reviewer_override = current.mcp_approvals_reviewer_override;
-        let restart = sampling(&next)
-            .requires_restart(
-                &sampling(current),
-                model_changed,
-                updates
-                    .step_settings
-                    .service_tier
-                    .as_ref()
-                    .is_some_and(Option::is_some),
-            )
-            .map_err(invalid)?;
         let mut context_config = (*turn.config).clone();
         // A pair change can replace only the subagent model.
         if turn.session_source.parent_thread_id().is_none() {
@@ -143,10 +133,22 @@ impl Session {
                 .pair_key()
                 .and_then(|key| config.delegation.subagent(key));
         }
-        let restart = restart
-            || context_config.subagent_model != turn.config.subagent_model
-            || next.selected_collaboration_mode().mode
-                != current.selected_collaboration_mode().mode;
+        let restart = sampling(&next)
+            .requires_restart(
+                &sampling(current),
+                RequestChanges {
+                    model: model_changed,
+                    mode: next.selected_collaboration_mode().mode
+                        != current.selected_collaboration_mode().mode,
+                    subagent: context_config.subagent_model != turn.config.subagent_model,
+                    requested_tier: updates
+                        .step_settings
+                        .service_tier
+                        .as_ref()
+                        .is_some_and(Option::is_some),
+                },
+            )
+            .map_err(invalid)?;
         context_config
             .model_provider_id
             .clone_from(&config.model_provider_id);

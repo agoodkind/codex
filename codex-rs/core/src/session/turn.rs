@@ -143,6 +143,8 @@ use codex_tools::DiscoverableTool;
 use codex_tools::ToolName;
 use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
 use codex_turn_stream::Completion;
+use codex_turn_stream::step::StepInput;
+use codex_turn_stream::step::StepSelection;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
@@ -257,23 +259,6 @@ async fn admit_guardian_input(
     let world_state = sess.record_step_context(step, /*with_input*/ false).await?;
     Box::pin(input.finalize(sess, step, HistoryTruncation::Allow)).await?;
     Ok(Some(world_state))
-}
-
-/// When a prepared step can replace the one used by Interrupt hooks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum StepSelection {
-    Immediate,
-    AfterInputHooks,
-    AfterSteerCheck,
-}
-
-impl StepSelection {
-    fn is_speculative(self) -> bool {
-        match self {
-            Self::Immediate => false,
-            Self::AfterInputHooks | Self::AfterSteerCheck => true,
-        }
-    }
 }
 
 /// Takes initial turn input and runs a loop where, at each sampling request,
@@ -691,29 +676,19 @@ pub(crate) async fn run_turn(
         } else {
             None
         };
-        let selection = if input_step.is_some() {
-            // Guardian already selected the step to admit its input.
-            StepSelection::Immediate
-        } else if pending_input
-            .iter()
-            .any(|entry| entry.additional_context.is_some())
-        {
-            // Keep settings stable across UserPromptSubmit, which can reject the input.
-            StepSelection::AfterInputHooks
-        } else if next_step_context.is_none()
-            && can_take_input
-            && pending_input.is_empty()
-            && turn_context
+        let selection = StepSelection::select(StepInput {
+            guardian_selected: input_step.is_some(),
+            input_has_additional_context: pending_input
+                .iter()
+                .any(|entry| entry.additional_context.is_some()),
+            continuation: next_step_context.is_none(),
+            can_drain_input: can_take_input,
+            drained_input: !pending_input.is_empty(),
+            instant_interrupt: turn_context
                 .config
                 .features
-                .enabled(Feature::InstantInterrupt)
-        {
-            // Only retry an empty drain on a continuation. Even a context-only
-            // opener must send its prompt before a late steer can end the turn.
-            StepSelection::AfterSteerCheck
-        } else {
-            StepSelection::Immediate
-        };
+                .enabled(Feature::InstantInterrupt),
+        });
         let mut capture_step = async || {
             if !pending_input.is_empty() {
                 let pending_user_input =
@@ -805,7 +780,7 @@ pub(crate) async fn run_turn(
         };
         let input_watch = if let Some(preempt) = &step_context.preempt {
             let watch = sess.watch_user_input(&turn_context, preempt.clone()).await;
-            if selection == StepSelection::AfterSteerCheck && preempt.is_cancelled() {
+            if selection.retry_before_sampling(preempt.is_cancelled()) {
                 // Pick up the steer before opening a request we'd immediately interrupt.
                 continue;
             }

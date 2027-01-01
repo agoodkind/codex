@@ -42,7 +42,6 @@ codex-settings = { workspace = true }
 codex-side-chat-policy = { workspace = true }
 codex-status-format = { workspace = true }
 codex-suggestion-input = { workspace = true }
-codex-suggestion-state = { workspace = true }
 codex-terminal-drop = { workspace = true }
 codex-terminal-resume = { workspace = true }
 codex-title-policy = { workspace = true }

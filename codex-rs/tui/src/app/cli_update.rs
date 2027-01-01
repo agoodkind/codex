@@ -8,11 +8,14 @@ use crate::cli_restart::RestartNotice;
 use crate::cli_restart::Session;
 use crate::cli_restart::SideDraft;
 use codex_restart_policy::Input;
+use codex_restart_policy::NextStep;
+use codex_restart_policy::Notice;
 use codex_restart_policy::POLL_INTERVAL;
 #[cfg(any(unix, windows))]
 use codex_restart_policy::ParkedInput;
 use codex_restart_policy::Status;
 use codex_restart_policy::TICKET_LIFETIME;
+use codex_restart_policy::TerminalState;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -182,10 +185,8 @@ impl Updates {
         let countdown = self.countdown.as_mut()?;
         let now = Instant::now();
         let progress = countdown.timer.poll(now.into_std(), focused);
-        let postponed = progress.status == Status::Postponed;
-        let ready = progress.status == Status::Ready;
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        crate::fork_update::defer_completion(!postponed);
+        crate::fork_update::defer_completion(progress.status != Status::Postponed);
         self.wake = Some(now + POLL_INTERVAL);
         if app.reconnect.offline {
             self.temporary.clear();
@@ -195,27 +196,35 @@ impl Updates {
                 self.last_save = None;
             }
         }
-        if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. })
-            || (!app.reconnect.offline && app.chat_widget.is_read_only_view())
-            || app.chat_widget.dot_room.is_some()
-            || matches!(&app.overlay, Some(overlay) if overlay.input_transcript().is_none_or(|reader| reader.is_dot_exchange() || reader.is_select_mode()))
-            || app.transcript_view.is_select_mode()
-            || app.chat_widget.external_editor_state()
-                != crate::chatwidget::ExternalEditorState::Closed
-        {
+        let terminal = TerminalState {
+            local_daemon: matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. }),
+            offline: app.reconnect.offline,
+            read_only: app.chat_widget.is_read_only_view(),
+            in_dot_room: app.chat_widget.dot_room.is_some(),
+            overlay_blocks_restart: app.overlay.as_ref().is_some_and(|overlay| {
+                overlay
+                    .input_transcript()
+                    .is_none_or(|reader| reader.is_dot_exchange() || reader.is_select_mode())
+            }),
+            selecting_transcript: app.transcript_view.is_select_mode(),
+            editing_externally: app.chat_widget.external_editor_state()
+                != crate::chatwidget::ExternalEditorState::Closed,
+        };
+        if !terminal.allows_restart() {
             notice(app, None);
             return None;
         }
-        // The countdown continues while the daemon reconnects. Only the restart must wait.
-        if !focused || postponed {
-            notice(app, None);
-        } else if let Status::Counting { wake_at } = progress.status {
-            self.wake = Some(Instant::from_std(wake_at));
-            notice(app, Some(RestartNotice::Countdown(progress.remaining)));
-        } else if app.reconnect.offline || self.reservation.is_some() {
-            notice(app, Some(RestartNotice::Waiting));
+        let waiting_for_daemon = app.reconnect.offline || self.reservation.is_some();
+        match progress.notice(focused, waiting_for_daemon) {
+            Notice::Hidden => notice(app, None),
+            Notice::Countdown { remaining, wake_at } => {
+                self.wake = Some(Instant::from_std(wake_at));
+                notice(app, Some(RestartNotice::Countdown(remaining)));
+            }
+            Notice::Waiting => notice(app, Some(RestartNotice::Waiting)),
+            Notice::Keep => {}
         }
-        if app.reconnect.offline || self.reservation.is_some() {
+        if waiting_for_daemon {
             return None;
         }
         self.temporary.retain(|_, (_, until)| {
@@ -228,11 +237,14 @@ impl Updates {
             .find(|id| !self.temporary.contains_key(id))
             .or_else(|| needs_persistence(app));
         #[cfg(any(unix, windows))]
-        if !postponed && let Some(id) = waiting {
-            if self
-                .last_save
-                .is_none_or(|(previous, at)| previous != id || now >= at + POLL_INTERVAL)
-            {
+        let next = progress.next_step(waiting);
+        #[cfg(not(any(unix, windows)))]
+        let next = progress.next_step(None::<codex_protocol::ThreadId>);
+        #[cfg(any(unix, windows))]
+        if let NextStep::Prepare(id) = &next {
+            let id = *id;
+            let last_save = self.last_save.map(|(id, at)| (id, at.into_std()));
+            if codex_restart_policy::can_request_save(id, last_save, now.into_std()) {
                 self.last_save = Some((id, now));
                 let home = app.config.codex_home.to_path_buf();
                 let temporary = temporary_threads(app)
@@ -256,12 +268,12 @@ impl Updates {
                     }
                 });
             }
-            if ready && focused {
+            if progress.status == Status::Ready && focused {
                 notice(app, Some(RestartNotice::Waiting));
             }
             return None;
         }
-        if ready {
+        if next == NextStep::Snapshot {
             // Pending terminal or application events can still invalidate a snapshot.
             self.wake = Some(now + crate::tui::TARGET_FRAME_INTERVAL);
             if !safe {
@@ -873,34 +885,6 @@ mod tests {
     use codex_restart_policy::QUIET;
     use pretty_assertions::assert_eq;
     use std::time::Duration;
-
-    #[test]
-    fn ag_background_restart_respects_focus_return_and_postponement() {
-        let start = Instant::now();
-        let mut countdown = Countdown::start("candidate".into(), start);
-        assert_eq!(
-            countdown.timer.poll(start.into_std(), false).status,
-            Status::Ready
-        );
-        let regained = start + QUIET;
-        let mut focused = |now: Instant| countdown.timer.poll(now.into_std(), true);
-        assert_eq!(focused(regained).remaining, QUIET.as_secs());
-        assert_ne!(
-            focused(regained + Duration::from_secs(4)).status,
-            Status::Ready
-        );
-        assert_eq!(focused(regained + QUIET).status, Status::Ready);
-        let postpone = TuiEvent::Key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
-        let later = regained + QUIET;
-        assert!(countdown.input(&postpone, later));
-        countdown.input(&TuiEvent::FocusLost, later);
-        let mut background = |now: Instant| countdown.timer.poll(now.into_std(), false).status;
-        assert_eq!(
-            background(later + Duration::from_secs(14 * 60)),
-            Status::Postponed
-        );
-        assert_eq!(background(later + POSTPONEMENT), Status::Ready);
-    }
 
     #[tokio::test(start_paused = true)]
     async fn ag_background_restart_preserves_focus_and_input_twice() -> anyhow::Result<()> {

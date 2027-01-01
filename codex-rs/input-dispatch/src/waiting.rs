@@ -28,6 +28,15 @@ pub struct Waiting {
     pub rejected_steers: bool,
 }
 
+pub struct SteerRequest {
+    pub running_or_admitted: bool,
+    pub recovered_queue: bool,
+    pub recovered_answers: bool,
+    pub reviewing: bool,
+    pub interrupt_pending: bool,
+    pub first_can_combine: bool,
+}
+
 #[derive(Default)]
 pub struct SendRequest {
     pub steer: bool,
@@ -56,6 +65,35 @@ pub enum Send {
 }
 
 impl Waiting {
+    /// Image preparation and steers held for reconnect use separate recovery paths.
+    pub fn can_edit_follow_up(&self, last_held_steer: bool) -> bool {
+        !self.preparing_images && (self.queued > 0 || self.rejected_steers) && !last_held_steer
+    }
+
+    pub fn can_take_back<'a>(
+        &self,
+        has_withdrawable_steers: impl FnOnce() -> bool,
+        messages: impl IntoIterator<Item = (Action<'a>, bool)>,
+    ) -> bool {
+        self.preparing_images
+            || self.rejected_steers
+            || has_withdrawable_steers()
+            || messages
+                .into_iter()
+                .any(|(action, awaiting_receipt)| self.can_recall(action, awaiting_receipt))
+    }
+
+    pub fn can_steer(&self, request: SteerRequest) -> bool {
+        request.running_or_admitted
+            && !request.recovered_queue
+            && !request.recovered_answers
+            && !request.reviewing
+            && !self.preparing_images
+            && !self.rejected_steers
+            && !request.interrupt_pending
+            && request.first_can_combine
+    }
+
     /// A shell command must occupy the composer by itself.
     pub fn can_recall(&self, action: Action<'_>, awaiting_receipt: bool) -> bool {
         !awaiting_receipt

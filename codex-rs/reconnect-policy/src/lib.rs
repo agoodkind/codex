@@ -46,6 +46,31 @@ pub fn can_restore_forms<Key: Eq>(
     displayed == Some(saved) && !read_only && !provider_restricted
 }
 
+/// A retry can resume a conversation or reload the overview without a chat.
+pub enum RetryTarget {
+    Conversation { has_chat: bool },
+    Overview,
+}
+
+pub struct Retry {
+    pub offline: bool,
+    pub failed: bool,
+    pub recovering: bool,
+    pub target: Option<RetryTarget>,
+}
+
+impl Retry {
+    pub fn available(&self) -> bool {
+        self.offline
+            && (self.failed || self.recovering)
+            && match self.target {
+                Some(RetryTarget::Conversation { has_chat }) => has_chat,
+                Some(RetryTarget::Overview) => true,
+                None => false,
+            }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Recovery {
     Ignore,

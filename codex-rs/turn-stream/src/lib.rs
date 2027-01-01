@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 pub mod lifecycle;
 pub mod reaction;
+pub mod step;
 
 #[cfg(test)]
 mod tests;

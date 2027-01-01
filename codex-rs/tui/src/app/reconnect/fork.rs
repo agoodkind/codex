@@ -6,6 +6,8 @@ use codex_reconnect_policy::Handoff;
 use codex_reconnect_policy::OwnerChange;
 use codex_reconnect_policy::Recovery;
 use codex_reconnect_policy::ResumeError;
+use codex_reconnect_policy::Retry;
+use codex_reconnect_policy::RetryTarget;
 
 impl ReconnectPresentation {
     pub(super) fn handoff(
@@ -95,6 +97,31 @@ pub(in crate::app) async fn wait_for_owner(refused: Option<(Box<AppServerSession
 }
 
 impl App {
+    pub(super) fn reconnect_retry(&self) -> Retry {
+        let target = if matches!(
+            self.app_server_target,
+            AppServerTarget::LocalDaemon { .. } | AppServerTarget::Remote { .. }
+        ) {
+            match self.reconnect.presentation {
+                ReconnectPresentation::Conversation
+                | ReconnectPresentation::Handoff(_)
+                | ReconnectPresentation::Resume(_) => Some(RetryTarget::Conversation {
+                    has_chat: self.reconnect_thread_id().is_some(),
+                }),
+                ReconnectPresentation::Overview => Some(RetryTarget::Overview),
+                ReconnectPresentation::Background | ReconnectPresentation::Startup(_) => None,
+            }
+        } else {
+            None
+        };
+        Retry {
+            offline: self.reconnect.offline,
+            failed: self.reconnect.failed,
+            recovering: self.reconnect.fork.recovering.is_some(),
+            target,
+        }
+    }
+
     pub(super) fn restore_pending_forms(
         &mut self,
         displayed: Option<ThreadKey>,

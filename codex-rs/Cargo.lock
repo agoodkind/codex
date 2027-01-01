@@ -6070,7 +6070,6 @@ dependencies = [
  "codex-statsig",
  "codex-status-format",
  "codex-suggestion-input",
- "codex-suggestion-state",
  "codex-terminal-detection",
  "codex-terminal-drop",
  "codex-terminal-resume",

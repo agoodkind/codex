@@ -68,21 +68,41 @@ pub struct Request {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Cache {
-    Memory,
-    Persistent { load: bool },
+pub enum Initialization {
+    Reuse,
+    Load,
+    Refresh,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cache {
+    pub persistent: bool,
+    pub initialization: Initialization,
 }
 
 impl Request {
-    pub fn cache(self, already_loaded: bool) -> Option<Cache> {
+    pub fn cache(
+        self,
+        already_loaded: bool,
+        take_stash_refresh: impl FnOnce() -> bool,
+    ) -> Option<Cache> {
         if !self.same_thread || !self.model_available || (!self.manual && !self.automatic_enabled) {
             return None;
         }
-        if self.temporary_side || self.ephemeral {
-            return Some(Cache::Memory);
-        }
-        Some(Cache::Persistent {
-            load: !self.manual && !already_loaded,
+
+        let persistent = !self.temporary_side && !self.ephemeral;
+        let initialization = if self.manual {
+            Initialization::Reuse
+        } else if take_stash_refresh() {
+            Initialization::Refresh
+        } else if persistent && !already_loaded {
+            Initialization::Load
+        } else {
+            Initialization::Reuse
+        };
+        Some(Cache {
+            persistent,
+            initialization,
         })
     }
 }

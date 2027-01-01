@@ -11,6 +11,33 @@ pub const POSTPONEMENT: Duration = Duration::from_secs(15 * 60);
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const TICKET_LIFETIME: Duration = Duration::from_secs(45);
 
+/// A restart can proceed only from a local terminal that can preserve its view.
+pub struct TerminalState {
+    pub local_daemon: bool,
+    pub offline: bool,
+    pub read_only: bool,
+    pub in_dot_room: bool,
+    pub overlay_blocks_restart: bool,
+    pub selecting_transcript: bool,
+    pub editing_externally: bool,
+}
+
+impl TerminalState {
+    pub fn allows_restart(&self) -> bool {
+        self.local_daemon
+            && (self.offline || !self.read_only)
+            && !self.in_dot_room
+            && !self.overlay_blocks_restart
+            && !self.selecting_transcript
+            && !self.editing_externally
+    }
+}
+
+/// Allow another save request immediately for a different chat.
+pub fn can_request_save<Id: Eq>(id: Id, previous: Option<(Id, Instant)>, now: Instant) -> bool {
+    previous.is_none_or(|(previous, at)| previous != id || now >= at + POLL_INTERVAL)
+}
+
 /// A busy event store may still contain unsaved input.
 #[derive(PartialEq, Eq)]
 pub enum ParkedInput {
@@ -115,6 +142,53 @@ pub enum Status {
     Postponed,
     Counting { wake_at: Instant },
     Ready,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Notice {
+    Hidden,
+    Countdown { remaining: u64, wake_at: Instant },
+    Waiting,
+    Keep,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NextStep<Id> {
+    Wait,
+    Prepare(Id),
+    Snapshot,
+}
+
+impl Progress {
+    /// Keep the countdown visible while the daemon reconnects.
+    pub fn notice(&self, focused: bool, waiting: bool) -> Notice {
+        if !focused {
+            return Notice::Hidden;
+        }
+        match self.status {
+            Status::Postponed => Notice::Hidden,
+            Status::Counting { wake_at } => Notice::Countdown {
+                remaining: self.remaining,
+                wake_at,
+            },
+            Status::Ready if waiting => Notice::Waiting,
+            Status::Ready => Notice::Keep,
+        }
+    }
+
+    /// Prepare unsaved chats during the countdown. Take a snapshot only after it expires.
+    pub fn next_step<Id>(&self, unsaved_chat: Option<Id>) -> NextStep<Id> {
+        if self.status == Status::Postponed {
+            return NextStep::Wait;
+        }
+        if let Some(id) = unsaved_chat {
+            return NextStep::Prepare(id);
+        }
+        if self.status == Status::Ready {
+            return NextStep::Snapshot;
+        }
+        NextStep::Wait
+    }
 }
 
 impl Countdown {

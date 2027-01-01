@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn ag_background_restart_respects_focus_return_and_postponement() {
+    let start = Instant::now();
+    let mut countdown = Countdown::start(start);
+    let background = countdown.poll(start, false);
+    assert_eq!(background.next_step(None::<u8>), NextStep::Snapshot);
+    assert_eq!(background.notice(false, false), Notice::Hidden);
+
+    let regained = start + QUIET;
+    let focused = countdown.poll(regained, true);
+    assert_eq!(
+        focused.notice(true, true),
+        Notice::Countdown {
+            remaining: QUIET.as_secs(),
+            wake_at: regained + POLL_INTERVAL,
+        }
+    );
+    assert_eq!(focused.next_step(Some(1)), NextStep::Prepare(1));
+    assert_eq!(
+        countdown
+            .poll(regained + Duration::from_secs(4), true)
+            .next_step(None::<u8>),
+        NextStep::Wait
+    );
+    let later = regained + QUIET;
+    let elapsed = countdown.poll(later, true);
+    assert_eq!(elapsed.next_step(None::<u8>), NextStep::Snapshot);
+    assert_eq!(elapsed.notice(true, true), Notice::Waiting);
+    assert_eq!(elapsed.notice(true, false), Notice::Keep);
+
+    assert!(countdown.input(Input::Postpone, later));
+    countdown.input(Input::FocusLost, later);
+    let postponed = countdown.poll(later + Duration::from_secs(14 * 60), false);
+    assert_eq!(postponed.status, Status::Postponed);
+    assert_eq!(postponed.next_step(Some(1)), NextStep::Wait);
+    assert_eq!(
+        countdown
+            .poll(later + POSTPONEMENT, false)
+            .next_step(None::<u8>),
+        NextStep::Snapshot
+    );
+}
+
+#[test]
+fn ag_restart_waits_for_terminal_edits_and_throttles_repeated_saves() {
+    let mut state = TerminalState {
+        local_daemon: true,
+        offline: false,
+        read_only: false,
+        in_dot_room: false,
+        overlay_blocks_restart: false,
+        selecting_transcript: false,
+        editing_externally: false,
+    };
+    assert!(state.allows_restart());
+    state.read_only = true;
+    assert!(!state.allows_restart());
+    state.offline = true;
+    assert!(state.allows_restart());
+    state.editing_externally = true;
+    assert!(!state.allows_restart());
+    state.editing_externally = false;
+    state.overlay_blocks_restart = true;
+    assert!(!state.allows_restart());
+
+    let now = Instant::now();
+    assert!(can_request_save(1, None, now));
+    assert!(!can_request_save(1, Some((1, now)), now));
+    assert!(can_request_save(2, Some((1, now)), now));
+    assert!(can_request_save(1, Some((1, now)), now + POLL_INTERVAL));
+}
+
+#[test]
 fn ag_restart_saves_the_active_chat_before_parked_drafts() {
     let target = |temporary, active_saved| {
         persistence_target(

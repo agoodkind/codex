@@ -21,6 +21,7 @@ use codex_input_dispatch::recovery::FollowUps;
 use codex_input_dispatch::waiting;
 use codex_input_dispatch::waiting::Send as SendAction;
 use codex_input_dispatch::waiting::SendRequest;
+use codex_input_dispatch::waiting::SteerRequest;
 use codex_input_dispatch::waiting::Waiting;
 use std::collections::HashSet;
 
@@ -106,15 +107,13 @@ impl ChatWidget {
         )
     }
 
-    /// Image preparation and steers held for reconnect have their own interrupt handling.
     fn can_edit_queued_follow_up(&self) -> bool {
-        self.pending_image_submission.is_none()
-            && self.has_queued_follow_up_messages()
-            && self
-                .input_queue
+        self.waiting_input().can_edit_follow_up(
+            self.input_queue
                 .queued_user_messages
                 .back()
-                .is_none_or(|row| row.steer_turn_id().is_none())
+                .is_some_and(|row| row.steer_turn_id().is_some()),
+        )
     }
 
     pub(in crate::chatwidget) fn handle_empty_queue_key(&mut self, key: KeyEvent) -> bool {
@@ -174,15 +173,13 @@ impl ChatWidget {
     }
 
     fn has_messages_to_take_back(&self) -> bool {
-        let waiting = self.waiting_input();
-        waiting.preparing_images
-            || waiting.rejected_steers
-            || self.withdrawable_steers().next().is_some()
-            || self
-                .input_queue
+        self.waiting_input().can_take_back(
+            || self.withdrawable_steers().next().is_some(),
+            self.input_queue
                 .queued_user_messages
                 .iter()
-                .any(|message| waiting.can_recall(message.into(), awaits_receipt(message)))
+                .map(|message| (message.into(), awaits_receipt(message))),
+        )
     }
 
     fn take_back_queued_messages(&mut self) {
@@ -448,18 +445,18 @@ impl ChatWidget {
     }
 
     fn can_steer_queue(&self) -> bool {
-        self.turn_lifecycle.is_running_or_admitted()
-            && !self.input_queue.recovered_queue
-            && !self.input_queue.recovered_answers
-            && !self.review.is_review_mode
-            && self.pending_image_submission.is_none()
-            && self.input_queue.rejected_steers_queue.is_empty()
-            && !self.input_queue.submit_pending_steers_after_interrupt
-            && self
+        self.waiting_input().can_steer(SteerRequest {
+            running_or_admitted: self.turn_lifecycle.is_running_or_admitted(),
+            recovered_queue: self.input_queue.recovered_queue,
+            recovered_answers: self.input_queue.recovered_answers,
+            reviewing: self.review.is_review_mode,
+            interrupt_pending: self.input_queue.submit_pending_steers_after_interrupt,
+            first_can_combine: self
                 .input_queue
                 .queued_user_messages
                 .front()
-                .is_some_and(can_combine)
+                .is_some_and(can_combine),
+        })
     }
 
     /// Merge waiting messages up to the first queued command. Preserve large pastes.

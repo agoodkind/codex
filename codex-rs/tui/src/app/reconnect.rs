@@ -418,19 +418,7 @@ impl App {
     }
 
     pub(super) fn can_retry_reconnect(&self) -> bool {
-        self.reconnect.offline
-            && (self.reconnect.failed || self.reconnect.fork.recovering.is_some())
-            && matches!(
-                self.app_server_target,
-                AppServerTarget::LocalDaemon { .. } | AppServerTarget::Remote { .. }
-            )
-            && match self.reconnect.presentation {
-                ReconnectPresentation::Conversation
-                | ReconnectPresentation::Handoff(_)
-                | ReconnectPresentation::Resume(_) => self.reconnect_thread_id().is_some(),
-                ReconnectPresentation::Overview => true,
-                ReconnectPresentation::Background | ReconnectPresentation::Startup(_) => false,
-            }
+        self.reconnect_retry().available()
     }
 
     pub(super) fn leave_reconnect_overview(&mut self) {

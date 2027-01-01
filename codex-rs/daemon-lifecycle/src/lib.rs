@@ -1,8 +1,8 @@
 //! [ag] Decide which server owns the public socket and how an update ends.
 
 pub mod readiness; // [ag]
-pub mod shutdown;
-pub mod updater; // [ag] // [ag]
+pub mod shutdown; // [ag]
+pub mod updater; // [ag]
 
 #[cfg(test)]
 mod tests;

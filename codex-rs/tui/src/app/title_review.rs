@@ -1,9 +1,8 @@
 //! [ag] Review generated titles after plans and every fifth completed turn.
 
 use super::App;
+use super::background_storage;
 use super::prompt_suggestions::Sample;
-use super::prompt_suggestions::cache::namespace;
-use super::prompt_suggestions::cache::write_cache_bytes;
 use super::prompt_suggestions::sample_suggestion;
 use super::thread_title::parse_thread_title;
 use super::thread_views::ParkedView;
@@ -68,7 +67,7 @@ impl TitleHistory {
         };
         let result = serde_json::to_vec(progress)
             .map_err(std::io::Error::from)
-            .and_then(|bytes| write_cache_bytes(path, &bytes));
+            .and_then(|bytes| background_storage::write(path, &bytes));
         if let Err(error) = result {
             tracing::warn!(%error, "could not save thread title history");
         }
@@ -136,10 +135,7 @@ impl App {
             .entry(key)
             .or_insert_with(|| TitleHistory {
                 path: (!ephemeral).then(|| {
-                    home.as_path()
-                        .join("thread-titles")
-                        .join(namespace(target))
-                        .join(format!("{}.json", key.thread_id))
+                    background_storage::path(home.as_path(), "thread-titles", target, key.thread_id)
                 }),
                 ..Default::default()
             })
