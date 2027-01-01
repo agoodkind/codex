@@ -248,6 +248,7 @@ mod experimental_features;
 mod feedback_upload;
 mod file_change_approvals;
 mod fork_settings;
+pub(crate) use fork_settings::TeamSetup; // [ag]
 mod history_pagination;
 mod history_ui;
 #[cfg(unix)]

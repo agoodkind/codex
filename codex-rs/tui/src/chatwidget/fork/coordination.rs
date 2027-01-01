@@ -18,6 +18,7 @@ enum Destination {
     Global,
     Chat,
     Plan(ThreadId, Option<Team>, Option<Access>),
+    Setup(Team, CoordinationLevel),
 }
 
 impl ChatWidget {
@@ -172,15 +173,19 @@ impl ChatWidget {
         self.show_levels(Destination::Plan(thread_id, team, selected));
     }
 
+    pub(crate) fn open_setup_coordination(&mut self, team: Team, recommended: CoordinationLevel) {
+        self.show_levels(Destination::Setup(team, recommended));
+    }
+
     fn show_levels(&mut self, destination: Destination) {
         let default = self.local_settings.delegation.access;
         let in_turn = "Changes can take effect during the current turn. Tools already running finish normally.";
+        let global_scope =
+            "This setting applies to all teams unless a chat has its own coordination level.";
         let (title, note, current, back) = match &destination {
             Destination::Global => (
                 "Default Coordination Level",
-                format!(
-                    "This setting applies to all teams unless a chat has its own coordination level. {in_turn}"
-                ),
+                format!("{global_scope} {in_turn}"),
                 Some(default),
                 Some(Action::Root(3)),
             ),
@@ -197,7 +202,14 @@ impl ChatWidget {
                 *selected,
                 Some(Action::ReturnToPlan(*thread, team.clone(), *selected)),
             ),
+            Destination::Setup(team, _) => (
+                "Default Coordination Level",
+                format!("{global_scope} {in_turn}"),
+                Some(default),
+                Some(Action::SetupDone(team.clone())),
+            ),
         };
+        let setup = matches!(destination, Destination::Setup(..));
         let mut items = CoordinationLevel::ALL
             .into_iter()
             .map(|level| {
@@ -205,6 +217,9 @@ impl ChatWidget {
                 let value = selected.unwrap_or_else(|| level.suggested());
                 let action = match &destination {
                     Destination::Plan(id, team, _) => Action::PlanAccess(*id, team.clone(), value),
+                    Destination::Setup(team, recommended) => {
+                        Action::SetupAccess(team.clone(), *recommended, value)
+                    }
                     Destination::Global => Action::Customize(true, value),
                     Destination::Chat => Action::Customize(false, value),
                 };
@@ -226,7 +241,8 @@ impl ChatWidget {
                     actions: vec![Box::new(move |tx| {
                         tx.send(AppEvent::ForkSetting(event(action.clone())));
                     })],
-                    dismiss_parent_on_child_accept: true,
+                    dismiss_on_select: setup,
+                    dismiss_parent_on_child_accept: !setup,
                     ..Default::default()
                 }
             })
@@ -248,20 +264,49 @@ impl ChatWidget {
                 ..Default::default()
             });
         }
+        let (subtitle, initial_selected_idx) = if let Destination::Setup(team, recommended) =
+            &destination
+        {
+            let subtitle = format!(
+                "Codex recommends {} for {}. The current global setting is {}.",
+                recommended.label(),
+                team.name,
+                default.label(),
+            );
+            let team = team.clone();
+            items.push(SelectionItem {
+                name: "Keep Current Setting".into(),
+                dismiss_on_select: true,
+                actions: vec![Box::new(move |tx| {
+                    tx.send(AppEvent::ForkSetting(event(Action::SetupDone(
+                        team.clone(),
+                    ))));
+                })],
+                ..Default::default()
+            });
+            (
+                subtitle,
+                CoordinationLevel::ALL
+                    .iter()
+                    .position(|level| level == recommended),
+            )
+        } else {
+            (
+                "The coordination level determines how much work the coordinator performs and how much it assigns to subagents.".into(),
+                items.iter().position(|item| item.is_current),
+            )
+        };
         items.push(SelectionItem::back());
         let params = SelectionViewParams {
             title: Some(title.into()),
-            subtitle: Some(
-                "The coordination level determines how much work the coordinator performs and how much it assigns to subagents."
-                    .into(),
-            ),
+            subtitle: Some(subtitle),
             footer_note: Some(Line::from(note)),
             on_cancel: Some(Box::new(move |tx| {
                 if let Some(action) = &back {
                     tx.send(AppEvent::ForkSetting(event(action.clone())));
                 }
             })),
-            initial_selected_idx: items.iter().position(|item| item.is_current),
+            initial_selected_idx,
             items,
             ..SelectionViewParams::picker()
         };
@@ -289,6 +334,15 @@ impl ChatWidget {
         access: Access,
     ) {
         self.show_access(Destination::Plan(thread_id, team, None), access);
+    }
+
+    pub(crate) fn open_setup_access_checkboxes(
+        &mut self,
+        team: Team,
+        recommended: CoordinationLevel,
+        access: Access,
+    ) {
+        self.show_access(Destination::Setup(team, recommended), access);
     }
 
     fn show_access(&mut self, destination: Destination, access: Access) {
@@ -328,12 +382,21 @@ impl ChatWidget {
         });
         let thread = self.thread_id;
         let catalog = self.model_catalog.clone();
+        let back = match &destination {
+            Destination::Setup(team, recommended) => {
+                Some(Action::SetupLevels(team.clone(), *recommended))
+            }
+            _ => None,
+        };
         let timing = match destination {
             Destination::Plan(..) => {
                 "Select Implement Plan to apply these permissions and start work."
             }
             Destination::Global | Destination::Chat => {
                 "Changes apply to subsequent tool calls, including during the current turn."
+            }
+            Destination::Setup(..) => {
+                "These defaults apply to subsequent tool calls in chats without an override."
             }
         };
         let note = format!("Workspace restrictions and approval settings still apply. {timing}");
@@ -354,18 +417,30 @@ impl ChatWidget {
                 web: ids.iter().any(|id| id == "web"),
                 commands: ids.iter().any(|id| id == "commands"),
             };
-            if let Destination::Plan(id, team, _) = &destination {
-                tx.send(AppEvent::ForkSetting(event(Action::PlanMenu(
+            let action = match &destination {
+                Destination::Plan(id, team, _) => Action::PlanMenu(
                     *id,
                     team.clone(),
                     Some(access),
-                ))));
-            } else if matches!(destination, Destination::Global) {
-                tx.send(AppEvent::ForkSetting(event(Action::SetAccess(access))));
-            } else if let Some(thread_id) = thread
-                && let Some(mask) = collaboration_modes::mask_for_kind(&catalog, access.mode())
-            {
-                tx.send(AppEvent::SelectCoordination { thread_id, mask });
+                ),
+                Destination::Global => Action::SetAccess(access),
+                Destination::Setup(team, recommended) => {
+                    Action::SaveSetupAccess(team.clone(), *recommended, access)
+                }
+                Destination::Chat => {
+                    if let Some(thread_id) = thread
+                        && let Some(mask) = collaboration_modes::mask_for_kind(&catalog, access.mode())
+                    {
+                        tx.send(AppEvent::SelectCoordination { thread_id, mask });
+                    }
+                    return;
+                }
+            };
+            tx.send(AppEvent::ForkSetting(event(action)));
+        })
+        .on_cancel(move |tx| {
+            if let Some(action) = &back {
+                tx.send(AppEvent::ForkSetting(event(action.clone())));
             }
         })
         .build()

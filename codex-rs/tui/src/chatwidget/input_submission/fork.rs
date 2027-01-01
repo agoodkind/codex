@@ -22,6 +22,55 @@ impl submission::Submission for ChatWidget {
 }
 
 impl ChatWidget {
+    pub(super) fn start_team_setup(
+        &mut self,
+        message: &UserMessage,
+        source: UserMessageSource,
+    ) -> bool {
+        if !matches!(
+            source,
+            UserMessageSource::Prompt
+                | UserMessageSource::DirectEnter
+                | UserMessageSource::StartupPrompt
+        ) || !message.local_images.is_empty()
+            || !message.remote_image_urls.is_empty()
+        {
+            return false;
+        }
+        let Some(details) = message.text.trim_start().strip_prefix("$setup-team") else {
+            return false;
+        };
+        if !details.is_empty() && !details.starts_with(char::is_whitespace) {
+            return false;
+        }
+        if message.mention_bindings.iter().any(|binding| {
+            binding.sigil == '$'
+                && binding.mention == "setup-team"
+                && !binding
+                    .path
+                    .replace('\\', "/")
+                    .ends_with("/.system/setup-team/SKILL.md")
+        }) {
+            return false;
+        }
+        if self.skills_all.iter().any(|skill| {
+            skill.name == "setup-team"
+                && (!skill.enabled
+                    || !skill
+                        .path
+                        .as_str()
+                        .replace('\\', "/")
+                        .ends_with("/.system/setup-team/SKILL.md"))
+        }) {
+            return false;
+        }
+        self.append_message_history_entry(message.text.clone());
+        self.request_pair_action(codex_settings::subagent::Action::Setup(
+            codex_settings::subagent::setup::Step::Start(details.trim().into()),
+        ));
+        true
+    }
+
     pub(super) fn submission_route(
         &self,
         source: UserMessageSource,

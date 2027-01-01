@@ -5,6 +5,7 @@ pub const EDIT_TEAM: &str = "delegation-edit-team";
 const EDIT_TIMING: &str = "Changes apply the next time this team becomes active. Chats already using this team keep their current settings. Sending another message does not apply these edits.";
 
 pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: usize) -> Menu {
+    let guided = matches!(draft.list, TeamList::Guided(_));
     let back = draft.list.clone().open(draft.list_index);
     let index = config
         .teams
@@ -98,7 +99,9 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
     }
     let title = if is_saved { "Edit Team" } else { "New Team" };
     let mut result = menu(EDIT_TEAM, title, items, selected, back);
-    result.subtitle = Some(if is_saved {
+    result.subtitle = Some(if guided {
+        "Codex suggested this team based on your answers. Select an agent to change its model or reasoning effort."
+    } else if is_saved {
         "Changes to this team apply to every account that uses it. Subagents already working keep their current settings."
     } else {
         "A team can include different models for different tasks. The coordinator decides which subagent handles each task."
@@ -111,7 +114,14 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
         }
         .into(),
     );
-    describe_back(&mut result, "Discard unsaved changes.");
+    describe_back(
+        &mut result,
+        if guided {
+            "Return to the recommendation."
+        } else {
+            "Discard unsaved changes."
+        },
+    );
     result
 }
 

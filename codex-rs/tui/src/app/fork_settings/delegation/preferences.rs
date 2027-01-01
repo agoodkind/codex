@@ -41,12 +41,10 @@ impl App {
         Ok(())
     }
 
-    pub(super) async fn save_team_preferences(
+    async fn checked_delegation(
         &mut self,
         server: &mut AppServerSession,
-        config: Delegation,
-    ) -> Result<()> {
-        config.validate_teams().map_err(|error| eyre!(error))?;
+    ) -> Result<(Delegation, Option<String>)> {
         let handle = server.request_handle();
         let response =
             config_update::read_effective_config_with_optional_layers(&handle, None, true).await?;
@@ -74,6 +72,17 @@ impl App {
             .find(|layer| layer["name"]["type"] == "user")
             .and_then(|layer| layer["version"].as_str())
             .map(str::to_owned);
+        Ok((current, version))
+    }
+
+    pub(super) async fn save_team_preferences(
+        &mut self,
+        server: &mut AppServerSession,
+        config: Delegation,
+    ) -> Result<()> {
+        config.validate_teams().map_err(|error| eyre!(error))?;
+        let (current, version) = self.checked_delegation(server).await?;
+        let handle = server.request_handle();
         let mut edits = vec![
             config_update::replace_config_value(
                 "delegation.teams",
@@ -107,11 +116,14 @@ impl App {
         server: &mut AppServerSession,
         access: Access,
     ) -> Result<()> {
+        let (_, version) = self.checked_delegation(server).await?;
         let edits = vec![config_update::replace_config_value(
             "delegation.access",
             serde_json::to_value(access)?,
         )];
-        let reply = config_update::write_config_batch(server.request_handle(), edits).await?;
+        let reply =
+            config_update::write_config_batch_at_version(server.request_handle(), edits, version)
+                .await?;
         if let Some(metadata) = reply.overridden_metadata {
             return Err(eyre!(metadata.message));
         }

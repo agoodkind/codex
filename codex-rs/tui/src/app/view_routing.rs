@@ -404,6 +404,8 @@ impl ThreadView {
             | AppEvent::ProviderModels { .. }
             | AppEvent::OpenProviderPage { .. }
             | AppEvent::ProviderModelsLoaded { .. }
+            | AppEvent::TeamSetupCatalog { .. } // [ag]
+            | AppEvent::TeamSetupFinished { .. }
             | AppEvent::FetchTeamModelProviders { .. }
             | AppEvent::TeamModelReasoning { .. }
             | AppEvent::UpdateModel(_)

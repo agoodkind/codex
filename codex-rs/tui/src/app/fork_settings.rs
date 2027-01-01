@@ -17,6 +17,7 @@ use codex_settings::LocalEdit;
 use codex_settings::PreferenceEdit;
 use codex_settings::percentage;
 use codex_settings::picker::Destination;
+pub(crate) use delegation::TeamSetup;
 
 impl App {
     pub(super) async fn handle_fork_setting(
