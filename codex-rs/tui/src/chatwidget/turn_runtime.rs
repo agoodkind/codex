@@ -121,6 +121,7 @@ impl ChatWidget {
         self.input_queue.user_turn_pending_start = false;
         self.reset_safety_buffering_for_turn_start();
         self.turn_lifecycle.start(Instant::now());
+        self.refresh_queue_hints(); // [ag] Follow-ups can steer the new turn.
         if awaiting_start
             && let Some(mode) = self.turn_lifecycle.fork.pending_mode
             && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, mode)
@@ -184,6 +185,7 @@ impl ChatWidget {
             self.on_agent_reasoning_final();
         }
         self.input_queue.submit_pending_steers_after_interrupt = false;
+        self.clear_interrupt_input(); // [ag] Completion can precede the interrupt.
         let sanitized_last_agent_message = last_agent_message.as_deref().map(|message| {
             parse_assistant_markdown(message, self.config.cwd.as_path()).visible_markdown
         });

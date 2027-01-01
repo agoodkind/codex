@@ -289,7 +289,7 @@ impl ChatWidget {
     ) -> Option<(QueuedUserMessage, UserMessageHistoryRecord)> {
         // A remote reply may have arrived before the local steer was rejected or restored.
         self.prune_recovered_answers();
-        if self.input_queue.rejected_steers_queue.is_empty() {
+        if self.input_queue.rejected_steers_queue.is_empty() || self.sending_interrupt_draft() {
             let queue = &mut self.input_queue;
             let message = queue.queued_user_messages.pop_front()?;
             let mut next_history = || {
@@ -518,6 +518,21 @@ impl ChatWidget {
         if retry_requested && self.is_archived_view() {
             // Keep the original steer records for recovery instead of retrying in read-only mode.
             self.request_redraw();
+            return;
+        }
+        // [ag] A draft takes priority over all waiting input.
+        if retry_requested
+            && self.sending_interrupt_draft()
+            && reason == TurnAbortReason::Interrupted
+            && !self.thread_stream_disconnected
+            && self.thread_params_mode != crate::ThreadParamsMode::Cloud
+        {
+            self.show_interrupt(
+                reason,
+                turn_id,
+                Some("Model interrupted to send the draft."),
+            );
+            self.send_interrupted_draft();
             return;
         }
         // [ag] Esc and send now leave waiting messages queued to send next.

@@ -29,10 +29,15 @@ const FLASH_DURATION: Duration = Duration::from_secs(3);
 /// Fork state in the input queue.
 #[derive(Clone, Debug, Default)]
 pub(in crate::chatwidget) struct QueueForkState {
-    /// Combine waiting messages when the interrupt that sends them completes.
-    combine_after_interrupt: bool,
+    send_after_interrupt: Option<InterruptInput>,
     /// Only recovered inputs can participate in automatic receipt checks.
     pub(in crate::chatwidget) recovery_ids: HashSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InterruptInput {
+    Draft,
+    Queue,
 }
 
 fn awaits_receipt(message: &QueuedUserMessage) -> bool {
@@ -352,18 +357,35 @@ impl ChatWidget {
             }
             SendAction::Interrupt => {}
         }
-        self.submit_draft(/*queue*/ true);
+        let input = if self.composer_is_empty() {
+            InterruptInput::Queue
+        } else {
+            let queued = self.input_queue.queued_user_messages.len();
+            self.submit_draft(/*queue*/ true);
+            if self.input_queue.queued_user_messages.len() != queued + 1 {
+                return;
+            }
+            InterruptInput::Draft
+        };
         self.requeue_image_submission();
         if !self.has_queued_follow_up_messages() && self.input_queue.pending_steers.is_empty() {
             return;
         }
         self.input_queue.submit_pending_steers_after_interrupt = true;
-        self.input_queue.fork.combine_after_interrupt = true;
         if self.submit_op(AppCommand::interrupt()) {
+            self.input_queue.fork.send_after_interrupt = Some(input);
+            if input == InterruptInput::Draft {
+                // Keep the draft recoverable while the server confirms the interruption.
+                self.input_queue.queued_user_messages.rotate_right(1);
+                self.input_queue
+                    .queued_user_message_history_records
+                    .rotate_right(1);
+                self.refresh_pending_input_preview();
+            }
             self.pause_active_goal_for_interrupt();
         } else {
             self.input_queue.submit_pending_steers_after_interrupt = false;
-            self.input_queue.fork.combine_after_interrupt = false;
+            self.input_queue.fork.send_after_interrupt = None;
         }
     }
 
@@ -382,6 +404,25 @@ impl ChatWidget {
             && self.bottom_pane.should_interrupt_running_task(key)
     }
 
+    pub(in crate::chatwidget) fn clear_interrupt_input(&mut self) {
+        self.input_queue.fork.send_after_interrupt = None;
+    }
+
+    pub(in crate::chatwidget) fn sending_interrupt_draft(&self) -> bool {
+        self.input_queue.fork.send_after_interrupt == Some(InterruptInput::Draft)
+    }
+
+    /// Keep unread steers for later without combining them with the draft.
+    pub(in crate::chatwidget) fn send_interrupted_draft(&mut self) {
+        while !self.input_queue.pending_steers.is_empty() {
+            self.enqueue_rejected_steer();
+        }
+        self.maybe_send_next_queued_input();
+        self.input_queue.fork.send_after_interrupt = None;
+        self.refresh_pending_input_preview();
+        self.request_redraw();
+    }
+
     /// Return whether the completed interrupt should leave waiting messages queued to send.
     /// Combine them first if the user asked to send everything now.
     pub(in crate::chatwidget) fn prepare_follow_ups_after_interrupt(
@@ -389,7 +430,8 @@ impl ChatWidget {
         requested: bool,
         reason: TurnAbortReason,
     ) -> bool {
-        let combine = std::mem::take(&mut self.input_queue.fork.combine_after_interrupt);
+        let combine =
+            self.input_queue.fork.send_after_interrupt.take() == Some(InterruptInput::Queue);
         let interruption = recovery::Interruption {
             requested,
             user_interrupted: reason == TurnAbortReason::Interrupted,

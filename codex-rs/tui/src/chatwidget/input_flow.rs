@@ -501,6 +501,10 @@ impl ChatWidget {
                     }
                 }
             }
+            // [ag] A draft command cannot release the next queued follow-up.
+            if self.sending_interrupt_draft() {
+                break;
+            }
         }
         // Update the list to reflect the remaining queued messages (if any).
         self.refresh_pending_input_preview();

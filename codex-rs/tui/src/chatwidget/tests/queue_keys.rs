@@ -208,30 +208,54 @@ async fn ag_send_now_combines_messages_up_to_the_first_command() {
     assert_eq!(submitted_text(&mut ops), "steer");
     send(&mut chat, "follow-up", TAB);
     send(&mut chat, "/compact", TAB);
-    type_text(&mut chat, "draft");
 
     chat.handle_key_event(SEND_NOW);
     next_interrupt_op(&mut ops);
     handle_turn_interrupted(&mut chat, "turn-1");
 
     assert_eq!(submitted_text(&mut ops), "steer\nfollow-up");
-    assert_eq!(chat.queued_user_message_texts(), vec!["/compact", "draft"]);
+    assert_eq!(chat.queued_user_message_texts(), vec!["/compact"]);
     assert_eq!(chat.bottom_pane.composer_text(), "");
 }
 
 #[tokio::test]
-async fn ag_send_now_includes_the_draft_and_submits_it_when_idle() {
+async fn ag_send_now_sends_only_the_draft_and_keeps_queue_order() {
     let (mut chat, _rx, mut ops) = running_chat().await;
-    send(&mut chat, "follow-up", TAB);
+    send(&mut chat, "first", TAB);
+    send(&mut chat, "second", TAB);
     type_text(&mut chat, "draft");
     chat.handle_key_event(SEND_NOW);
     next_interrupt_op(&mut ops);
     handle_turn_interrupted(&mut chat, "turn-1");
-    assert_eq!(submitted_text(&mut ops), "follow-up\ndraft");
-    assert!(chat.input_queue.queued_user_messages.is_empty());
+    assert_eq!(submitted_text(&mut ops), "draft");
+    assert_eq!(chat.queued_user_message_texts(), ["first", "second"]);
+    assert_no_submit_op(&mut ops);
 
     handle_turn_started(&mut chat, "turn-2");
-    handle_turn_interrupted(&mut chat, "turn-2");
+    assert!(render_bottom_popup(&chat, 100).contains("enter steer"));
+    handle_turn_completed(&mut chat, "turn-2", None);
+    assert_eq!(submitted_text(&mut ops), "first");
+    assert_eq!(chat.queued_user_message_texts(), ["second"]);
+}
+
+#[tokio::test]
+async fn ag_send_now_preserves_unread_steers_and_queued_commands() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "unread", ENTER);
+    assert_eq!(submitted_text(&mut ops), "unread");
+    send(&mut chat, "/compact", TAB);
+    send(&mut chat, "draft", SEND_NOW);
+    next_interrupt_op(&mut ops);
+    handle_turn_interrupted(&mut chat, "turn-1");
+    assert_eq!(submitted_text(&mut ops), "draft");
+    assert_eq!(chat.queued_user_message_texts(), ["unread", "/compact"]);
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_send_now_submits_an_idle_draft() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    handle_turn_interrupted(&mut chat, "turn-1");
     send(&mut chat, "idle draft", SEND_NOW);
     assert_eq!(submitted_text(&mut ops), "idle draft");
     assert_no_interrupt(&mut ops);

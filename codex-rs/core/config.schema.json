@@ -7123,7 +7123,7 @@
               "$ref": "#/definitions/KeybindingsSpec"
             }
           ],
-          "description": "[ag] Stop the current response and send queued messages with the draft."
+          "description": "[ag] Interrupt and send only the draft, or send waiting messages if the composer is empty."
         },
         "skip_question": {
           "allOf": [
