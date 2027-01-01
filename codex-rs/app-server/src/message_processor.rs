@@ -124,8 +124,8 @@ use crate::models_refresh_worker::ModelsRefreshWorker;
 use crate::turn_admission::TurnAdmission;
 use crate::turn_admission::TurnPermit;
 
-mod admission;
-mod execution_environment; // [ag] // [ag] Admit requests at their writer during a daemon handoff.
+mod admission; // [ag] Admit requests at their writer during a daemon handoff.
+mod execution_environment; // [ag]
 mod recovery; // [ag] Restore pending work after an update.
 
 const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);

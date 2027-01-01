@@ -40,8 +40,8 @@ use std::io;
 use std::path::Path;
 
 const MAX_PARALLEL_DOWNLOADS: usize = 8;
-mod download_batches;
-mod plan; // [ag] // [ag]
+mod download_batches; // [ag]
+mod plan; // [ag]
 
 fn download_limit() -> usize {
     std::env::var("CODEX_MAX_PARALLEL_PLUGIN_DOWNLOADS")

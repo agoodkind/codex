@@ -7,8 +7,8 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::input_text;
 
-mod fork;
-mod promotion; // [ag] // [ag] Side chat messaging.
+mod fork; // [ag] Side chat messaging.
+mod promotion; // [ag]
 
 pub const SIDE_BOUNDARY_TITLE: &str = "Side conversation boundary.";
 

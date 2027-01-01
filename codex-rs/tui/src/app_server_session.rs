@@ -215,8 +215,8 @@ use uuid::Uuid;
 
 // [ag] See fork.rs.
 mod fork;
-mod side_fork;
-mod task_tool_store; // [ag] Persist task tool registrations. // [ag] Promote a side chat to an independent session.
+mod side_fork; // [ag] Promote a side chat to an independent session.
+mod task_tool_store; // [ag] Persist task tool registrations.
 // [ag] Local daemon updates reconcile submitted messages against saved receipts.
 mod update_receipts;
 pub(crate) use fork::resume_blocked_by_update;
