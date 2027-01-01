@@ -55,7 +55,7 @@ impl App {
         self.chat_widget
             .fork
             .delegation_pair
-            .as_ref()
+            .as_deref()
             .filter(|selection| {
                 self.chat_widget.active_mode_kind().pair_key() == Some(selection.team.key())
             })

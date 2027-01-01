@@ -393,44 +393,43 @@ enum Scenario {
     Timeout,
 }
 
-#[tokio::test]
-async fn ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::Blank).await
+#[test]
+fn ag_suggest_in_a_blank_chat_inserts_a_draft_without_submitting() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::Blank)
 }
 
-#[tokio::test]
-async fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden()
--> color_eyre::Result<()> {
-    check_suggestion(Scenario::Success).await
+#[test]
+fn ag_prompt_suggestion_fork_preserves_request_prefix_and_stays_hidden() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::Success)
 }
 
-#[tokio::test]
-async fn ag_saved_side_chat_samples_after_a_reply() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::SavedSide).await
+#[test]
+fn ag_saved_side_chat_samples_after_a_reply() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::SavedSide)
 }
 
-#[tokio::test]
-async fn ag_temporary_side_chat_suggests_from_its_model_context() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::TemporarySide).await
+#[test]
+fn ag_temporary_side_chat_suggests_from_its_model_context() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::TemporarySide)
 }
 
-#[tokio::test]
-async fn ag_temporary_suggestion_uses_supported_low_effort() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::TemporaryLow).await
+#[test]
+fn ag_temporary_suggestion_uses_supported_low_effort() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::TemporaryLow)
 }
 
-#[tokio::test]
-async fn ag_prompt_suggestion_timeout_detaches_the_pending_fork() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::Timeout).await
+#[test]
+fn ag_prompt_suggestion_timeout_detaches_the_pending_fork() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::Timeout)
 }
 
-#[tokio::test]
-async fn ag_rename_samples_and_saves_title() -> color_eyre::Result<()> {
-    check_suggestion(Scenario::Rename).await
+#[test]
+fn ag_rename_samples_and_saves_title() -> color_eyre::Result<()> {
+    check_suggestion(Scenario::Rename)
 }
 
-async fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
-    crate::boxed_future!(run_suggestion(scenario)).await
+fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
+    crate::app::test_support::run_suggestion_test(move || run_suggestion(scenario))
 }
 
 async fn run_suggestion(scenario: Scenario) -> color_eyre::Result<()> {

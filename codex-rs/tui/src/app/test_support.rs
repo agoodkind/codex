@@ -16,6 +16,25 @@ use codex_models_manager::test_support::get_model_offline_for_tests;
 pub(crate) use super::cloud_switch_wait::ClipboardHandoff;
 pub(crate) use super::cloud_switch_wait::wait_for_cloud_switch;
 
+// [ag] The embedded server and terminal share a thread while the test controls Tokio time.
+pub(super) fn run_suggestion_test<F>(
+    test: impl FnOnce() -> F + Send + 'static,
+) -> color_eyre::Result<()>
+where
+    F: std::future::Future<Output = color_eyre::Result<()>>,
+{
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(crate::boxed_future!(test()))
+        })?
+        .join()
+        .expect("prompt suggestion test thread panicked")
+}
+
 impl App {
     pub(super) fn handle_consolidate_agent_message(
         &mut self,

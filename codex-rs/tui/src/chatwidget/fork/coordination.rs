@@ -130,7 +130,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn remember_pair(&mut self, pair: Option<Selection>) {
-        self.fork.delegation_pair = pair;
+        self.fork.delegation_pair = pair.map(Box::new);
         if let Some(path) = self.coordination_path() {
             let pair = self.fork.delegation_pair.clone();
             self.save_coordination_state(path.with_extension("pair.json"), &pair);
