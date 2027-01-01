@@ -214,13 +214,8 @@ impl PidBackend {
                 .parent()
                 .context("daemon pid path has no Codex home")?;
             let recovery_file = codex_app_server_transport::daemon_recovery_file_path(codex_home);
-            match fs::remove_file(&recovery_file).await {
-                Ok(()) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    tracing::warn!(path = %recovery_file.display(), %err, "failed to clear daemon recovery state before legacy launch");
-                }
-            }
+            crate::thread_recovery::clear_snapshot_for_replacement(&recovery_file)
+                .context("Cannot clear daemon recovery data before legacy launch")?;
         }
         if let Some((key, value)) = self.command_env() {
             command.env(key, value);

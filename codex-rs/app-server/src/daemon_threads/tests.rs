@@ -18,6 +18,42 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 #[tokio::test]
+async fn ag_daemon_delegation_executes_each_call_once_per_turn() {
+    let runtime = DaemonThreadsRuntime::default();
+    let thread_id = ThreadId::new();
+    let execution_count = std::cell::Cell::new(0);
+    let execute = || {
+        execution_count.set(execution_count.get() + 1);
+        std::future::ready(())
+    };
+    assert!(
+        runtime
+            .run_delegation_once(thread_id, Some("first"), "call", execute)
+            .await
+            .is_ok()
+    );
+    assert!(
+        runtime
+            .run_delegation_once(thread_id, Some("first"), "call", execute)
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .run_delegation_once(thread_id, Some("second"), "call", execute)
+            .await
+            .is_ok()
+    );
+    assert!(
+        runtime
+            .run_delegation_once(ThreadId::new(), Some("first"), "call", execute)
+            .await
+            .is_ok()
+    );
+    assert_eq!(execution_count.get(), 3);
+}
+
+#[tokio::test]
 async fn ag_daemon_threads_eligibility_checks_exclusions_and_promotion() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let manager = crate::config_manager::ConfigManager::without_managed_config_for_tests(

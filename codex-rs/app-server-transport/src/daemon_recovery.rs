@@ -64,11 +64,12 @@ mod records; // [ag]
 
 pub fn read_snapshot(path: &Path) -> io::Result<RecoverySnapshot> {
     let loaded: BTreeSet<String> = match std::fs::read(path) {
-        Ok(contents) => serde_json::from_slice(&contents).map_err(io::Error::other)?,
+        Ok(contents) => serde_json::from_slice(&contents)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(RecoverySnapshot::default()),
         Err(err) => return Err(err),
     };
-    Ok(records::decode(loaded))
+    records::decode(loaded)
 }
 
 pub fn read_candidates(path: &Path) -> io::Result<BTreeSet<String>> {

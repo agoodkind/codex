@@ -27,6 +27,7 @@ pub(crate) use chat_composer::TranscriptFocus;
 pub(crate) use chat_composer::TranscriptFooter;
 pub(crate) use chat_composer::composer_layout::FooterLayout;
 pub(crate) use chat_composer::find_next_mention_token_range;
+pub(crate) use chat_composer::saved_cursor;
 pub(crate) use composer_gap::ComposerGap;
 pub(crate) use footer::footer_hint_items_line;
 pub(crate) use footer::inset_footer_hint_area;

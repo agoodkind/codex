@@ -13,6 +13,44 @@ fn key(call: &str) -> Key {
     }
 }
 
+#[tokio::test]
+async fn ag_only_live_pushes_rebuild_damaged_review_matches() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let push = key("first");
+    let calls = AtomicUsize::new(0);
+    let lookup = || async {
+        calls.fetch_add(1, Relaxed);
+        Ok(Reply::Found(Some(review())))
+    };
+    cache::resolve(root, "chat", &push, true, None, lookup).await?;
+    for file in std::fs::read_dir(root)? {
+        let path = file?.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            std::fs::write(path, b"truncated")?;
+        }
+    }
+    assert_eq!(
+        cache::resolve(root, "chat", &push, false, None, lookup).await?,
+        None
+    );
+    assert_eq!(calls.load(Relaxed), 1);
+    std::fs::write(root.join("retry.json"), b"truncated")?;
+    assert!(
+        cache::resolve(root, "chat", &push, true, None, lookup)
+            .await
+            .is_err()
+    );
+    assert_eq!(calls.load(Relaxed), 1);
+    std::fs::write(root.join("retry.json"), br#"{"expires":0,"review":null}"#)?;
+    assert_eq!(
+        cache::resolve(root, "chat", &push, true, None, lookup).await?,
+        Some(review())
+    );
+    assert_eq!(calls.load(Relaxed), 2);
+    Ok(())
+}
+
 fn review() -> Review {
     Review {
         title: "Add login".into(),

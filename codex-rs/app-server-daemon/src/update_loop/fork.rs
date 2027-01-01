@@ -442,6 +442,8 @@ pub(super) async fn apply_download(
 
     let outcome = if let Some(permit) = permit {
         let recovery = daemon.recovery_file()?;
+        daemon_recovery::read_snapshot(&recovery)
+            .context("Cannot stop the daemon before validating recovery data")?;
         permit.confirm().await?;
         replace(
             root,

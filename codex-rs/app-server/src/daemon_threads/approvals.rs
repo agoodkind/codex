@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
-use std::path::PathBuf;
 
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerRequest;
@@ -13,66 +12,15 @@ pub(crate) use codex_chat_tools::approvals::approval_from_elicitation;
 pub(crate) use codex_chat_tools::approvals::extract_call_id;
 pub(crate) use codex_chat_tools::approvals::parse_restored_approval_decision;
 use codex_protocol::ThreadId;
-use serde::Deserialize;
-use serde::Serialize;
 
 use super::DELEGATION_TOOLS;
 use super::DaemonThreadsRuntime;
 
-const PENDING_APPROVALS_FILE: &str = "daemon-pending-chat-approvals.json";
-
-#[derive(Debug, Deserialize, Serialize)]
-struct SavedPendingApprovals {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    writer: Option<String>,
-    approvals: Vec<PendingChatToolApproval>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    questions: Vec<(ThreadId, codex_core::UpdateQuestion)>,
-}
+mod storage;
 
 #[derive(Clone, Debug)]
 pub(super) struct ActivePendingApproval {
     pub(super) approval: PendingChatToolApproval,
-}
-
-fn file_path(codex_home: &Path) -> PathBuf {
-    codex_home.join(PENDING_APPROVALS_FILE)
-}
-
-fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "pending approvals path has no parent",
-        )
-    })?;
-    std::fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(
-        ".{}.tmp.{}",
-        PENDING_APPROVALS_FILE,
-        uuid::Uuid::new_v4()
-    ));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&tmp, bytes)?;
-    }
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
 }
 
 // A reconnect can request recovery again while the original prompt awaits a reply.
@@ -121,7 +69,11 @@ impl DaemonThreadsRuntime {
         let mut pending_by_thread: HashMap<ThreadId, Vec<RequestId>> = HashMap::new();
         let mut to_save = Vec::new();
         for (request_id, approval) in active {
-            if self.is_call_started(approval.thread_id, &approval.call_id) {
+            if self.is_call_started(
+                approval.thread_id,
+                approval.turn_id.as_deref(),
+                &approval.call_id,
+            ) {
                 continue;
             }
             let Ok(thread) = handles.thread_manager.get_thread(approval.thread_id).await else {
@@ -181,22 +133,7 @@ impl DaemonThreadsRuntime {
                 questions.push((id, question));
             }
         }
-        let path = file_path(codex_home);
-        if to_save.is_empty() && questions.is_empty() {
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err),
-            }
-            return Ok(());
-        }
-        let payload = serde_json::to_vec(&SavedPendingApprovals {
-            writer,
-            approvals: to_save,
-            questions,
-        })
-        .map_err(io::Error::other)?;
-        write_private_atomic(&path, &payload)
+        storage::save(codex_home, writer, to_save, questions)
     }
 
     pub(crate) fn load_and_consume_pending_approvals(
@@ -204,32 +141,14 @@ impl DaemonThreadsRuntime {
         codex_home: &Path,
         expected_writer: Option<&str>,
     ) -> Vec<String> {
-        let path = file_path(codex_home);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => {
-                let _ = std::fs::remove_file(&path);
-                bytes
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        let saved = match storage::consume(codex_home, expected_writer) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => return Vec::new(),
             Err(err) => {
-                tracing::warn!(%err, "failed to read saved pending chat-tool approvals");
-                let _ = std::fs::remove_file(&path);
+                tracing::warn!(kind = ?err.kind(), "Codex could not consume saved pending chat approvals.");
                 return Vec::new();
             }
         };
-        let saved: SavedPendingApprovals = match serde_json::from_slice(&bytes) {
-            Ok(saved) => saved,
-            Err(err) => {
-                tracing::warn!(%err, "ignoring malformed saved pending chat-tool approvals");
-                return Vec::new();
-            }
-        };
-        if let Some(expected) = expected_writer
-            && saved.writer.as_deref() != Some(expected)
-        {
-            tracing::warn!("ignoring pending chat-tool approvals from an unmatched daemon writer");
-            return Vec::new();
-        }
         let mut restored = self
             .restored_pending_approvals
             .lock()
@@ -239,7 +158,11 @@ impl DaemonThreadsRuntime {
             if !DELEGATION_TOOLS.contains(&approval.tool_name.as_str()) {
                 continue;
             }
-            let Some(turn_id) = approval.turn_id.clone() else {
+            let Some(turn_id) = approval
+                .turn_id
+                .clone()
+                .filter(|turn_id| !turn_id.is_empty())
+            else {
                 tracing::warn!("Skipping a saved chat approval without a turn ID");
                 continue;
             };
@@ -250,7 +173,11 @@ impl DaemonThreadsRuntime {
             let state = restored
                 .entry((approval.thread_id, turn_id))
                 .or_insert_with(|| ApprovalRecovery::Restore(Vec::new()));
-            if let ApprovalRecovery::Restore(requests) = state {
+            if let ApprovalRecovery::Restore(requests) = state
+                && !requests
+                    .iter()
+                    .any(|request| request.call_id == approval.call_id)
+            {
                 requests.push(approval);
             }
         }

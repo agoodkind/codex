@@ -15,6 +15,38 @@ fn response() -> Result<Response> {
 }
 
 #[test]
+fn ag_release_check_refetches_unreadable_cache() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = "manifest";
+    let key = blake3::hash(url.as_bytes()).to_hex();
+    fs::write(dir.path().join(format!("{key}.json")), b"{")?;
+    let body = shared(
+        dir.path(),
+        url,
+        url,
+        false,
+        || UNIX_EPOCH,
+        |etag| {
+            assert_eq!(etag, None);
+            response()
+        },
+    )?;
+    assert_eq!(body, b"release");
+    let cached = shared(
+        dir.path(),
+        url,
+        url,
+        false,
+        || UNIX_EPOCH,
+        |_| {
+            panic!("A second caller should reuse fresh release metadata.");
+        },
+    )?;
+    assert_eq!(cached, body);
+    Ok(())
+}
+
+#[test]
 fn ag_terminals_and_daemon_share_one_manifest_per_minute() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

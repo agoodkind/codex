@@ -788,6 +788,13 @@ async fn restore_session(
             super::sidebar::ChooserSelection::Chat,
         ));
     }
+    if session.transcript.unreadable.is_some() {
+        app.chat_widget.add_info_message(
+            "Codex could not restore the transcript view after restarting.".into(),
+            None,
+        );
+        return Ok(());
+    }
     if session.inline && session.transcript.detailed {
         app.open_transcript_overlay(tui);
     }
@@ -975,7 +982,46 @@ mod tests {
                     if focused { QUIET } else { Duration::ZERO }
                 );
                 let envelope = serde_json::to_value(restart)?;
-                let saved: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
+                let mut payload: serde_json::Value =
+                    serde_json::from_str(envelope["input"].as_str().unwrap())?;
+                let unreadable = if initial_focus {
+                    serde_json::json!({"version": 1, "position": "invalid"})
+                } else {
+                    serde_json::json!({
+                        "version": u32::MAX,
+                        "detailed": true,
+                        "position": null,
+                        "search": null,
+                    })
+                };
+                if candidate == "third" {
+                    payload["transcript"] = unreadable.clone();
+                } else {
+                    payload["transcript"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("version");
+                    payload["input"]["state"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("version");
+                }
+                let mut future_input = payload.clone();
+                future_input["input"]["state"]["version"] = serde_json::json!(u32::MAX);
+                let error = serde_json::from_value::<Session>(future_input)
+                    .err()
+                    .unwrap();
+                assert_eq!(
+                    error.to_string(),
+                    "Codex cannot read this saved input version"
+                );
+                let saved: Session = serde_json::from_value(payload)?;
+                if candidate == "third" {
+                    assert_eq!(saved.transcript.unreadable.as_ref(), Some(&unreadable));
+                    assert_eq!(serde_json::to_value(&saved.transcript)?, unreadable);
+                } else {
+                    assert!(saved.transcript.unreadable.is_none());
+                }
                 focused = !saved.unfocused;
                 assert_eq!(focused, initial_focus);
                 let (mut resumed, _events, _ops) = make_test_app_with_channels().await;

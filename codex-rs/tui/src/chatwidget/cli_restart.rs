@@ -77,23 +77,37 @@ struct RestartImage {
     data: String,
 }
 
+mod saved_state; // [ag] Keep the saved input format separate from the live editor.
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct RestartInput {
     #[serde(default)]
     sides: Vec<SideDraft>,
     // JSON object keys cannot represent the settings in a coordinated mode.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    coordinated_efforts: Vec<(DelegationMode, ReasoningEffort)>,
+    #[serde(default, skip_serializing_if = "empty_efforts")]
+    coordinated_efforts: saved_state::Preference<Vec<(DelegationMode, ReasoningEffort)>>,
     draft: Option<ComposerDraftSnapshot>,
-    pub(crate) state: ThreadInputState,
+    #[serde(with = "saved_state")]
+    pub(crate) state: saved_state::Input,
     images: HashMap<PathBuf, RestartImage>,
     #[serde(default)]
     forms: Vec<crate::bottom_pane::RestartForm>,
 }
 
+fn empty_efforts(value: &saved_state::Preference<Vec<(DelegationMode, ReasoningEffort)>>) -> bool {
+    matches!(value, saved_state::Preference::Known(entries) if entries.is_empty())
+}
+
 impl RestartInput {
-    fn restore_efforts(&mut self) {
-        for (mode, effort) in self.coordinated_efforts.drain(..) {
+    fn restore_preferences(&mut self, chat: &mut ChatWidget) {
+        self.state.warn(chat);
+        let saved_state::Preference::Known(entries) = &mut self.coordinated_efforts else {
+            chat.add_warning_message(
+                "Codex could not restore the saved Delegation reasoning efforts.".into(),
+            );
+            return;
+        };
+        for (mode, effort) in entries.drain(..) {
             self.state
                 .effort_before_persistent
                 .insert(ModeKind::Coordinated(mode), effort);
@@ -147,12 +161,12 @@ impl RestartInput {
                 }
             }
         }
-        for message in self
-            .state
+        let state = &mut self.state.live;
+        for message in state
             .rejected_steers_queue
             .iter_mut()
-            .chain(self.state.safety_buffering_prompt.iter_mut())
-            .chain(self.state.initial_user_message.iter_mut())
+            .chain(state.safety_buffering_prompt.iter_mut())
+            .chain(state.initial_user_message.iter_mut())
         {
             for image in &mut message.local_images {
                 visit(&mut image.path);
@@ -346,11 +360,11 @@ impl ChatWidget {
             true
         });
         let mut input = RestartInput {
-            coordinated_efforts,
+            coordinated_efforts: saved_state::Preference::Known(coordinated_efforts),
             sides,
             forms,
             draft,
-            state,
+            state: saved_state::Input::new(state),
             images: HashMap::new(),
         };
         if !input.capture_images(&self.app_event_tx.pasted_images)? {
@@ -359,17 +373,20 @@ impl ChatWidget {
         Ok(Some(input))
     }
 
-    pub(crate) fn restore_parked(&self, mut input: RestartInput) -> io::Result<ThreadInputState> {
+    pub(crate) fn restore_parked(
+        &mut self,
+        mut input: RestartInput,
+    ) -> io::Result<ThreadInputState> {
         if input.draft.is_some() {
             return Err(io::Error::other(
                 "Cannot restore an active draft as a parked chat",
             ));
         }
         input.restore_images(&self.app_event_tx.pasted_images)?;
-        input.restore_efforts();
+        input.restore_preferences(self);
         input.state.restart_forms = input.forms;
         input.state.reconnect_pending |= input.state.has_unconfirmed_messages();
-        Ok(input.state)
+        Ok(input.state.live)
     }
 
     pub(crate) fn restore_restart_input(
@@ -377,14 +394,14 @@ impl ChatWidget {
         mut input: RestartInput,
     ) -> io::Result<Vec<SideDraft>> {
         input.restore_images(&self.app_event_tx.pasted_images)?;
-        input.restore_efforts();
+        input.restore_preferences(self);
         self.restore_cloud_switch_draft(
             input
                 .draft
                 .ok_or_else(|| io::Error::other("Missing active draft in CLI restart"))?,
         );
         self.restore_update_forms(input.forms);
-        let mut saved = input.state;
+        let mut saved = input.state.live;
         self.effort_before_persistent
             .extend(saved.effort_before_persistent);
         self.bottom_pane.set_stashed_draft(saved.stashed_draft);
@@ -437,6 +454,9 @@ impl ChatWidget {
 
 #[cfg(test)]
 mod delegation_tests;
+
+#[cfg(test)]
+mod preference_tests;
 
 #[cfg(test)]
 mod tests {
@@ -716,7 +736,7 @@ mod tests {
             .expect("capture parked chat");
         let saved = chat.snapshot_parked(&parked)?.expect("safe parked chat");
         let encoded = serde_json::to_vec(&saved)?;
-        let (resumed, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
+        let (mut resumed, _tx, _events, _ops) = make_chatwidget_manual_with_sender().await;
         let restored = resumed.restore_parked(serde_json::from_slice(&encoded)?)?;
         assert_eq!(
             restored.composer.as_ref().expect("draft").text,

@@ -12,10 +12,25 @@ pub const TITLE_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+){2,4}$";
 const REVIEW_INTERVAL: u64 = 5;
 
 #[derive(Default, Serialize, Deserialize)]
-pub struct Progress {
+enum Format {
+    #[default]
+    #[serde(rename = "v1")]
+    V1,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct SavedProgress {
+    #[serde(default)]
+    version: Format,
     generated_title: Option<String>,
     completed: u64,
     last_turn: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Progress {
+    saved: SavedProgress,
     #[serde(skip)]
     review_due: bool,
 }
@@ -25,7 +40,7 @@ impl Progress {
         if generated_title.is_none() {
             self.review_due = false;
         }
-        self.generated_title = generated_title;
+        self.saved.generated_title = generated_title;
     }
 
     /// Count a completed turn once. A plan can arrive before the initial title.
@@ -35,15 +50,15 @@ impl Progress {
         proposed_plan: bool,
         waiting_for_title: bool,
     ) -> bool {
-        if self.last_turn.as_ref() == Some(&turn_id) {
+        if self.saved.last_turn.as_ref() == Some(&turn_id) {
             return false;
         }
-        if self.generated_title.is_none() && !waiting_for_title {
+        if self.saved.generated_title.is_none() && !waiting_for_title {
             return false;
         }
-        self.last_turn = Some(turn_id);
-        self.completed += 1;
-        self.review_due = proposed_plan || self.completed.is_multiple_of(REVIEW_INTERVAL);
+        self.saved.last_turn = Some(turn_id);
+        self.saved.completed += 1;
+        self.review_due = proposed_plan || self.saved.completed.is_multiple_of(REVIEW_INTERVAL);
         true
     }
 
@@ -51,7 +66,10 @@ impl Progress {
         if waiting_for_title || !std::mem::take(&mut self.review_due) {
             return None;
         }
-        Some((self.last_turn.clone()?, self.generated_title.clone()?))
+        Some((
+            self.saved.last_turn.clone()?,
+            self.saved.generated_title.clone()?,
+        ))
     }
 }
 

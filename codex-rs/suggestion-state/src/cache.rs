@@ -5,11 +5,25 @@ use serde::Serialize;
 
 // Only the turn ID and result persist. Restoring them never constructs a request.
 #[derive(Serialize, Deserialize)]
-#[serde(bound(deserialize = ""))]
-pub struct TurnSuggestion<R: Request> {
+enum Format {
+    #[serde(rename = "v1")]
+    V1,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedSuggestion {
+    // Keep legacy records byte-compatible when reattaching a composer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<Format>,
     turn_id: Option<String>,
     // The cache stores only automatic results. Manual drafts never overwrite them.
     result: Option<SuggestionResult>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent, bound(deserialize = ""))]
+pub struct TurnSuggestion<R: Request> {
+    saved: SavedSuggestion,
     #[serde(skip)]
     pending: Option<R>,
     // A reattached composer can display a cached result under a new request ID.
@@ -50,31 +64,36 @@ impl<R: Request> TurnSuggestion<R> {
         self.pending
             .as_ref()
             .filter(|request| {
-                !request.manual() && self.turn_id.as_deref() == turn_id && !request.is_cancelled()
+                !request.manual()
+                    && self.saved.turn_id.as_deref() == turn_id
+                    && !request.is_cancelled()
             })
             .cloned()
     }
 
     pub fn new(request: &R) -> Self {
         Self {
-            turn_id: request.turn_id().map(str::to_owned),
-            result: None,
+            saved: SavedSuggestion {
+                version: Some(Format::V1),
+                turn_id: request.turn_id().map(str::to_owned),
+                result: None,
+            },
             pending: None,
             request_id: None,
         }
     }
 
     pub fn ready_text(&self) -> Option<&str> {
-        match &self.result {
+        match &self.saved.result {
             Some(SuggestionResult::Ready(text)) => Some(text),
             Some(SuggestionResult::Dismissed) | None => None,
         }
     }
 
     pub fn begin(&mut self, request: &R) -> Start<R> {
-        if self.turn_id.as_deref() != request.turn_id() {
-            self.turn_id = request.turn_id().map(str::to_owned);
-            self.result = None;
+        if self.saved.turn_id.as_deref() != request.turn_id() {
+            self.saved.turn_id = request.turn_id().map(str::to_owned);
+            self.saved.result = None;
             self.request_id = None;
         }
         if !request.manual() {
@@ -87,7 +106,7 @@ impl<R: Request> TurnSuggestion<R> {
                 }
                 return Start::Wait;
             }
-            if self.result.is_some() {
+            if self.saved.result.is_some() {
                 self.request_id = Some(request.id());
                 return Start::Cached(self.ready_text().map(str::to_owned));
             }
@@ -104,7 +123,9 @@ impl<R: Request> TurnSuggestion<R> {
     }
 
     pub fn dismiss(&mut self, request: &R) -> bool {
-        if self.turn_id.as_deref() != request.turn_id() || self.request_id != Some(request.id()) {
+        if self.saved.turn_id.as_deref() != request.turn_id()
+            || self.request_id != Some(request.id())
+        {
             return false;
         }
         if self
@@ -115,12 +136,12 @@ impl<R: Request> TurnSuggestion<R> {
         {
             pending.cancel();
         }
-        self.result = Some(SuggestionResult::Dismissed);
+        self.saved.result = Some(SuggestionResult::Dismissed);
         true
     }
 
     pub fn finish(&mut self, request: &R, text: Option<&str>) -> Finish {
-        if self.turn_id.as_deref() != request.turn_id()
+        if self.saved.turn_id.as_deref() != request.turn_id()
             || !self
                 .pending
                 .as_ref()
@@ -135,7 +156,7 @@ impl<R: Request> TurnSuggestion<R> {
         if !request.manual()
             && let Some(text) = text
         {
-            self.result = Some(SuggestionResult::Ready(text.to_owned()));
+            self.saved.result = Some(SuggestionResult::Ready(text.to_owned()));
             return Finish::Save;
         }
         Finish::Apply

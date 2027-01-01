@@ -45,7 +45,6 @@ pub use update_loop::request_background_update_check;
 mod update_policy;
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -672,11 +671,8 @@ impl Daemon {
                 RestartDecision::Restart => {
                     #[cfg(windows)]
                     backend::windows::ensure_detached_launch(managed_codex_bin)?;
-                    if let Err(err) = thread_recovery::discard_pending(self) {
-                        let _ = stderr_writer().write_all(format!(
-                            "warning: failed to clear stale daemon recovery before update: {err}\n"
-                        ).as_bytes());
-                    }
+                    thread_recovery::clear_snapshot_for_replacement(&self.recovery_file()?)
+                        .context("Cannot clear daemon recovery data before update")?;
                     diagnostics::event(
                         "restart_requested",
                         serde_json::json!({
@@ -733,6 +729,8 @@ impl Daemon {
 
     // [ag] Check readiness for both the replacement and any restored server.
     async fn launch_replacement(&self, settings: &DaemonSettings, executable: &Path) -> Result<()> {
+        codex_app_server_transport::daemon_recovery::read_snapshot(&self.recovery_file()?)
+            .context("Cannot launch a daemon replacement with unreadable recovery data")?;
         let started = std::time::Instant::now();
         diagnostics::result(
             "replacement_launch",

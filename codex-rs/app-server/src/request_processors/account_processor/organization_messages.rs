@@ -97,6 +97,8 @@ struct Dismissal {
     message_id: String,
 }
 
+type SavedDismissals = BTreeMap<String, serde_json::Value>;
+
 async fn read(
     config: &ConfigServer,
     codex_home: &Path,
@@ -159,7 +161,7 @@ async fn read(
             response.scope_id,
         ))?;
         let scope_id = format!("{:x}", Sha256::digest(identity));
-        let dismissal = read_dismissals(codex_home)?.remove(&scope_id);
+        let dismissal = read_dismissal(codex_home, &scope_id)?;
         let dismissed_message_id = dismissal
             .filter(|ack| {
                 messages
@@ -196,9 +198,9 @@ fn dismiss(codex_home: &Path, scope_id: &str, message_id: &str) -> io::Result<()
     let mut saved = read_dismissals(codex_home)?;
     saved.insert(
         scope_id.to_owned(),
-        Dismissal {
+        serde_json::to_value(Dismissal {
             message_id: message_id.to_owned(),
-        },
+        })?,
     );
     write_atomically(
         &codex_home.join(STATE_FILE),
@@ -206,10 +208,31 @@ fn dismiss(codex_home: &Path, scope_id: &str, message_id: &str) -> io::Result<()
     )
 }
 
-fn read_dismissals(codex_home: &Path) -> io::Result<BTreeMap<String, Dismissal>> {
+fn read_dismissal(codex_home: &Path, scope_id: &str) -> io::Result<Option<Dismissal>> {
+    let result = read_dismissals(codex_home).and_then(|mut saved| {
+        saved
+            .remove(scope_id)
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    });
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            tracing::warn!("Codex could not restore the saved gateway announcement dismissal.");
+            Ok(None)
+        }
+        result => result,
+    }
+}
+
+fn read_dismissals(codex_home: &Path) -> io::Result<SavedDismissals> {
     match std::fs::read(codex_home.join(STATE_FILE)) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(error) => Err(error),
     }
 }
+
+#[cfg(test)]
+mod tests;

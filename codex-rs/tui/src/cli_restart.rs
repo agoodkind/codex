@@ -62,11 +62,14 @@ pub(crate) struct VoiceReplay {
     pub(crate) order: std::collections::VecDeque<ThreadId>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+mod transcript; // [ag] Decode saved transcript preferences independently of input.
+
+#[derive(Default)]
 pub(crate) struct Transcript {
     pub(crate) detailed: bool,
     pub(crate) position: Option<ReadingPosition>,
     pub(crate) search: Option<Find>,
+    pub(crate) unreadable: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]

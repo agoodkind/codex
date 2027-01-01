@@ -16,6 +16,16 @@ use std::path::Path;
 use std::path::PathBuf;
 use tempfile::NamedTempFile;
 
+#[derive(serde::Deserialize, serde::Serialize)]
+struct SavedEntry {
+    #[serde(default)]
+    version: u32,
+    expires: i64,
+    review: Option<Review>,
+}
+
+const VERSION: u32 = 1;
+
 struct BranchCache {
     branch: PathBuf,
     retry: PathBuf,
@@ -32,7 +42,11 @@ impl BranchCache {
 
 impl Cache for BranchCache {
     async fn read(&mut self, slot: Slot) -> Result<Option<Entry>> {
-        read(self.path(slot)).await
+        match slot {
+            Slot::Branch => read_match(&self.branch).await,
+            // An unreadable deadline cannot authorize another GitHub request.
+            Slot::Retry => read(&self.retry).await,
+        }
     }
 
     async fn save(&mut self, slot: Slot, entry: Entry) -> Result<()> {
@@ -48,15 +62,26 @@ fn path(root: &Path, fields: &[&str]) -> PathBuf {
 async fn read(path: &Path) -> Result<Option<Entry>> {
     match tokio::fs::read(path).await {
         Ok(bytes) => {
-            let entry: Entry = serde_json::from_slice(&bytes)?;
-            if let Some(review) = &entry.review {
-                anyhow::ensure!(review.valid(), "Invalid cached GitHub pull request");
-            }
-            Ok(Some(entry))
+            let saved: SavedEntry = serde_json::from_slice(&bytes)?;
+            anyhow::ensure!(saved.version <= VERSION, "Unsupported GitHub cache version");
+            Ok(Some(Entry {
+                expires: saved.expires,
+                review: saved.review,
+            }))
         }
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
+}
+
+async fn read_match(path: &Path) -> Result<Option<Entry>> {
+    match read(path).await {
+        Ok(Some(entry)) if entry.review.as_ref().is_some_and(|review| !review.valid()) => {}
+        Err(error) if error.is::<serde_json::Error>() => {}
+        result => return result,
+    }
+    tracing::warn!("Codex ignored an invalid cached GitHub pull request.");
+    Ok(None)
 }
 
 async fn save(file: PathBuf, entry: Entry) -> Result<()> {
@@ -65,7 +90,14 @@ async fn save(file: PathBuf, entry: Entry) -> Result<()> {
             .parent()
             .context("Missing pull request cache directory")?;
         let tmp = NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(tmp.as_file(), &entry)?;
+        serde_json::to_writer(
+            tmp.as_file(),
+            &SavedEntry {
+                version: VERSION,
+                expires: entry.expires,
+                review: entry.review,
+            },
+        )?;
         tmp.persist(file)?;
         Ok(())
     })
@@ -81,7 +113,7 @@ pub(super) async fn resolve<F: Future<Output = Result<Reply>> + Send>(
     lookup: impl FnOnce() -> F + Send,
 ) -> Result<Option<Review>> {
     let snapshot = path(root, &[thread, &key.call, &key.repo, &key.branch]);
-    if let PushLookup::Stored(review) = PushLookup::select(read(&snapshot).await?, live) {
+    if let PushLookup::Stored(review) = PushLookup::select(read_match(&snapshot).await?, live) {
         return Ok(review);
     }
     tokio::fs::create_dir_all(root).await?;

@@ -466,6 +466,7 @@ mod emoji;
 mod fork;
 mod mcp_picker;
 mod prompt_suggestions;
+pub(crate) mod saved_cursor; // [ag] Recover the editor cursor independently of draft content.
 mod slash_argument;
 mod slash_input;
 mod sparkle;
@@ -777,6 +778,10 @@ pub(crate) struct ComposerDraft {
     mention_bindings: Vec<MentionBinding>,
     mention_ranges: Vec<Range<usize>>,
     pending_pastes: Vec<(String, String)>,
+    #[serde(
+        default = "saved_cursor::end",
+        deserialize_with = "saved_cursor::read_or_end"
+    )]
     cursor: usize,
 }
 
@@ -785,6 +790,10 @@ pub(crate) struct ComposerDraftSnapshot {
     pub(crate) vim_normal_mode: bool,
     pub(crate) text: String,
     pub(crate) command_prefix: Option<CommandPrefixHandling>,
+    #[serde(
+        default = "saved_cursor::end",
+        deserialize_with = "saved_cursor::read_or_end"
+    )]
     pub(crate) cursor: usize,
     pub(crate) text_elements: Vec<TextElement>,
     pub(crate) local_images: Vec<LocalImageAttachment>,

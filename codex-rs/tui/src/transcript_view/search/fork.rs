@@ -77,6 +77,7 @@ impl TranscriptView {
             detailed: self.detailed,
             position,
             search,
+            unreadable: None,
         }
     }
 }

@@ -17,10 +17,12 @@ anyhow = { workspace = true }
 chrono = { workspace = true }
 codex-http-client = { workspace = true }
 codex-push-policy = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "process", "rt", "time"] }
+tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]

@@ -28,6 +28,42 @@ fn editor() -> AsyncQuestions {
 }
 
 #[test]
+fn ag_question_recovery_keeps_drafts_when_the_selected_page_is_invalid() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let path = home.path().join("questions.json");
+    let mut original = editor();
+    original.set_expanded(true);
+    original.handle_paste("Partial answer".into());
+    let mut legacy = serde_json::to_value(original.capture())?;
+    legacy.as_object_mut().unwrap().remove("version");
+    legacy["current_idx"] = serde_json::json!(99);
+    std::fs::write(&path, serde_json::to_vec(&legacy)?)?;
+    let mut restored = editor();
+    restored.bind_storage(Some(path))?;
+    assert_eq!(restored.unanswered_count(), 2);
+    assert!(!restored.expanded);
+    restored.set_expanded(true);
+    assert_eq!(restored.composer.current_text(), "Partial answer");
+    Ok(())
+}
+
+#[test]
+fn ag_question_replay_preserves_unreadable_answer_files() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let path = home.path().join("questions.json");
+    let mut saved = serde_json::to_value(editor().capture())?;
+    saved["version"] = serde_json::json!(2);
+    let bytes = serde_json::to_vec(&saved)?;
+    std::fs::write(&path, &bytes)?;
+    let mut restored = editor();
+    assert!(restored.bind_storage(Some(path.clone())).is_err());
+    restored.append("new", &[question("New", None)]);
+    drop(restored);
+    assert_eq!(std::fs::read(path)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn replay_preserves_drafts_and_does_not_reopen_handled_questions() {
     let mut original = editor();
     original.set_expanded(/*expanded*/ true);

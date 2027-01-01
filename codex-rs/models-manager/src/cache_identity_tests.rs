@@ -4,6 +4,30 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_unreadable_disk_cache_fetches_and_saves_the_current_catalog() {
+    let home = tempdir().unwrap();
+    let path = home.path().join(MODEL_CACHE_FILE);
+    tokio::fs::write(&path, b"{").await.unwrap();
+    let current = remote_model("current", "Current", /*priority*/ 0);
+    let endpoint = TestModelsEndpoint::new(vec![vec![current.clone()]]);
+    let manager = openai_manager_for_tests(home.path().to_path_buf(), endpoint.clone());
+
+    manager
+        .refresh_available_models(
+            RefreshStrategy::OnlineIfUncached,
+            &DEFAULT_HTTP_CLIENT_FACTORY,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(manager.get_remote_models().await, vec![current.clone()]);
+    assert_eq!(endpoint.fetch_count(), 1);
+    let saved: ModelsCacheEntry =
+        serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+    assert_eq!(saved.models, vec![current]);
+}
+
+#[tokio::test]
 async fn mismatched_and_legacy_cache_entries_fetch_the_current_catalog() {
     for identity in [None, Some("other-provider-or-account".to_string())] {
         let stale = remote_model("stale", "Stale", /*priority*/ 0);

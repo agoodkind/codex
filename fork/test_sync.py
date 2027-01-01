@@ -45,6 +45,11 @@ RUN_ID = "7"
 PULL_NUMBER = 3
 INTEGRATING = "integrating"
 TIMESTAMP = "2026-01-01T00:00:00Z"
+OLDER_RUN = "6"
+OLDER_STARTED = "2025-12-31T23:00:00Z"
+NEWER_STARTED = "2025-12-31T23:30:00Z"
+BUILDING = "building"
+RELEASE_BLOCKED = "blocked"
 MALFORMED_LOOKUP = '[{"merge_commit_sha":"abc","number":3,"head":{"ref":1}}]'
 ENCODING = "utf-8"
 WRONG_BRANCH_FIELD = "head.ref"
@@ -240,6 +245,62 @@ class MonitorTests(unittest.TestCase):
 
 
 class StatusTests(unittest.TestCase):
+    def test_newer_run_can_report_after_older_run_reports(self) -> None:
+        older = Status(
+            upstream=VERSION,
+            state=INTEGRATING,
+            updated_at=TIMESTAMP,
+            started_at=OLDER_STARTED,
+            run=OLDER_RUN,
+        )
+        update = StatusUpdate(
+            state=BUILDING,
+            upstream=VERSION,
+            run=RUN_ID,
+            started_at=NEWER_STARTED,
+        )
+        reported = status.next_status(update, older)
+        assert reported is not None
+        assert reported.run == RUN_ID
+        persisted = Status.model_validate_json(
+            reported.model_dump_json(exclude_none=True)
+        )
+        assert persisted.started_at == NEWER_STARTED
+        stale = StatusUpdate(
+            state=INTEGRATING,
+            upstream=VERSION,
+            run=OLDER_RUN,
+            started_at=OLDER_STARTED,
+        )
+        assert status.next_status(stale, persisted) is None
+
+    def test_legacy_report_still_rejects_stale_completion(self) -> None:
+        previous = Status(
+            upstream=VERSION, state=INTEGRATING, updated_at=TIMESTAMP, run=RUN_ID
+        )
+        update = StatusUpdate(
+            state=BUILDING,
+            upstream=VERSION,
+            run=OLDER_RUN,
+            started_at=OLDER_STARTED,
+        )
+        assert previous.started_at is None
+        assert status.next_status(update, previous) is None
+
+    def test_completion_matches_legacy_numeric_run_id(self) -> None:
+        previous = Status(
+            upstream=VERSION, state=BUILDING, updated_at=TIMESTAMP, run=int(RUN_ID)
+        )
+        update = StatusUpdate(
+            state=RELEASE_BLOCKED,
+            upstream=VERSION,
+            run=RUN_ID,
+            started_at=NEWER_STARTED,
+        )
+        reported = status.next_status(update, previous)
+        assert reported is not None
+        assert reported.run == RUN_ID
+
     def setUp(self) -> None:
         self.previous = Status(upstream=VERSION, state=INTEGRATING, updated_at=TIMESTAMP)
         self.update = StatusUpdate(state=INTEGRATING, upstream=VERSION, commit=COMMIT)

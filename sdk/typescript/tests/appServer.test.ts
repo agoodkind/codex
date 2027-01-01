@@ -3037,6 +3037,47 @@ it.each(["exit", "eof", "malformed"])("rejects %s before completion", async (rea
   );
 });
 
+it("does not replay a turn when the server closes before confirming the start", async () => {
+  const { child, delayTurnReply, requests, start, thread } = fakeServer();
+  delayTurnReply();
+  const { events } = await thread.runStreamed("Hello");
+  await events.next();
+  expect(requests.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+  child.stdout.end();
+  await expect(events.next()).rejects.toThrow("closed stdout before turn completion");
+  expect(requests.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+  expect(start).toHaveBeenCalledTimes(1);
+  await thread.close();
+});
+
+it("does not send another tool reply when the server closes after receiving it", async () => {
+  const { child, receive, requests, start, thread } = fakeServer();
+  const execute = jest.fn(() => "result");
+  const { events } = await thread.runStreamed("Hello", {
+    tools: [
+      { name: "lookup", description: "Look up a value", inputSchema: { type: "object" }, execute },
+    ],
+  });
+  await events.next();
+  const reply = once(child.stdin, "data");
+  receive({
+    id: "last-reply",
+    method: "item/tool/call",
+    params: { threadId: "thread", turnId: "t1", tool: "lookup", callId: "call", arguments: {} },
+  });
+  const [data] = await reply;
+  expect(JSON.parse(data.toString())).toMatchObject({
+    id: "last-reply",
+    result: { success: true },
+  });
+  child.stdout.end();
+  await expect(events.next()).rejects.toThrow("closed stdout before turn completion");
+  expect(requests.filter(({ id }) => id === "last-reply")).toHaveLength(1);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledTimes(1);
+  await thread.close();
+});
+
 it.each([
   { phases: ["final_answer", null], expected: "message 0" },
   { phases: ["final_answer", null], itemsView: "full", expected: "message 0" },
@@ -4285,6 +4326,26 @@ const formRequest = {
   },
 };
 const cancelled = { action: "cancel", content: null, _meta: null };
+
+it("does not answer an MCP prompt again after the server receives the answer and closes", async () => {
+  const { child, receive, requests, start, thread } = fakeServer();
+  const onMcpElicitation = jest.fn(() => ({ action: "accept", content: { zone: "UTC" } }) as const);
+  const { events } = await thread.runStreamed("Choose a zone", { onMcpElicitation });
+  await events.next();
+  const reply = once(child.stdin, "data");
+  receive({ id: "last-answer", ...formRequest });
+  const [data] = await reply;
+  expect(JSON.parse(data.toString())).toEqual({
+    id: "last-answer",
+    result: { action: "accept", content: { zone: "UTC" }, _meta: null },
+  });
+  child.stdout.end();
+  await expect(events.next()).rejects.toThrow("closed stdout before turn completion");
+  expect(requests.filter(({ id }) => id === "last-answer")).toHaveLength(1);
+  expect(onMcpElicitation).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledTimes(1);
+  await thread.close();
+});
 
 it("keeps agent questions and MCP prompts separate when the server reuses a request ID", async () => {
   const { thread, receive, requests, delayTurnReply } = fakeServer("thread");

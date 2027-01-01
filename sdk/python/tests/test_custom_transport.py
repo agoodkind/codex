@@ -189,6 +189,23 @@ def test_disconnect_fails_waiters_and_rejects_new_work(frame) -> None:
     assert wire.close_count == 1
 
 
+def test_disconnect_before_turn_reply_does_not_retry_the_start() -> None:
+    wire = MemoryTransport()
+    config = wire.config()
+    with ThreadPoolExecutor() as pool, sdk.Codex(config) as codex:
+        thread = sdk.Thread(codex._client, "thread")
+        pending = pool.submit(thread.turn, "hello")
+        request = wire.next_message()
+        assert request["method"] == "turn/start"
+        wire.incoming.put(None)
+        with pytest.raises(sdk.TransportClosedError):
+            pending.result(timeout=5)
+        with pytest.raises(sdk.TransportClosedError):
+            thread.turn("still disconnected")
+        assert wire.outgoing.empty()
+    assert wire.close_count == 1
+
+
 def test_malformed_overload_code_never_replays_a_request() -> None:
     wire = MemoryTransport()
     with ThreadPoolExecutor() as pool, CodexClient(wire.config()) as client:

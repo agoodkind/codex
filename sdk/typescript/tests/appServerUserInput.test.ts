@@ -39,7 +39,10 @@ it("returns a selection and a write-in to the model, opting in separately on res
   const proxy = await startResponsesTestProxy({
     responseBodies: [ask, done, ask, done, ask, done],
   });
-  const { client, cleanup } = createTestClient({ baseUrl: proxy.url });
+  const { client, cleanup } = createTestClient({
+    baseUrl: proxy.url,
+    config: { tools: { experimental_request_user_input: { mode: "wait" } } },
+  });
   const threads: Thread[] = [];
   function latestOutput() {
     const outputs = proxy.requests
@@ -66,7 +69,7 @@ it("returns a selection and a write-in to the model, opting in separately on res
       threadId: thread.id,
       turnId: expect.any(String),
       itemId: "palette",
-      isBlocking: false,
+      isBlocking: true,
       questions: [{ ...question, isOther: true, isSecret: false }],
     });
     expect(JSON.parse(latestOutput())).toEqual({ answers: { color: { answers: ["Blue"] } } });
@@ -88,6 +91,43 @@ it("returns a selection and a write-in to the model, opting in separately on res
     expect(latestOutput()).toContain("unavailable in Default mode");
     expect(select).toHaveBeenCalledTimes(1);
     expect(writeIn).toHaveBeenCalledTimes(1);
+  } finally {
+    await Promise.all(threads.map((thread) => thread.close()));
+    cleanup();
+    await proxy.close();
+  }
+}, 25000);
+
+it("opens a background question without waiting for an SDK answer on start or resume", async () => {
+  const proxy = await startResponsesTestProxy({ responseBodies: [ask, done, ask, done] });
+  const { client, cleanup } = createTestClient({
+    baseUrl: proxy.url,
+    config: { tools: { experimental_request_user_input: { mode: "open" } } },
+  });
+  const threads: Thread[] = [];
+  try {
+    const onUserInput = jest.fn<UserInputHandler>(() => ({ color: "Blue" }));
+    const options = { onUserInput, signal: AbortSignal.timeout(20000) };
+    const thread = client.startThread({ model: "fixture" });
+    threads.push(thread);
+    const first = await thread.run("Pick a color", options);
+    const resumed = client.resumeThread(thread.id!);
+    threads.push(resumed);
+    const second = await resumed.run("Choose again", options);
+
+    expect(first.finalResponse).toBe("Done");
+    expect(second.finalResponse).toBe("Done");
+    expect(onUserInput).not.toHaveBeenCalled();
+    expect(proxy.requests).toHaveLength(4);
+    for (const index of [1, 3]) {
+      expect(proxy.requests[index]!.json.input).toContainEqual(
+        expect.objectContaining({
+          type: "function_call_output",
+          call_id: "palette",
+          output: JSON.stringify({ accepted: true }),
+        }),
+      );
+    }
   } finally {
     await Promise.all(threads.map((thread) => thread.close()));
     cleanup();

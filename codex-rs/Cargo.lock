@@ -5246,10 +5246,12 @@ dependencies = [
  "chrono",
  "codex-http-client",
  "codex-push-policy",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tracing",
  "url",
 ]
 
