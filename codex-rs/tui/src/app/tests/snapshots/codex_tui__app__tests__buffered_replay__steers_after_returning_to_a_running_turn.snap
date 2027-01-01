@@ -6,7 +6,7 @@ expression: "normalize_working_snapshot(render_bottom_popup(&app.chat_widget, 80
 
 • Working (0s)
 
-• Messages to be submitted after next tool call (press enter to interrupt and
+• Messages to be submitted after next tool call (press ⌃enter to interrupt and
   send immediately)
   ↳ first steer
   ↳ second steer
@@ -14,7 +14,7 @@ expression: "normalize_working_snapshot(render_bottom_popup(&app.chat_widget, 80
 • Queued follow-up inputs
   ↳ follow-up
     ⇧← edit last queued message
-    esc edit last · ↑ take back · enter send now
+    esc edit last · ↑ take back · enter steer · ⌃enter send now
 
 › Ask Codex to do anything
 

@@ -30,6 +30,7 @@ pub struct Waiting {
 
 #[derive(Default)]
 pub struct SendRequest {
+    pub steer: bool,
     pub workspace_pending: bool,
     pub running: bool,
     pub interrupt_pending: bool,
@@ -50,6 +51,7 @@ pub enum Send {
     WaitForSteer,
     Drain,
     CancelReviewFirst,
+    Steer,
     Interrupt,
 }
 
@@ -88,6 +90,9 @@ impl Waiting {
             } else {
                 Send::WaitForReceipt
             };
+        }
+        if request.running && request.steer {
+            return Send::Steer;
         }
         if !request.running {
             return if self.pending_steers {

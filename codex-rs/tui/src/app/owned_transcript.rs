@@ -1696,7 +1696,7 @@ impl App {
         if !self.backtrack.overlay_preview_active
             && !self.transcript_view.has_active_interaction()
             && let TuiEvent::Key(key) = event
-            && self.chat_widget.empty_queue_key(*key)
+            && self.chat_widget.queue_submission_key(*key)
         {
             return Ok(false);
         }

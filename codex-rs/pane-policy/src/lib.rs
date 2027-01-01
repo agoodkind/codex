@@ -7,20 +7,16 @@ mod tests;
 pub struct QueueActions {
     pub take_back: bool,
     pub send_now: bool,
+    pub steer: bool,
     pub edit_last: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SendKey {
-    Enter,
-    Configured,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Shortcuts {
     pub edit_last: bool,
     pub take_back: bool,
-    pub send_now: Option<SendKey>,
+    pub send_now: bool,
+    pub steer: bool,
 }
 
 impl QueueActions {
@@ -29,15 +25,11 @@ impl QueueActions {
         if restricted {
             return Shortcuts::default();
         }
-        let send_key = if empty_composer {
-            SendKey::Enter
-        } else {
-            SendKey::Configured
-        };
         Shortcuts {
             edit_last: empty_composer && self.edit_last,
             take_back: self.take_back,
-            send_now: self.send_now.then_some(send_key),
+            send_now: self.send_now,
+            steer: empty_composer && self.send_now && self.steer,
         }
     }
 }

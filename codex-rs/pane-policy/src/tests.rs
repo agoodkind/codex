@@ -5,15 +5,18 @@ fn ag_drafts_reserve_plain_queue_shortcuts_and_restricted_input_hides_them() {
     let actions = QueueActions {
         take_back: true,
         send_now: true,
+        steer: true,
         edit_last: true,
     };
     let empty = actions.shortcuts(true, false);
     assert!(empty.edit_last);
-    assert_eq!(empty.send_now, Some(SendKey::Enter));
+    assert!(empty.send_now);
+    assert!(empty.steer);
     let with_draft = actions.shortcuts(false, false);
     assert!(!with_draft.edit_last);
     assert!(with_draft.take_back);
-    assert_eq!(with_draft.send_now, Some(SendKey::Configured));
+    assert!(with_draft.send_now);
+    assert!(!with_draft.steer);
     assert_eq!(actions.shortcuts(true, true), Shortcuts::default());
 }
 
