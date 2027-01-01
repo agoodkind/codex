@@ -14,6 +14,9 @@ use crate::clipboard_paste::PastedImages;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use codex_app_server_protocol::UserInput;
+use codex_protocol::config_types::ModeKind;
+use codex_protocol::delegation::DelegationMode;
+use codex_protocol::openai_models::ReasoningEffort;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -78,6 +81,9 @@ struct RestartImage {
 pub(crate) struct RestartInput {
     #[serde(default)]
     sides: Vec<SideDraft>,
+    // JSON object keys cannot represent the settings in a coordinated mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    coordinated_efforts: Vec<(DelegationMode, ReasoningEffort)>,
     draft: Option<ComposerDraftSnapshot>,
     pub(crate) state: ThreadInputState,
     images: HashMap<PathBuf, RestartImage>,
@@ -86,6 +92,14 @@ pub(crate) struct RestartInput {
 }
 
 impl RestartInput {
+    fn restore_efforts(&mut self) {
+        for (mode, effort) in self.coordinated_efforts.drain(..) {
+            self.state
+                .effort_before_persistent
+                .insert(ModeKind::Coordinated(mode), effort);
+        }
+    }
+
     // One clipboard image may occur in both the draft and a recall entry.
     fn visit_paths(&mut self, mut visit: impl FnMut(&mut PathBuf)) {
         for side in &mut self.sides {
@@ -323,7 +337,16 @@ impl ChatWidget {
             }
         }
         let forms = std::mem::take(&mut state.restart_forms);
+        let mut coordinated_efforts = Vec::new();
+        state.effort_before_persistent.retain(|mode, effort| {
+            if let ModeKind::Coordinated(settings) = mode {
+                coordinated_efforts.push((*settings, effort.clone()));
+                return false;
+            }
+            true
+        });
         let mut input = RestartInput {
+            coordinated_efforts,
             sides,
             forms,
             draft,
@@ -343,6 +366,7 @@ impl ChatWidget {
             ));
         }
         input.restore_images(&self.app_event_tx.pasted_images)?;
+        input.restore_efforts();
         input.state.restart_forms = input.forms;
         input.state.reconnect_pending |= input.state.has_unconfirmed_messages();
         Ok(input.state)
@@ -353,6 +377,7 @@ impl ChatWidget {
         mut input: RestartInput,
     ) -> io::Result<Vec<SideDraft>> {
         input.restore_images(&self.app_event_tx.pasted_images)?;
+        input.restore_efforts();
         self.restore_cloud_switch_draft(
             input
                 .draft
@@ -360,6 +385,8 @@ impl ChatWidget {
         );
         self.restore_update_forms(input.forms);
         let mut saved = input.state;
+        self.effort_before_persistent
+            .extend(saved.effort_before_persistent);
         self.bottom_pane.set_stashed_draft(saved.stashed_draft);
         self.bottom_pane.restore_questions(saved.questions.take());
         if saved.status_surface_overrides != Default::default() {
@@ -407,6 +434,9 @@ impl ChatWidget {
         Ok(input.sides)
     }
 }
+
+#[cfg(test)]
+mod delegation_tests;
 
 #[cfg(test)]
 mod tests {

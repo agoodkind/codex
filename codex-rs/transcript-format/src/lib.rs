@@ -33,7 +33,15 @@ pub fn reaction_edge(emoji: &'static str, prompt: Style, width: u16) -> Option<L
 }
 
 pub fn update_notice(version: Option<&str>, elapsed_ms: Option<u64>) -> Line<'static> {
-    let mut text = "✓ Codex updated".to_owned();
+    update_line("✓ Codex updated", version, elapsed_ms).style(Color::Green)
+}
+
+pub fn daemon_update_notice(version: Option<&str>, elapsed_ms: Option<u64>) -> Line<'static> {
+    update_line("Codex daemon updated", version, elapsed_ms)
+}
+
+fn update_line(label: &str, version: Option<&str>, elapsed_ms: Option<u64>) -> Line<'static> {
+    let mut text = label.to_owned();
     if let Some(version) = version {
         text.push_str(&format!(" to version {version}"));
     }
@@ -56,5 +64,5 @@ pub fn update_notice(version: Option<&str>, elapsed_ms: Option<u64>) -> Line<'st
         text.push_str(&format!(" (took {duration})"));
     }
     text.push('.');
-    Line::from(text).style(Color::Green)
+    Line::from(text)
 }

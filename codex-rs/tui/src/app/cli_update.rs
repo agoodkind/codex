@@ -295,7 +295,7 @@ impl Updates {
                 Err(error) => {
                     tracing::warn!("Cannot save input for CLI restart: {error:#}");
                     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-                    crate::fork_update::defer_completion(false);
+                    crate::fork_update::snapshot_failed(&app.chat_widget.frame_requester());
                     self.countdown = None;
                     self.wake = None;
                     notice(app, None);
@@ -874,6 +874,9 @@ fn restore_temporary(
         }
     }
 }
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod failure_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod handoff_tests;

@@ -83,7 +83,7 @@ async fn ag_restart_defers_only_the_reconnecting_turn_until_completion() {
     assert!(notice.display_lines(90).is_empty());
     let (app, _, _) = crate::app::tests::make_test_app_with_channels().await;
     let frames = app.chat_widget.frame_requester();
-    crate::fork_update::show_completion(notice, &frames);
+    crate::fork_update::show_daemon_completion(notice, &frames);
     assert!(crate::fork_update::activity(&frames).is_none());
     assert_eq!(
         prior.display_lines(90)[0].to_string(),
@@ -92,7 +92,7 @@ async fn ag_restart_defers_only_the_reconnecting_turn_until_completion() {
     crate::fork_update::defer_completion(false);
     assert_eq!(
         crate::fork_update::activity(&frames).unwrap().to_string(),
-        "✓ Codex updated (took 4 seconds)."
+        "Codex daemon updated (took 4 seconds)."
     );
     assert_eq!(
         InterruptionNotice::updated().display_lines(90)[0].to_string(),
@@ -203,8 +203,11 @@ async fn ag_update_interruption_shows_elapsed_time_once_across_live_and_replay()
         );
         assert!(rows(&mut events).is_empty());
         let line = crate::fork_update::activity(&app.chat_widget.frame_requester()).unwrap();
-        assert_eq!(line.to_string(), format!("✓ Codex updated (took {label})."));
-        assert_eq!(line.style.fg, Some(ratatui::style::Color::Green));
+        assert_eq!(
+            line.to_string(),
+            format!("Codex daemon updated (took {label}).")
+        );
+        assert_ne!(line.style.fg, Some(ratatui::style::Color::Green));
         app.chat_widget
             .replay_thread_turns(vec![turn], ReplayKind::ThreadSnapshot);
         assert!(rows(&mut events).is_empty());
