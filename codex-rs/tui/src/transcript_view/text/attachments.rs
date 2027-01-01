@@ -90,6 +90,10 @@ impl UserHistoryCell {
 }
 
 impl TranscriptView {
+    pub(crate) fn preview_bounds(&self) -> Rect {
+        self.area
+    }
+
     pub(crate) fn configure_previews(&mut self, rows: u16, expanded: Vec<(Owner, Attachment)>) {
         let settings = &mut self.cache.images.previews;
         if settings.rows == rows && settings.expanded == expanded {
@@ -360,7 +364,7 @@ impl TextLayout {
             if failed && columns > 0 {
                 columns = columns.max((local_image_label_text(index + 1).len() as u16).min(width));
             }
-            let mut tile = rows.place(columns, height);
+            let mut tile = rows.place_preview(columns, height, Corners::Preview);
             tile.x += 2;
             if let Some(image) = image {
                 for (area, action) in Corners::Preview.targets(tile) {

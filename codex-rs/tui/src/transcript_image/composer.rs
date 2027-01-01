@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use super::attachments::Action;
 use super::attachments::Attachment;
-use super::attachments::Corners;
 use super::attachments::Hit;
 use super::attachments::Surface;
 use image::Rgba;
@@ -51,6 +50,7 @@ pub(crate) struct ComposerImages {
     loading: RefCell<ImageLoader<(ImageFile, TileStyle, Tile)>>,
     cache: RefCell<HashMap<(ImageFile, (u16, u16)), Tile>>,
     pub(crate) placements: RefCell<Vec<ImagePlacement>>,
+    highlight: RefCell<Option<(std::sync::Weak<TranscriptImage>, Arc<TranscriptImage>)>>,
 }
 
 impl ComposerImages {
@@ -83,6 +83,7 @@ impl ComposerImages {
             loading: RefCell::default(),
             cache: RefCell::default(),
             placements: RefCell::default(),
+            highlight: RefCell::default(),
         })
     }
 
@@ -93,10 +94,11 @@ impl ComposerImages {
         available: u16,
         images: &[LocalImageAttachment],
     ) -> u16 {
-        self.available.set(available);
+        let budget = self.draft.image_budget(available);
+        self.available.set(budget);
         let mut rows = codex_image_preview::PreviewRows::new(width);
         let cache = self.cache.borrow();
-        let layouts = DraftLayout::new(width, available, self.draft.preferred);
+        let layouts = DraftLayout::new(width, budget, self.draft.preferred);
         for attachment in images {
             let layout = layouts.for_image(attachment, &self.draft.expanded);
             if layout.visible == 0 {
@@ -106,13 +108,18 @@ impl ComposerImages {
             let tile = ImageFile::at(&attachment.path)
                 .and_then(|file| cache.get(&(file, extent)).and_then(Option::as_deref));
             let (columns, height) = tile.map_or(extent, |image| (image.columns, image.rows));
-            rows.place(columns, height);
+            rows.place_preview(columns, height, self.draft.corners());
         }
         if rows.height() == 0 {
             return 0;
         }
         let hint = u16::from(self.draft.focus.is_some());
-        rows.height().saturating_add(1 + hint).min(available)
+        // The composer measures again with the allocated height. A two-row raster
+        // still needs the smallest thumbnail budget on that second measurement.
+        rows.height()
+            .max(HEIGHT)
+            .saturating_add(1 + hint)
+            .min(available)
     }
 
     pub(crate) fn render(
@@ -189,7 +196,7 @@ impl ComposerImages {
             let (columns, height) = image
                 .as_ref()
                 .map_or(extent, |image| (image.columns, image.rows));
-            let tile = rows.place(columns, height);
+            let tile = rows.place_preview(columns, height, self.draft.corners());
             let attachment = Attachment::Draft(Arc::new(attachment.clone()));
             tiles.push(Hit {
                 hover: tile,
@@ -204,7 +211,7 @@ impl ComposerImages {
         cache.retain(|key, _| valid_keys.contains(key));
         let hint = u16::from(draft.focus.is_some() && area.height > 2);
         let viewport = Rect {
-            height: area.height.saturating_sub(1 + hint),
+            height: area.height.saturating_sub(1),
             ..area
         };
         draft.viewport.set(viewport);
@@ -243,12 +250,7 @@ impl ComposerImages {
                 continue;
             };
             if let Some(image) = image {
-                let corners = if draft.interactive {
-                    Corners::Draft
-                } else {
-                    Corners::Hidden
-                };
-                for (rect, action) in corners.targets(hit.area) {
+                for (rect, action) in draft.corners().targets(hit.area) {
                     if let Some(rect) = clip(rect) {
                         hits.push(Hit {
                             area: rect,
@@ -258,6 +260,11 @@ impl ComposerImages {
                         });
                     }
                 }
+                let image = if draft.focus.as_ref() == Some(&hit.attachment) {
+                    self.highlighted(&image)
+                } else {
+                    image
+                };
                 placements.push(ImagePlacement {
                     image,
                     area,
@@ -310,9 +317,48 @@ impl ComposerImages {
                 }
             }
         }
-        if hint != 0 {
-            buf.set_stringn(area.x, viewport.bottom(), "Arrows · Enter expand/open · E resize · F full screen · O open · R/Del remove · Esc", usize::from(area.width), crate::style::secondary_text_style());
+        if hint != 0
+            && let Some(focus) = &draft.focus
+        {
+            let label = if draft.expanded.contains(focus) {
+                "Enter Full screen   O Open externally   Del Remove   Esc Shrink"
+            } else {
+                "Enter Enlarge   O Open externally   Del Remove   Esc Back"
+            };
+            buf.set_stringn(
+                area.x,
+                viewport.bottom(),
+                label,
+                usize::from(area.width),
+                crate::style::secondary_text_style(),
+            );
         }
+    }
+
+    fn highlighted(&self, image: &Arc<TranscriptImage>) -> Arc<TranscriptImage> {
+        let mut cache = self.highlight.borrow_mut();
+        let source = Arc::downgrade(image);
+        if let Some((old, marked)) = &*cache
+            && old.ptr_eq(&source)
+        {
+            return Arc::clone(marked);
+        }
+        let mut marked = image.as_ref().clone();
+        let (width, height) = marked.pixels.dimensions();
+        let accent = Rgba([62, 181, 255, 255]);
+        for inset in 0..2.min(width / 2).min(height / 2) {
+            for x in inset..width - inset {
+                marked.pixels.put_pixel(x, inset, accent);
+                marked.pixels.put_pixel(x, height - inset - 1, accent);
+            }
+            for y in inset..height - inset {
+                marked.pixels.put_pixel(inset, y, accent);
+                marked.pixels.put_pixel(width - inset - 1, y, accent);
+            }
+        }
+        let marked = Arc::new(marked);
+        *cache = Some((source, Arc::clone(&marked)));
+        marked
     }
 }
 

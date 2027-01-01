@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 #[test]
 fn ag_lightbox_keeps_compact_controls_separate_from_the_photo() {
     for draft in [false, true] {
-        for width in [4, 26, 27] {
+        for width in [4, 26, 27, 100] {
             let viewport = Rect::new(3, 2, width, 10);
             let layout = Lightbox::new(viewport, draft);
             let buttons = layout.buttons().collect::<Vec<_>>();
@@ -33,21 +33,20 @@ fn ag_lightbox_keeps_compact_controls_separate_from_the_photo() {
                 panic!("expected close and open controls");
             };
             assert!(left.right() <= right.left());
-            let expected = if width < 27 {
-                ("←", "→")
-            } else {
-                ("← Close", "Open externally →")
-            };
-            assert_eq!((*close, *open), expected);
+            assert_eq!(left.y, viewport.y);
+            assert_eq!(right.y, viewport.y);
+            assert_eq!(left.x, viewport.x + 1);
+            assert_eq!(right.right(), viewport.right() - 1);
             if draft {
-                assert_eq!(
-                    buttons[2].1,
-                    if width < 10 {
-                        "🗑\u{fe0e}"
-                    } else {
-                        "🗑\u{fe0e} Remove"
-                    }
-                );
+                assert_eq!(buttons[2].0.y, viewport.bottom() - 1);
+                assert_eq!(buttons[2].0.x, left.x);
+            }
+            if width == 100 {
+                assert_eq!(*close, "[← Close (Esc)]");
+                assert_eq!(*open, "[Open externally (O) →]");
+                if draft {
+                    assert_eq!(buttons[2].1, "[X Remove (Del)]");
+                }
             }
         }
     }
@@ -150,6 +149,48 @@ fn ag_draft_preview_keys_enter_from_the_last_attachment_and_leave_the_last_row()
     );
     assert_eq!(
         crate::draft_navigation(&images, Some(0), KeyCode::Enter, true, |_| true),
-        crate::DraftNavigation::Activate(0, crate::Action::External),
+        crate::DraftNavigation::Activate(0, crate::Action::Fullscreen),
     );
+}
+
+#[test]
+fn ag_small_preview_toolbar_fits_beside_larger_siblings() {
+    for (width, expected) in [
+        (6, ["Open", "Full", "Remove"]),
+        (11, ["Open", "Full", "Remove"]),
+        (12, ["Open", "Full screen", "Remove"]),
+        (19, ["Open", "Full screen", "Remove"]),
+        (20, ["[Open externally]", "[Full screen]", "[Remove]"]),
+        (30, ["[Open externally]", "[Full screen]", "[Remove]"]),
+    ] {
+        let image = Rect::new(43, 10, width, 6);
+        for (corners, count) in [(super::Corners::Draft, 3), (super::Corners::Preview, 2)] {
+            let buttons = corners.below(image).collect::<Vec<_>>();
+            assert_eq!(buttons.len(), count);
+            for (index, (area, label, action)) in buttons.into_iter().enumerate() {
+                assert_eq!(
+                    area,
+                    Rect::new(image.x, image.bottom() + index as u16, width, 1)
+                );
+                assert_eq!(label, expected[index]);
+                assert_eq!(
+                    action,
+                    [Action::External, Action::Fullscreen, Action::Remove][index]
+                );
+            }
+        }
+    }
+    let image = Rect::new(43, 10, 31, 4);
+    assert_eq!(super::Corners::Draft.below(image).count(), 0);
+    assert_eq!(super::Corners::Draft.buttons(image).count(), 3);
+}
+
+#[test]
+fn ag_wrapped_previews_leave_room_for_every_remove_button() {
+    let mut rows = super::PreviewRows::new(20);
+    let small = rows.place_preview(6, 3, super::Corners::Draft);
+    let neighbor = rows.place_preview(12, 4, super::Corners::Draft);
+    let wrapped = rows.place_preview(20, 5, super::Corners::Draft);
+    assert_eq!(neighbor.y, small.y);
+    assert_eq!(wrapped.y, neighbor.bottom() + 3);
 }

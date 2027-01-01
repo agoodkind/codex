@@ -574,15 +574,15 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-In fullscreen mode, Codex shows image controls in the corners of each preview. Codex uses the terminal font and adds labels when space allows. While a question panel is open, transcript previews remain visible and the panel keeps control of input.
+Hover over a preview to show its controls. Small previews show a separate row for each action beneath the image. The labels grow from **Open** and **Full** to **Open externally** and **Full screen** as the preview widens. Larger previews show controls in the corners. While a question panel is open, transcript previews remain visible and the panel keeps control of input.
 
-Click the trash icon at the upper left of a draft image to remove it. In the full-screen viewer, click **Remove** below the image. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
+Click **Remove** to delete a draft attachment. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
 
 Click a thumbnail to expand it. Click the expanded image to shrink it. Each image keeps its size when another image changes. Click the empty space to the right of a row to shrink the expanded images on that row. Click **Full screen** to display one image in the terminal or **Open externally** to open it in the system viewer.
 
-The full-screen viewer centers the image on a black background. Click **Close** or press **Left Arrow** to return to the conversation. Click **Open externally** or press **Right Arrow** to open the image in the system viewer. Press **Esc** to close the viewer and **Esc** again to shrink the expanded image.
+The full-screen viewer keeps **Close** at the upper left and **Open externally** at the upper right. Draft images also show **Remove** at the lower left. Each button includes its keyboard shortcut when space allows. Click **Close** or press **Left Arrow** to return to the conversation. Click **Open externally** or press **Right Arrow** to open the image in the system viewer. Press **Esc** to close the viewer and **Esc** again to shrink the expanded image.
 
-Press **Up** from the first line of the composer to highlight a draft preview. Use the arrow keys to select a preview, and press **Down** from the bottom preview row to return to the draft. Press **Enter** to expand the highlighted image and press it again to open the image externally. Press **Backspace** or **Delete** to remove it. Use **E** to resize, **F** to open full screen, **O** to open externally, or **R** to remove. Press **Esc** to shrink the highlighted image or return to the draft if the image is already a thumbnail.
+Press **Up** from the first line of the composer to highlight a draft preview. Use the arrow keys to select a preview. Press **Enter** to enlarge it and **Enter** again to open it in full screen. Keyboard hints change with the image size. Press **O** to open the image externally. Press **R**, **Backspace**, or **Delete** to remove it. Press **Esc** on a thumbnail or **Down** from the last preview row to return to the draft.
 
 Codex reads large PNG screenshots one row at a time for previews. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
 
@@ -986,7 +986,7 @@ Fork Rust tests:
 | Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
 | [Terminal input framing](../codex-rs/terminal-drop/src/framing/tests.rs) | The tests distinguish partial drop reports from keyboard input. |
 | [Terminal transfers](../codex-rs/terminal-drop/src/tests.rs) | The tests check chunk completion, cancellation and local file limits. |
-| Chat image previews | The tests check persistent controls, independent expansion, wrapping, draft keyboard actions, and image visibility while a question panel owns input. They also cover repeated files, split chats, and compact full-screen controls. |
+| Chat image previews | The tests check text labels at each width, space for controls below wrapped previews, independent expansion, wrapping, draft keyboard actions, and preview visibility while a question panel owns input. They also cover repeated files, split chats, and full-screen corner controls in narrow terminals. |
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |

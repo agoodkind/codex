@@ -15,22 +15,7 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-    pub(crate) fn matches(&self, image: &Arc<TranscriptImage>, corners: Corners) -> bool {
-        self.source.ptr_eq(&Arc::downgrade(image)) && self.corners == Some(corners)
-    }
-
-    #[cfg(test)]
     pub(crate) fn show(&mut self, frame: &mut Frame<'_>, index: usize, corners: Corners) {
-        self.show_with_focus(frame, index, corners, false);
-    }
-
-    pub(crate) fn show_with_focus(
-        &mut self,
-        frame: &mut Frame<'_>,
-        index: usize,
-        corners: Corners,
-        focused: bool,
-    ) {
         let original = frame.image_placements.remove(index);
         let image = &original.image;
         let area = Rect::new(0, 0, image.columns, image.rows);
@@ -63,11 +48,7 @@ impl Overlay {
                     button.x,
                     button.y,
                     label,
-                    crate::style::footer_hint_label_style().add_modifier(if focused {
-                        ratatui::style::Modifier::REVERSED
-                    } else {
-                        ratatui::style::Modifier::empty()
-                    }),
+                    crate::style::footer_hint_label_style(),
                 );
             }
         }

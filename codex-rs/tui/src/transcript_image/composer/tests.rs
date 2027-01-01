@@ -114,3 +114,32 @@ fn ag_wide_margins_do_not_reduce_portrait_detail() {
     assert_eq!(placement.y, area.y);
     assert_eq!(placement.x - area.x, area.right() - placement.right());
 }
+
+#[test]
+fn ag_two_row_image_remains_visible_when_the_composer_measures_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("landscape.png");
+    let preview = solid(640, 360);
+    preview.image.save(&path).unwrap();
+    let images = [LocalImageAttachment {
+        placeholder: "[Image #1]".into(),
+        path: path.clone(),
+    }];
+    let previews = ComposerImages::for_terminal(
+        ImageProtocol::Kitty,
+        Some((8, 16)),
+        None,
+        &FrameRequester::test_dummy(),
+    )
+    .unwrap();
+    let tile = previews.style.make_tile(&preview, Surface::Inline).unwrap();
+    assert_eq!(tile.rows, 2);
+    previews
+        .cache
+        .borrow_mut()
+        .insert((ImageFile::at(&path).unwrap(), (WIDTH, HEIGHT)), Some(tile));
+    let allocated = previews.height(80, 20, &images);
+    let measured = previews.height(80, allocated, &images);
+    assert_eq!(measured, allocated);
+    assert!(measured > 2);
+}

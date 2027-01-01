@@ -53,6 +53,15 @@ impl Fullscreen {
 }
 
 impl Viewer {
+    pub fn pressed_control(&self) -> Option<&Hit> {
+        self.pressed.as_ref().filter(|hit| {
+            matches!(
+                hit.action,
+                Action::External | Action::Fullscreen | Action::Remove
+            )
+        })
+    }
+
     pub fn expanded_images(&self) -> impl Iterator<Item = (Owner, Attachment)> + '_ {
         self.expanded
             .iter()
@@ -71,6 +80,13 @@ impl Viewer {
     }
 
     pub fn collapse(&mut self, hit: &Hit) -> bool {
+        if self
+            .escape_target
+            .as_ref()
+            .is_some_and(|target| target.same_image(hit))
+        {
+            self.escape_target = None;
+        }
         let length = self.expanded.len();
         self.expanded.retain(|other| !other.same_image(hit));
         length != self.expanded.len()
@@ -181,7 +197,12 @@ impl Viewer {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Esc => self.fullscreen = None,
                 KeyCode::Left if key.modifiers.is_empty() => self.fullscreen = None,
-                KeyCode::Right if key.modifiers.is_empty() => {
+                KeyCode::Backspace | KeyCode::Delete | KeyCode::Char('r')
+                    if key.modifiers.is_empty() && matches!(view.source, Attachment::Draft(_)) =>
+                {
+                    return Effect::Remove(view.source.clone(), None);
+                }
+                KeyCode::Right | KeyCode::Char('o') if key.modifiers.is_empty() => {
                     view.pressed = None;
                     return Effect::Open(view.source.clone().viewer_source());
                 }
