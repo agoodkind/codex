@@ -23,6 +23,7 @@ use codex_image_preview::Lightbox;
 use crossterm::event::KeyEventKind;
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEventKind;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::widgets::Clear;
 use ratatui::widgets::Widget;
@@ -35,7 +36,8 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct Viewer {
-    overlays: Vec<Overlay>,
+    overlay: Overlay,
+    controls: Vec<Hit>,
     draft_focus: Option<Attachment>,
     state: codex_image_preview::Viewer,
     image: FullscreenImage,
@@ -91,21 +93,44 @@ impl App {
         self.transcript_view.configure_previews(rows, sent);
     }
 
-    fn attachment_hit(&self, x: u16, y: u16) -> Option<Hit> {
-        if let Some(images) = &self.chat_widget.composer_images
-            && let Some(hit) = images
-                .draft
-                .hits
-                .borrow()
-                .iter()
-                .find(|hit| hit.area.contains((x, y).into()))
+    fn preview_targets(&self) -> Vec<Hit> {
+        self.chat_widget
+            .composer_images
+            .iter()
+            .flat_map(|images| images.draft.hits.borrow().clone())
+            .chain(self.transcript_view.preview_hits())
+            .collect()
+    }
+
+    pub(super) fn hovered_preview(&self, position: Option<Position>) -> Option<Rect> {
+        let point = position?;
+        let controls = &self.chat_widget.fork.previews.controls;
+        if let (Some(first), Some(last)) = (controls.first(), controls.last())
+            && first.area.y == first.hover.bottom()
+            && first.area.union(last.area).contains(point)
         {
-            return Some(hit.clone());
+            return Some(first.hover);
         }
-        self.transcript_view
-            .preview_hits()
+        self.preview_targets()
             .into_iter()
-            .find(|hit| hit.area.contains((x, y).into()))
+            .find(|hit| hit.hover.contains(point))
+            .map(|hit| hit.hover)
+    }
+
+    fn attachment_hit(&self, x: u16, y: u16) -> Option<Hit> {
+        let point = Position::new(x, y);
+        let viewer = &self.chat_widget.fork.previews;
+        viewer
+            .controls
+            .iter()
+            .find(|hit| hit.area.contains(point))
+            .cloned()
+            .or_else(|| {
+                self.preview_targets().into_iter().find(|hit| {
+                    matches!(hit.action, Action::Toggle | Action::CollapseRow)
+                        && hit.area.contains(point)
+                })
+            })
     }
 
     fn remove_preview(&mut self, source: &Attachment, mouse: Option<crossterm::event::MouseEvent>) {
@@ -301,8 +326,19 @@ impl App {
         &mut self,
         frame: &mut Frame<'_>,
         frames: &FrameRequester,
-        _mouse: Option<crossterm::event::MouseEvent>,
+        mouse: Option<crossterm::event::MouseEvent>,
     ) {
+        let hover = self
+            .hovered_preview(mouse.map(|mouse| Position::new(mouse.column, mouse.row)))
+            .or_else(|| {
+                self.chat_widget
+                    .fork
+                    .previews
+                    .state
+                    .pressed_control()
+                    .map(|hit| hit.hover)
+            });
+        self.chat_widget.fork.previews.controls.clear();
         if self.overlay.is_some() || !self.chat_widget.no_modal_or_popup_active() {
             return;
         }
@@ -315,53 +351,91 @@ impl App {
             viewer.image.paint(view, frame, frames, protocol, cell_size);
             return;
         }
-        let hits: Vec<_> = self
-            .chat_widget
-            .composer_images
+        let Some(area) = hover else { return };
+        let hits = self.preview_targets();
+        let Some(hit) = hits
             .iter()
-            .flat_map(|images| images.draft.hits.borrow().clone())
-            .chain(self.transcript_view.preview_hits())
-            .collect();
-        let viewer = &mut self.chat_widget.fork.previews;
-        let mut previous = std::mem::take(&mut viewer.overlays);
-        for index in (0..frame.image_placements.len()).rev() {
-            let placement = &frame.image_placements[index];
-            let Some(hit) = hits
-                .iter()
-                .find(|hit| hit.hover == placement.area && hit.action != Action::CollapseRow)
-            else {
-                continue;
-            };
-            let corners = if hit.owner.is_none() {
-                Corners::Draft
-            } else {
-                Corners::Preview
-            };
-            let focused = viewer.draft_focus.as_ref() == Some(&hit.attachment);
-            let mut overlay = previous
-                .iter()
-                .position(|overlay| overlay.matches(&placement.image, corners))
-                .map(|index| previous.swap_remove(index))
-                .unwrap_or_default();
-            overlay.show_with_focus(frame, index, corners, focused);
-            viewer.overlays.push(overlay);
-        }
-        for hit in hits.iter().filter(|hit| hit.action == Action::Remove) {
-            if hit.area == Rect::new(hit.hover.x, hit.hover.y, 1, 1)
-                && !frame
-                    .image_placements
-                    .iter()
-                    .any(|placement| placement.area.intersects(hit.hover))
-            {
+            .find(|hit| hit.hover == area && hit.action != Action::CollapseRow)
+        else {
+            return;
+        };
+        let Some(index) = frame.image_placements.iter().position(|p| p.area == area) else {
+            if hit.action == Action::Remove && hit.owner.is_none() {
                 frame.buffer.set_string(
                     hit.area.x,
                     hit.area.y,
                     TRASH,
                     crate::style::secondary_text_style(),
                 );
+                self.chat_widget.fork.previews.controls.push(hit.clone());
             }
+            return;
+        };
+        let corners = if hit.owner.is_none() {
+            Corners::Draft
+        } else {
+            Corners::Preview
+        };
+        let placement = &frame.image_placements[index];
+        let image_area = Rect::new(0, 0, placement.image.columns, placement.image.rows);
+        if Corners::small(image_area) {
+            if placement.first_row + usize::from(area.height) != usize::from(image_area.height) {
+                return;
+            }
+            let bounds = if hit.owner.is_some() {
+                self.transcript_view.preview_bounds()
+            } else {
+                let Some(images) = &self.chat_widget.composer_images else {
+                    return;
+                };
+                let viewport = images.draft.viewport.get();
+                Rect {
+                    height: viewport.height.saturating_add(1),
+                    ..viewport
+                }
+            };
+            for (rect, label, action) in corners.below(area) {
+                if !toolbar_space(frame, rect, bounds) {
+                    break;
+                }
+                let width = usize::from(rect.width);
+                let text = if width < 20 {
+                    format!("{label:^width$}")
+                } else {
+                    format!("{label:width$}")
+                };
+                frame.buffer.set_string(
+                    rect.x,
+                    rect.y,
+                    text,
+                    crate::style::footer_hint_label_style()
+                        .add_modifier(ratatui::style::Modifier::REVERSED),
+                );
+                self.chat_widget.fork.previews.controls.push(Hit {
+                    action,
+                    area: rect,
+                    ..hit.clone()
+                });
+            }
+        } else {
+            let viewer = &mut self.chat_widget.fork.previews;
+            viewer.overlay.show(frame, index, corners);
+            viewer.controls.extend(hits.into_iter().filter(|hit| {
+                hit.hover == area && !matches!(hit.action, Action::Toggle | Action::CollapseRow)
+            }));
         }
     }
+}
+
+fn toolbar_space(frame: &Frame<'_>, row: Rect, bounds: Rect) -> bool {
+    bounds.intersection(frame.area()).intersection(row) == row
+        && !frame
+            .image_placements
+            .iter()
+            .any(|p| p.area.intersects(row))
+        && row
+            .positions()
+            .all(|point| frame.buffer[point].symbol().trim().is_empty())
 }
 
 impl FullscreenImage {
@@ -396,7 +470,7 @@ impl FullscreenImage {
         if let Some(result) = self.loading.poll() {
             self.ready = Some(result);
         }
-        let mut hint = "Loading image   Esc to return";
+        let mut hint = "Loading image";
         for (rect, label, _) in layout.buttons() {
             frame.buffer.set_string(
                 rect.x,
@@ -413,7 +487,7 @@ impl FullscreenImage {
                 frame.image_placements.push(placement.registration());
                 return;
             } else {
-                hint = "Cannot load image   Esc to return";
+                hint = "Cannot load image";
             }
         } else if !self.loading.is_loading() {
             let source = view.source.clone();

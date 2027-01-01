@@ -1,5 +1,6 @@
 //! [ag] Fit thumbnails and enlarged images within the terminal and pixel budget.
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Position;
+use ratatui::layout::Rect;
 
 pub const WIDTH: u16 = 6;
 const MAX_ATTACHMENT_PIXELS: u32 = 8_000_000;
@@ -125,6 +126,18 @@ impl PreviewRows {
         Self {
             bounds: Rect::new(0, 0, width, u16::MAX),
             ..Self::default()
+        }
+    }
+
+    /// The gap between rows already provides space for the first button.
+    pub fn place_preview(&mut self, columns: u16, rows: u16, corners: crate::Corners) -> Rect {
+        let extra = corners
+            .control_rows(Rect::new(0, 0, columns, rows))
+            .saturating_sub(1);
+        let area = self.place(columns, rows.saturating_add(extra));
+        Rect {
+            height: rows,
+            ..area
         }
     }
 

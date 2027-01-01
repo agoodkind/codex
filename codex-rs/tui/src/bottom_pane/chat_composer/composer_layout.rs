@@ -328,11 +328,20 @@ impl ChatComposer {
         let above_input = above_input.min(available.saturating_sub(basic));
         available -= above_input;
         let mut thumbnails = options.image_previews.map_or(0, |previews| {
-            previews.height(
-                inner_width,
-                available.saturating_sub(basic),
-                &self.attachments.local_images,
-            )
+            // [ag] Measure and paint at one image size even when the raster uses fewer rows.
+            let budget = options
+                .max_height
+                .unwrap_or(height)
+                .saturating_sub(input_height)
+                .saturating_sub(above_input)
+                .saturating_sub(basic);
+            let space = available.saturating_sub(basic);
+            if space < 4 {
+                return 0;
+            }
+            previews
+                .height(inner_width, budget, &self.attachments.local_images)
+                .min(space)
         });
         if thumbnails <= available.saturating_sub(basic) {
             available -= thumbnails;

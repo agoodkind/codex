@@ -41,12 +41,6 @@ fn image_hits(view: &TranscriptView) -> Vec<Hit> {
         .collect();
     let placements = view.image_placements();
     assert_eq!(placements.len(), images.len());
-    assert_eq!(
-        hits.iter()
-            .filter(|hit| hit.action != Action::CollapseRow)
-            .count(),
-        3 * images.len()
-    );
     for image in &images {
         assert!(
             placements
@@ -54,7 +48,7 @@ fn image_hits(view: &TranscriptView) -> Vec<Hit> {
                 .any(|placement| placement.area == image.hover)
         );
         let controls: Vec<_> = hits.iter().filter(|hit| hit.hover == image.hover).collect();
-        for action in [Action::External, Action::Fullscreen, Action::Toggle] {
+        for (_, action) in Corners::Preview.targets(image.hover) {
             let target = controls.iter().find(|hit| hit.action == action).unwrap();
             assert_eq!(target.area.intersection(image.hover), target.area);
             assert_eq!(target.attachment, image.attachment);
@@ -154,12 +148,12 @@ async fn ag_sent_images_expand_only_the_clicked_prompt() {
     let expanded = placements.last().unwrap();
     assert!(expanded.area.height > 3);
     let controls = view.preview_hits();
-    let external = controls
+    let selected = controls
         .iter()
-        .find(|hit| hit.action == Action::External && hit.owner == clicked.owner)
+        .find(|hit| hit.action == Action::Toggle && hit.owner == clicked.owner)
         .unwrap();
-    assert_eq!(external.hover, expanded.area);
-    assert!(external.area.bottom() <= area.bottom());
+    assert_eq!(selected.hover, expanded.area);
+    assert!(selected.area.bottom() <= area.bottom());
     view.configure_previews(3, Vec::new());
     view.render(area, &mut Buffer::empty(area), &cells);
     assert_eq!(image_hits(&view)[0].area, hits[0].area);
@@ -209,7 +203,14 @@ async fn ag_reply_previews_expand_only_the_clicked_occurrence_after_resume() {
     let short = Rect { height: 12, ..area };
     view.render(short, &mut Buffer::empty(short), &restored);
     draw_next(&mut view, short, &restored, true).await;
-    assert_eq!(image_hits(&view)[0].area.height, 3);
+    let layout = view.layout(&restored, 0).unwrap();
+    let sizes: Vec<_> = super::super::images::chat_regions(&layout)
+        .map(|(_, _, image, _)| image.rows)
+        .collect();
+    assert_eq!(sizes, [3, 3]);
+    for hit in image_hits(&view) {
+        assert_eq!(hit.area.intersection(short), hit.area);
+    }
 }
 
 #[tokio::test]

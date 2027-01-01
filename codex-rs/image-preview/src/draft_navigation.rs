@@ -36,9 +36,8 @@ pub fn draft_navigation(
             return DraftNavigation::Focus(focus);
         }
         KeyCode::Esc => return DraftNavigation::Collapse(index),
-        KeyCode::Enter if expanded(hit) => Action::External,
-        KeyCode::Enter | KeyCode::Char('e') => Action::Toggle,
-        KeyCode::Char('f') => Action::Fullscreen,
+        KeyCode::Enter if expanded(hit) => Action::Fullscreen,
+        KeyCode::Enter => Action::Toggle,
         KeyCode::Char('o') => Action::External,
         KeyCode::Backspace | KeyCode::Delete | KeyCode::Char('r') => Action::Remove,
         _ => return DraftNavigation::Clear,

@@ -926,9 +926,10 @@ impl TextLayout {
     pub(crate) fn row_count(&self) -> usize {
         // Images occupy visual space, but have no searchable or selectable text rows.
         self.text_row_count()
-            + self
-                .visible_image()
-                .map_or(0, |image| usize::from(image.rows))
+            + self.visible_image().map_or(0, |image| {
+                let interactive = self.tool_image.as_ref().is_some_and(|r| r.tile.is_some());
+                usize::from(image.rows_with_controls(interactive))
+            })
     }
 
     pub(super) fn text_row_count(&self) -> usize {

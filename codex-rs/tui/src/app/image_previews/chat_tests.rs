@@ -49,7 +49,10 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
         if inline {
             frame.image_placements = app.transcript_view.image_placements();
             if let Some(area) = frame.image_placements.first().map(|image| image.area) {
-                app.paint_attachment_controls(&mut frame, &frames, None);
+                let TuiEvent::Mouse(pointer) = mouse(MouseEventKind::Moved, area.x, area.y) else {
+                    unreachable!()
+                };
+                app.paint_attachment_controls(&mut frame, &frames, Some(pointer));
                 assert!(
                     frame
                         .image_placements
@@ -57,9 +60,14 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                         .all(|p| area.intersection(p.area) == p.area)
                 );
                 let controls = buffer_text(frame.buffer);
-                assert!(controls.contains("↗\u{fe0e}"));
-                assert!(controls.contains("⛶"));
-                assert!(!controls.contains('🗑'));
+                if Corners::small(area) {
+                    assert!(controls.contains("Open"));
+                    assert!(controls.contains("Full"));
+                } else {
+                    assert!(controls.contains("Open externally"));
+                    assert!(controls.contains("Full screen"));
+                }
+                assert!(!controls.contains("Remove"));
                 return area;
             }
             app.transcript_view
@@ -93,7 +101,7 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                 assert_eq!(pixels[(pixels.width() / 2, 0)].0, [0, 0, 0, 255]);
                 let controls = buffer_text(frame.buffer);
                 assert!(controls.contains("← Close"));
-                assert!(controls.contains("Open externally →"));
+                assert!(controls.contains("Open externally (O) →"));
                 assert!(!controls.contains("Remove"));
                 return area;
             }
@@ -208,7 +216,7 @@ async fn ag_question_panel_keeps_transcript_previews_visible() -> color_eyre::Re
     app.render_owned_transcript(&mut tui, size)?;
     let screen = buffer_text(last_rendered_buffer(&tui.terminal));
     assert!(screen.contains("Which option?"));
-    assert!(!screen.contains("⛶"));
+    assert!(!screen.contains("Full screen"));
     let hit = app
         .transcript_view
         .preview_hits()

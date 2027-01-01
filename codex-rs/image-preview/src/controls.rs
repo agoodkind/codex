@@ -3,9 +3,8 @@ use crate::Action;
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
-// Request text presentation even when the terminal has an emoji font.
-pub const TRASH: &str = "🗑\u{fe0e}";
-pub const REMOVE: &str = "🗑\u{fe0e} Remove";
+pub const TRASH: &str = "X";
+pub const REMOVE: &str = "[X Remove]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Corners {
@@ -16,13 +15,9 @@ pub enum Corners {
 
 impl Corners {
     pub fn buttons(self, area: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let visible = self != Self::Hidden && !area.is_empty();
+        let visible = self != Self::Hidden && !Self::small(area);
         let draft = self == Self::Draft;
-        let (remove, external, fullscreen) = if area.width >= 27 && area.height >= 4 {
-            (REMOVE, "Open externally ↗\u{fe0e}", "Full screen ⛶")
-        } else {
-            (TRASH, "↗\u{fe0e}", "⛶")
-        };
+        let (remove, external, fullscreen) = (REMOVE, "[Open externally ↗]", "[Full screen]");
         let left = Rect::new(area.x, area.y, remove.width() as u16, 1);
         let right = |y, label: &str| {
             let width = label.width() as u16;
@@ -41,6 +36,44 @@ impl Corners {
         ]
         .into_iter()
         .flatten()
+    }
+
+    pub fn small(area: Rect) -> bool {
+        area.width < 31 || area.height < 4
+    }
+
+    pub fn control_rows(self, image: Rect) -> u16 {
+        if !Self::small(image) || image.is_empty() {
+            return 0;
+        }
+        match self {
+            Self::Draft => 3,
+            Self::Preview => 2,
+            Self::Hidden => 0,
+        }
+    }
+
+    pub fn below(self, image: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
+        let labels = match image.width {
+            0..=11 => ["Open", "Full", "Remove"],
+            12..=19 => ["Open", "Full screen", "Remove"],
+            _ => ["[Open externally]", "[Full screen]", "[Remove]"],
+        };
+        let actions = [Action::External, Action::Fullscreen, Action::Remove];
+        labels
+            .into_iter()
+            .zip(actions)
+            .take(usize::from(self.control_rows(image)))
+            .enumerate()
+            .map(move |(index, (label, action))| {
+                let area = Rect::new(
+                    image.x,
+                    image.bottom().saturating_add(index as u16),
+                    image.width,
+                    1,
+                );
+                (area, label, action)
+            })
     }
 
     pub fn targets(self, area: Rect) -> impl Iterator<Item = (Rect, Action)> {
@@ -75,53 +108,61 @@ impl Corners {
 pub struct Lightbox {
     pub viewport: Rect,
     pub image: Rect,
+    draft: bool,
 }
 
 impl Lightbox {
     pub fn new(viewport: Rect, draft: bool) -> Self {
         let top = u16::from(viewport.height > 1);
         let bottom = u16::from(draft && viewport.height > 2);
-        let image = Rect::new(
-            viewport.x,
-            viewport.y + top,
-            viewport.width,
-            viewport.height - top - bottom,
-        );
-        Self { viewport, image }
+        let image = Rect {
+            y: viewport.y + top,
+            height: viewport.height - top - bottom,
+            ..viewport
+        };
+        Self {
+            viewport,
+            image,
+            draft,
+        }
     }
 
     pub fn buttons(self) -> impl Iterator<Item = (Rect, &'static str, Action)> {
         let area = self.viewport;
-        let width = |text: &str| text.width() as u16;
         let inset = u16::from(area.width >= 4);
-        let available = area.width - 2 * inset;
-        let (close, open) = ("← Close", "Open externally →");
-        let (close, open) = if width(close) + width(open) < available {
-            (close, open)
-        } else {
-            ("←", "→")
-        };
-        let remove = if width(REMOVE) <= available {
-            REMOVE
-        } else {
-            TRASH
-        };
+        let width = area.width - 2 * inset;
         let left = area.x + inset;
-        let right = area.right().saturating_sub(inset + width(open));
         let header = self.image.y > area.y;
+        let (close, open) = [
+            ("[← Close (Esc)]", "[Open externally (O) →]"),
+            ("[Esc Close]", "[O Open]"),
+            ("[Esc]", "[O]"),
+        ]
+        .into_iter()
+        .find(|(a, b)| a.width() + b.width() < usize::from(width))
+        .unwrap_or(("←", "→"));
+        let remove = ["[X Remove (Del)]", "[Del Remove]", "[Del]"]
+            .into_iter()
+            .find(|label| label.width() <= usize::from(width))
+            .unwrap_or("×");
         [
-            (header && available >= 2).then_some((
-                Rect::new(left, area.y, width(close), 1),
+            (header && width >= 2).then_some((
+                Rect::new(left, area.y, close.width() as u16, 1),
                 close,
                 Action::Toggle,
             )),
-            (header && available >= 1).then_some((
-                Rect::new(right, area.y, width(open), 1),
+            (header && width >= 1).then_some((
+                Rect::new(
+                    area.right().saturating_sub(inset + open.width() as u16),
+                    area.y,
+                    open.width() as u16,
+                    1,
+                ),
                 open,
                 Action::External,
             )),
-            (self.image.bottom() < area.bottom() && width(remove) <= available).then_some((
-                Rect::new(left, self.image.bottom(), width(remove), 1),
+            (self.draft && width > 0 && self.image.bottom() < area.bottom()).then_some((
+                Rect::new(left, self.image.bottom(), remove.width() as u16, 1),
                 remove,
                 Action::Remove,
             )),
