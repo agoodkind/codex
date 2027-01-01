@@ -23,6 +23,8 @@ use std::collections::HashMap;
 
 mod group; // [ag] Group matching actions in first-seen order.
 mod layout; // [ag] Fit whole actions and counters to a single row.
+pub(super) use layout::append;
+mod priority; // [ag] Rank completed actions by result and target.
 #[cfg(test)]
 mod replay; // [ag] Exercise the real transcript layout against saved commands.
 mod subject; // [ag] Translate command results into actions and targets.
@@ -56,6 +58,14 @@ type Action = actions::Action<HyperlinkLine>;
 struct Entry {
     action: Action,
     phrase: Option<group::Phrase>,
+    calls: usize,
+    priority: priority::Priority,
+}
+
+#[derive(Clone)]
+pub(crate) struct Mark {
+    pub state: State,
+    pub links: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -63,7 +73,8 @@ pub(in crate::transcript_view) struct Brief {
     actions: Vec<Entry>,
     summary: Summary,
     checkouts: Vec<super::related::Checkout>,
-    first: Vec<State>,
+    first: Vec<Mark>,
+    finished: bool,
 }
 
 impl std::ops::Deref for Brief {
@@ -84,12 +95,18 @@ impl Brief {
         } else {
             None
         };
-        self.actions.push(Entry { action, phrase });
+        let priority = priority::rank(&action);
+        self.actions.push(Entry {
+            action,
+            phrase,
+            calls: usize::from(!matches!(state, State::Rejected | State::Interrupted)),
+            priority,
+        });
     }
 }
 
 impl TurnRow {
-    pub(super) fn marks(&self) -> &[State] {
+    pub(super) fn marks(&self) -> &[Mark] {
         match self {
             Self::Member { marks, .. } => marks,
             Self::Tools(group) => group.brief.as_ref().map_or(&[], |b| b.first.as_slice()),
@@ -104,12 +121,15 @@ pub(super) fn collect(
     group: &mut ToolGroup,
     cells: &[Arc<dyn HistoryCell>],
     active: Option<&dyn HistoryCell>,
-) -> HashMap<usize, Vec<State>> {
+    finished: bool,
+) -> HashMap<usize, Vec<Mark>> {
     let mut marks = HashMap::new();
     if actions::standalone_review(&group.summary.outcomes) {
         return marks;
     }
     let mut brief = Brief::default();
+    let mut complete = finished;
+    let mut targets = Vec::new();
     let mut slots = std::mem::take(&mut group.slots).into_iter().rev();
     let mut positions = vec![0; group.summary.outcomes.len()];
     let mut supported = false;
@@ -138,7 +158,17 @@ pub(super) fn collect(
                     call.output.as_ref().and_then(|output| output.exit_code),
                     results.map_or(&[], Vec::as_slice),
                 );
-                states.push(state);
+                complete &= state != State::Pending;
+                let ops = results.map_or(&[][..], Vec::as_slice);
+                let links = ops
+                    .iter()
+                    .flat_map(|op| &op.parts)
+                    .filter_map(priority::review_link)
+                    .collect();
+                states.push(Mark { state, links });
+                if complete {
+                    targets.push(priority::target(call, ops, state));
+                }
                 brief.record(state, Some(call), || {
                     if matches!(results, Some(ops) if ops.is_empty()) {
                         return Action::Joined;
@@ -153,7 +183,14 @@ pub(super) fn collect(
             supported |=
                 cell.as_any().is::<McpToolCallCell>() || cell.as_any().is::<DynamicToolCallCell>();
             for name in cell.tool_summary_names() {
-                states.push(state);
+                complete &= state != State::Pending;
+                states.push(Mark {
+                    state,
+                    links: Vec::new(),
+                });
+                if complete {
+                    targets.push(None);
+                }
                 brief.record(state, None, || match image {
                     Some(image) => Action::Rich(image.brief_label()),
                     None => Action::Call(clean(&name)),
@@ -168,11 +205,20 @@ pub(super) fn collect(
     if let Some(anchor) = group.anchor {
         brief.first = marks.remove(&anchor).unwrap_or_default();
     }
-    for mut checkout in std::mem::take(&mut group.worktrees) {
+    let associations = std::mem::take(&mut group.associations);
+    for slot in associations.joined {
+        if let Some(entry) = brief.actions.get_mut(positions[slot]) {
+            entry.calls += 1;
+        }
+    }
+    for mut checkout in associations.checkouts {
         checkout.switch = positions[checkout.switch];
         checkout.tree = positions[checkout.tree];
         checkout.branch = checkout.branch.map(|slot| positions[slot]);
         brief.checkouts.push(checkout);
+    }
+    if complete {
+        brief.finish(targets);
     }
     group.brief = Some(Arc::new(brief));
     marks

@@ -9,6 +9,13 @@ use std::time::Duration;
 
 #[derive(Default, Debug)]
 struct Stats {
+    completed: usize,
+    merges: usize,
+    merge_before: usize,
+    merge_after: usize,
+    changes: usize,
+    change_before: usize,
+    change_after: usize,
     frames: usize,
     abbreviated: usize,
     earlier: usize,
@@ -115,6 +122,94 @@ fn check_frame(
     };
 }
 
+// Compare the last live heading with the heading shown after a message closes it.
+fn complete_group(
+    view: &mut TranscriptView,
+    cells: &mut Vec<Arc<dyn HistoryCell>>,
+    stats: &mut [Stats; 3],
+) {
+    if cells.is_empty() {
+        return;
+    }
+    let last = cells.len() - 1;
+    let rows = &view.turn_details.as_ref().unwrap().rows;
+    let anchor = match &rows[last].row {
+        Some(TurnRow::Member { distance, .. }) => last - distance,
+        _ => last,
+    };
+    let Some(TurnRow::Tools(group)) = &rows[anchor].row else {
+        return;
+    };
+    let Some(before) = group.brief.clone() else {
+        return;
+    };
+    let changes: HashSet<_> = before
+        .actions
+        .iter()
+        .filter(|entry| entry.priority <= priority::Priority::Change)
+        .filter_map(|entry| match &entry.action {
+            Action::Result(ops) => ops.first()?.verb.split_whitespace().next(),
+            Action::Target("Fetched", ..) => Some("fetched"),
+            _ => None,
+        })
+        .collect();
+    cells.push(Arc::new(crate::history_cell::AgentMarkdownCell::new(
+        "Done.".into(),
+        &crate::test_support::test_path_buf("/repo"),
+    )));
+    view.sync_turn_details(cells, true, None);
+    cells.pop();
+    let rows = &view.turn_details.as_ref().unwrap().rows;
+    let Some(row @ TurnRow::Tools(group)) = &rows[anchor].row else {
+        panic!("lost completed heading")
+    };
+    let after = group.brief.as_ref().unwrap();
+    assert!(after.finished);
+    for (stat, width) in stats.iter_mut().zip([48, 80, 120]) {
+        let layout = row.layout(width, false, None, Vec::new(), false, &Default::default());
+        stat.completed += 1;
+        stat.height_changes +=
+            usize::from(layout.row_count() != 1 || layout.disclosure_row() != Some(0));
+        let fitted = after.row(width);
+        stat.overflows += usize::from(
+            fitted.line.width()
+                + usize::from(crate::history_cell::activity_preview::disclosure_indent(
+                    width,
+                ))
+                > usize::from(width),
+        );
+        let new = layout.activity_content().1.unwrap().to_ascii_lowercase();
+        stat.wrong_failures += usize::from(!new.ends_with(&after.suffix(fitted.hidden)));
+        if changes.is_empty() {
+            continue;
+        }
+        let old = before.render(width).line.to_string().to_ascii_lowercase();
+        let contains = |s: &str, word: &str| {
+            s.split(|c: char| !c.is_ascii_alphabetic())
+                .any(|s| s == word)
+        };
+        stat.changes += 1;
+        stat.change_before += usize::from(changes.iter().any(|v| contains(&old, v)));
+        stat.change_after += usize::from(changes.iter().any(|v| contains(&new, v)));
+        if changes.contains("merged") {
+            if !contains(&new, "merged") {
+                let entry = &after.actions[0];
+                let first = match &entry.action {
+                    Action::Result(ops) => ops[0].verb,
+                    _ => "other",
+                };
+                eprintln!(
+                    "Merge outside heading at {width} columns: first={first} combined={} failed={} hidden={}",
+                    entry.calls, after.failed, fitted.hidden
+                );
+            }
+            stat.merges += 1;
+            stat.merge_before += usize::from(contains(&old, "merged"));
+            stat.merge_after += usize::from(contains(&new, "merged"));
+        }
+    }
+}
+
 #[test]
 #[ignore = "Set ACTIVITY_SESSIONS to local rollout directories"]
 fn ag_replay_command_groups() -> std::io::Result<()> {
@@ -158,6 +253,7 @@ fn ag_replay_command_groups() -> std::io::Result<()> {
                 }
                 let next = payload["turn_id"].as_str().unwrap_or_default();
                 if item["type"] != "CommandExecution" || item["source"] != "unified_exec_startup" {
+                    complete_group(&mut view, &mut cells, &mut stats);
                     cells.clear();
                     continue;
                 }
@@ -166,6 +262,7 @@ fn ag_replay_command_groups() -> std::io::Result<()> {
                     continue;
                 }
                 if turn != next {
+                    complete_group(&mut view, &mut cells, &mut stats);
                     turn = next.to_owned();
                     cells.clear();
                 }
@@ -208,6 +305,7 @@ fn ag_replay_command_groups() -> std::io::Result<()> {
                     check_frame(row, anchor, w, &mut previous[i], &mut stats[i]);
                 }
             }
+            complete_group(&mut view, &mut cells, &mut stats);
         }
     }
     eprintln!("{} commands in {groups} groups", ids.len());

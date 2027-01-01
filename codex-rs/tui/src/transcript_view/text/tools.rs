@@ -25,7 +25,7 @@ pub(super) struct ToolRow {
 enum Content {
     Control {
         id: String,
-        label: Line<'static>,
+        label: HyperlinkLine,
     },
     Image {
         data: Arc<str>,
@@ -52,7 +52,7 @@ impl ToolBody {
         });
     }
 
-    pub(in crate::transcript_view) fn control(&mut self, id: String, label: Line<'static>) {
+    pub(in crate::transcript_view) fn control(&mut self, id: String, label: HyperlinkLine) {
         self.push(Content::Control { id, label });
     }
 
@@ -69,7 +69,7 @@ impl ToolBody {
         depth: detail::Detail,
         auxiliary: Vec<HyperlinkLine>,
         width: u16,
-        first: Option<(String, Line<'static>)>,
+        first: Option<(String, HyperlinkLine)>,
         header: HyperlinkLine,
         outcomes: bool,
     ) -> TextLayout {
@@ -89,6 +89,24 @@ impl ToolBody {
         layout.place_tool_rows();
         layout
     }
+}
+
+pub(super) fn command_line(label: &HyperlinkLine, prefix: String, width: u16) -> HyperlinkLine {
+    let indent = prefix.chars().count();
+    let mut line = label.line.clone();
+    line.spans.insert(0, prefix.into());
+    let clipped = line.width() > usize::from(width);
+    let mut out = HyperlinkLine::new(truncate_line_with_ellipsis_if_overflow(
+        line,
+        usize::from(width),
+    ));
+    let visible = out.width().saturating_sub(indent + usize::from(clipped));
+    out.hyperlinks = crate::terminal_hyperlinks::project_hyperlink_columns(
+        &label.hyperlinks,
+        0..visible,
+        indent,
+    );
+    out
 }
 
 impl TextLayout {
@@ -125,10 +143,7 @@ impl TextLayout {
                     } else {
                         " ".repeat(indent)
                     };
-                    let mut line = label.clone();
-                    line.spans.insert(0, prefix.into());
-                    let line =
-                        truncate_line_with_ellipsis_if_overflow(line, usize::from(self.width));
+                    let line = command_line(label, prefix, self.width);
                     self.insert_presentation_row(row, pos, indent, line);
                     row += 1;
                 }

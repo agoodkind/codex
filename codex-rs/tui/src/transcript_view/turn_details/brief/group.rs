@@ -11,6 +11,7 @@ pub(super) enum Family {
     Tool,
     Program(String),
     Review,
+    Combined,
     Resource,
     Operation(&'static str),
     Clock,
@@ -62,7 +63,8 @@ impl Phrase {
 
     // Prefer the exact scope over a match that relies on the local directory.
     pub fn affinity(&self, other: &Self) -> Option<u8> {
-        if self.family != other.family
+        if self.family == Family::Combined
+            || self.family != other.family
             || self.heading != other.heading
             || self.suffix != other.suffix
             || !self.scope.matches(&other.scope)
@@ -124,6 +126,25 @@ impl Phrase {
         }
     }
 
+    pub fn fit(&self, budget: usize, first: bool) -> HyperlinkLine {
+        let full = self.line(false);
+        if full.width() <= budget {
+            return full;
+        }
+        let mut compact = self.clone();
+        compact.suffix.clear();
+        if first
+            && let Some(short) = self.heading.strip_suffix(" PR")
+            && compact.line(true).width() > budget
+        {
+            compact.heading = short.to_owned();
+            if compact.line(true).width() > budget {
+                compact.heading = short.replace(" and ", ", ");
+            }
+        }
+        compact.line(true)
+    }
+
     pub fn line(&self, compact: bool) -> HyperlinkLine {
         let mut heading = self.heading.clone();
         if self.targets.len() > 1 {
@@ -164,10 +185,15 @@ impl Phrase {
             line.push_span(sep.into(), None);
             line.push_span((*detail).into(), None);
         }
-        if !self.suffix.is_empty() {
+        if !self.suffix.is_empty() && !(compact && self.family == Family::Combined) {
             line.push_span(self.suffix.clone().into(), None);
         }
-        if !compact && self.calls > 1 && self.targets.len() == 1 && !review {
+        if !compact
+            && self.calls > 1
+            && self.targets.len() == 1
+            && !review
+            && self.family != Family::Combined
+        {
             line.push_span(format!(" ×{}", self.calls).into(), None);
         }
         line

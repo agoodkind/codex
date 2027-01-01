@@ -61,6 +61,14 @@ impl Brief {
         if hidden > 0 {
             text.push_str(&format!(", +{} more", number(hidden)));
         }
+        if self.finished && self.executed > 0 {
+            if self.rejected > 0 {
+                text.push_str(&format!(", {} rejected", number(self.rejected)));
+            }
+            if self.interrupted > 0 {
+                text.push_str(&format!(", {} interrupted", number(self.interrupted)));
+            }
+        }
         if self.failed > 0 {
             text.push_str(&format!(", {} failed", number(self.failed)));
         }
@@ -72,6 +80,14 @@ impl Brief {
     }
 
     pub(in crate::transcript_view) fn row(&self, width: u16) -> Row {
+        if self.finished {
+            let reserve = self.suffix(0).len();
+            let full = self.fit(width, reserve);
+            if full.hidden == 0 {
+                return full;
+            }
+            return self.fit(width, self.suffix(self.executed).len());
+        }
         self.fit(width, MORE + FAILED)
     }
 
@@ -98,12 +114,16 @@ impl Brief {
                 Entry {
                     action: Action::Result(tree),
                     phrase: None,
+                    calls: 1,
+                    priority: super::priority::Priority::Change,
                 },
             ));
         }
         let joined = Entry {
             action: Action::Joined,
             phrase: None,
+            calls: 0,
+            priority: super::priority::Priority::Other,
         };
         for (checkout, combined) in &paired {
             if self
@@ -141,12 +161,18 @@ impl Brief {
         let limit = available
             .saturating_sub(reserve)
             .max(available.min("Ran 2 commands".len()));
-        for Entry { action, phrase } in actions {
+        for Entry {
+            action,
+            phrase,
+            calls,
+            ..
+        } in actions
+        {
             if matches!(action, Action::Joined) {
                 continue;
             }
             if row.hidden > 0 {
-                row.hidden += 1;
+                row.hidden += calls;
                 continue;
             }
             let first = groups.is_empty();
@@ -184,7 +210,7 @@ impl Brief {
                     used = width;
                     groups[i] = (Some(combined), next);
                 } else {
-                    row.hidden = 1;
+                    row.hidden = *calls;
                 }
                 if reads > 0 && matches!(action, Action::Read(_)) {
                     reads += 1;
@@ -198,6 +224,14 @@ impl Brief {
             let mut replace = false;
             let mut key = "";
             let mut next = match action {
+                Action::Result(_)
+                    if phrase
+                        .as_ref()
+                        .is_some_and(|p| p.family == super::group::Family::Combined) =>
+                {
+                    let combined = phrase.as_ref().unwrap();
+                    combined.fit(limit.saturating_sub(used + usize::from(!first) * 2), first)
+                }
                 Action::Run(_) | Action::Program(..) | Action::Result(_)
                     if counting
                         || (run > 0 && matches!(action, Action::Run(_)))
@@ -276,7 +310,7 @@ impl Brief {
             } else if let Some(width) = fit_row(&mut groups, None, used + 2 + next.width(), limit) {
                 used = width;
             } else {
-                row.hidden = 1;
+                row.hidden = *calls;
                 continue;
             }
             let mut topic = if replace { None } else { phrase.clone() };
@@ -431,7 +465,10 @@ fn result_line(
     (key, line)
 }
 
-pub(super) fn append(dest: &mut HyperlinkLine, src: HyperlinkLine) {
+pub(in crate::transcript_view::turn_details) fn append(
+    dest: &mut HyperlinkLine,
+    src: HyperlinkLine,
+) {
     let offset = dest.source_width();
     dest.line.spans.extend(src.line.spans);
     dest.hyperlinks
@@ -451,7 +488,9 @@ fn shorten(mut line: HyperlinkLine, width: usize) -> HyperlinkLine {
             break;
         }
         let size = span.width();
-        if size > excess + 2 && (offset > 0 || line.hyperlinks.is_empty()) {
+        if size > excess + 2
+            && (offset > 0 || line.hyperlinks.is_empty() && !span.content.ends_with(' '))
+        {
             let cut = middle_label(&span.content, size - excess);
             span.content = cut.into();
             let removed = size - span.width();

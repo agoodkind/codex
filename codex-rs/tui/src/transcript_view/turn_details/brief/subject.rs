@@ -63,7 +63,9 @@ fn result(result: &Outcome) -> Option<Phrase> {
     let parts = short.parts.as_slice();
     if let Some(detail) = review_detail(result, short) {
         let (label, link) = match parts {
-            [Part::Link(label, url)] => (label, Some(url.as_str())),
+            [Part::Link(label, url)] | [Part::Text("PR "), Part::Link(label, url)] => {
+                (label, Some(url.as_str()))
+            }
             [Part::Text("PR "), Part::Name(label)] => (label, None),
             _ => return None,
         };
@@ -71,7 +73,12 @@ fn result(result: &Outcome) -> Option<Phrase> {
         let mut number = HyperlinkLine::default();
         number.push_span(Span::raw(format!("#{id}")).bold().underlined(), link);
         let mut phrase = Phrase::new(Family::Review, "Viewed PR", number);
-        phrase.scope.repo = (!repo.is_empty()).then(|| repo.to_owned());
+        phrase.scope.repo = (!repo.is_empty()).then(|| repo.to_owned()).or_else(|| {
+            link?
+                .strip_prefix("https://github.com/")?
+                .split_once("/pull/")
+                .map(|(repo, _)| repo.to_owned())
+        });
         if detail != "details" {
             phrase.details.push(detail);
         }

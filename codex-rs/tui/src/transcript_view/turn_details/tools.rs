@@ -1,5 +1,6 @@
 //! [ag] A group can contain several calls in one history cell.
 use super::*;
+use ratatui::text::Span;
 use std::collections::HashSet;
 
 pub(super) fn additional_ids(ids: &[String], start: usize, count: usize) -> Vec<String> {
@@ -22,6 +23,24 @@ pub(super) fn uses_details(cell: &dyn HistoryCell) -> bool {
                 .iter_calls()
                 .any(crate::exec_cell::ExecCall::is_unified_exec_interaction)
     })
+}
+
+fn command_line(prefix: &str, label: &str, links: &[(String, String)]) -> HyperlinkLine {
+    let mut line = HyperlinkLine::from(prefix.to_owned());
+    let mut rest = label;
+    for (number, url) in links {
+        let Some((left, right)) = rest.split_once(number) else {
+            continue;
+        };
+        if right.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        line.push_span(left.to_owned().into(), None);
+        line.push_span(Span::raw(number.clone()).bold().underlined(), Some(url));
+        rest = right;
+    }
+    line.push_span(rest.to_owned().into(), None);
+    line
 }
 
 impl TurnRow {
@@ -99,7 +118,8 @@ impl TurnRow {
                     !c.is_unified_exec_interaction()
                         && c.output.as_ref().is_none_or(|o| o.exit_code.is_some())
                 });
-            let state = self.marks().get(index).copied();
+            let mark = self.marks().get(index);
+            let state = mark.map(|m| m.state);
             let failed = state == Some(brief::State::Failed);
             let title = shell
                 .and_then(|c| c.output.as_ref())
@@ -113,16 +133,24 @@ impl TurnRow {
                 });
             let marker = state.map_or("", brief::State::mark);
             let label = title.replace(char::is_control, " ");
-            let line = Line::from(format!("{arrow} {marker}{label}"));
-            let line = if failed { line.red() } else { line.dim() };
+            let mut line = command_line(
+                &format!("{arrow} {marker}"),
+                &label,
+                mark.map_or(&[][..], |m| m.links.as_slice()),
+            );
+            line.line = if failed {
+                line.line.red()
+            } else {
+                line.line.dim()
+            };
             if index != 0 {
                 body.control(key.clone(), line);
             } else if nested {
                 first = Some((key.clone(), line));
             } else if group.is_none() {
-                let mut line = line;
-                line.spans.insert(0, "  ".into());
-                header = HyperlinkLine::new(line);
+                header = HyperlinkLine::from("  ");
+                header.line.style = line.line.style;
+                brief::append(&mut header, line);
             }
             if !open {
                 continue;
@@ -163,7 +191,10 @@ impl TurnRow {
                 let mut lines =
                     crate::history_cell::tool_lines(&raw, body_width.saturating_sub(2)).into_iter();
                 let command = lines.next().map(|l| l.line.to_string()).unwrap_or_default();
-                body.control(input_id, Line::from(format!("{arrow} {command}")).dim());
+                body.control(
+                    input_id,
+                    HyperlinkLine::new(Line::from(format!("{arrow} {command}")).dim()),
+                );
                 body.append(lines.collect(), bidi_layout);
                 if show_input && let Some(details) = cell.tool_details(index, body_width, false) {
                     body.append(details.output, bidi_layout)
@@ -179,7 +210,10 @@ impl TurnRow {
             };
             if let Some(input) = details.input {
                 let arrow = if show_input { "▾" } else { "▸" };
-                body.control(input_id, Line::from(format!("{arrow} Input")).dim());
+                body.control(
+                    input_id,
+                    HyperlinkLine::new(Line::from(format!("{arrow} Input")).dim()),
+                );
                 body.append(input, bidi_layout);
             }
             if details.output.is_empty() {

@@ -29,6 +29,137 @@ fn summary(cells: &[Arc<dyn HistoryCell>]) -> String {
 }
 
 #[test]
+fn ag_finish_prioritizes_the_merge_and_links_each_command() {
+    let url = "https://github.com/org/app/pull/1750";
+    let mut cells = vec![
+        run("cat README.md", "/app", ""),
+        run("gh pr view 1750 --json url", "/app", url),
+        run("git status", "/app", ""),
+        run(
+            "gh stack merge 1750 --yes",
+            "/app",
+            "Merged #1750 into main",
+        ),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    assert!(text(&render(&mut view, &cells, 80, 14)).contains("▸ Read README.md"));
+    cells.push(assistant_message("Done.", Some(MessagePhase::FinalAnswer)));
+    view.sync_turn_details(&cells, true, None);
+    let screen = strip_osc8(&text(&render(&mut view, &cells, 120, 14)));
+    let heading = "Viewed and merged PR #1750 into main, Checked app status, Read README.md";
+    assert!(screen.contains(heading), "{screen}");
+    let point = view
+        .area
+        .positions()
+        .find(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
+        .unwrap();
+    assert!(view.toggle_disclosure_at(&cells, 4, point.y));
+    for width in [120, 48, 80] {
+        let screen = strip_osc8(&text(&render(&mut view, &cells, width, 14)));
+        assert!(screen.contains("▾ Viewed and merged PR #1750"), "{screen}");
+        assert!(screen.find("▸ Viewed PR").unwrap() < screen.find("▸ Merged PR").unwrap());
+        assert_eq!(
+            view.area
+                .positions()
+                .filter(|p| view.link_at(p.x, p.y).as_deref() == Some(url))
+                .count(),
+            15,
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn ag_finish_keeps_distinct_repositories_and_counts_grouped_calls() {
+    let mut cells = vec![
+        run("gh pr view 42 -R org/api", "/app", ""),
+        run(
+            "gh stack merge 42 --yes -R org/web",
+            "/app",
+            "Merged #42 into main",
+        ),
+        run("git branch feature", "/app", ""),
+        run("git switch feature", "/app", "Switched to branch 'feature'"),
+    ];
+    cells.push(assistant_message("Done.", Some(MessagePhase::FinalAnswer)));
+    let screen = summary(&cells);
+    assert!(
+        screen.contains(
+            "Merged PR org/web#42 into main, Created and switched to branch feature, Viewed PR #42"
+        ),
+        "{screen}"
+    );
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let narrow = strip_osc8(&text(&render(&mut view, &cells, 48, 14)));
+    assert!(narrow.contains(", +3 more"), "{narrow}");
+}
+
+#[test]
+fn ag_finish_joins_only_matching_packages_and_worktrees() {
+    let screen = summary(&[
+        run("cargo build -p demo", "/app", "Finished dev profile"),
+        run(
+            "git worktree add --detach api",
+            "/app",
+            "Preparing worktree (detached HEAD aabbcc)",
+        ),
+        run(
+            "cargo test -p demo",
+            "/app",
+            "test result: ok. 2 passed; 0 failed; 0 ignored",
+        ),
+        run("git worktree remove api", "/app", ""),
+        assistant_message("Done.", Some(MessagePhase::FinalAnswer)),
+    ]);
+    assert!(
+        screen.contains("Created and removed worktree api, Built and tested demo"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn ag_finished_heading_keeps_each_link_and_counts_each_underlying_command() {
+    let cells = [
+        run("gh pr view 8 -R org/api", "/app", ""),
+        run("gh pr view 8 -R org/web", "/app", ""),
+        run(
+            "gh pr checks 8 -R org/api --json state",
+            "/app",
+            r#"[{"state":"SUCCESS"}]"#,
+        ),
+        run(
+            "gh stack merge 8 --yes -R org/web",
+            "/app",
+            "Merged #8 into main",
+        ),
+        run("git add src", "/app", ""),
+        run("git commit -m change", "/app", "[main 1a2b3c4] change"),
+        assistant_message("Done.", Some(MessagePhase::FinalAnswer)),
+    ];
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let narrow = strip_osc8(&text(&render(&mut view, &cells, 48, 12)));
+    assert!(
+        narrow.contains("Viewed and merged PR #8 into main, +4 more"),
+        "{narrow}"
+    );
+    let wide = strip_osc8(&text(&render(&mut view, &cells, 140, 12)));
+    assert!(wide.contains("Viewed and checked PR #8"), "{wide}");
+    for repo in ["api", "web"] {
+        let url = format!("https://github.com/org/{repo}/pull/8");
+        assert_eq!(
+            view.area
+                .positions()
+                .filter(|p| view.link_at(p.x, p.y).as_deref() == Some(&url))
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
 fn ag_review_reads_share_only_a_confirmed_target() {
     let url = "https://github.com/org/app/pull/42";
     let calls = vec![
