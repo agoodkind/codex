@@ -878,7 +878,7 @@ use system_paths::system_config_toml_file_with_overrides;
 #[cfg(any(unix, windows))]
 use system_paths::system_requirements_toml_file;
 use system_paths::system_requirements_toml_file_with_overrides;
-#[cfg(all(test, windows))]
+#[cfg(windows)]
 use system_paths::windows_codex_system_dir;
 #[cfg(all(test, windows))]
 use system_paths::windows_program_data_dir_from_known_folder;
