@@ -4,7 +4,6 @@ use crate::chatwidget::tests::helpers::render_bottom_popup;
 use codex_config::config_toml::delegation::Capability;
 use codex_config::config_toml::delegation::Member;
 use codex_protocol::delegation::CoordinationLevel;
-use codex_settings::subagent::stage_delete;
 use codex_settings::subagent::stage_save;
 use pretty_assertions::assert_eq;
 
@@ -47,6 +46,50 @@ fn draft(id: &str, name: &str, provider: &str) -> Draft {
 }
 
 #[tokio::test]
+async fn ag_delegation_settings_show_selected_help_below_rows_on_narrow_screens() {
+    let mut app = Box::pin(make_test_app()).await;
+    app.open_delegation();
+
+    let narrow = render_bottom_popup(&app.chat_widget, 60);
+    let back = narrow.find("Back").expect("Back row");
+    let help = narrow
+        .find("Create and manage teams of agents.")
+        .expect("Agent Teams description");
+    assert!(help > back, "{narrow}");
+    assert!(
+        !narrow.contains("Choose which team Codex uses by default."),
+        "{narrow}"
+    );
+
+    app.chat_widget
+        .handle_key_event(crossterm::event::KeyCode::Down.into());
+    let narrow = render_bottom_popup(&app.chat_widget, 60);
+    let back = narrow.find("Back").expect("Back row");
+    let help = narrow
+        .find("Choose which team Codex uses by default.")
+        .expect("Global Default description");
+    assert!(help > back, "{narrow}");
+    assert!(
+        !narrow.contains("Create and manage teams of agents."),
+        "{narrow}"
+    );
+
+    let wide = render_bottom_popup(&app.chat_widget, 106);
+    assert!(
+        wide.lines().any(|line| line.contains("Agent Teams")
+            && line.contains("0 saved teams")
+            && line.contains("Create and manage teams of agents.")),
+        "{wide}"
+    );
+    assert!(
+        wide.lines().any(|line| line.contains("Global Default")
+            && line.contains("Not Set")
+            && line.contains("Choose which team Codex uses by default.")),
+        "{wide}"
+    );
+}
+
+#[tokio::test]
 async fn ag_plan_delegation_waits_for_an_explicit_level() {
     let mut app = Box::pin(make_test_app()).await;
     let team = draft("first", "Everyday", "openai").team;
@@ -55,8 +98,14 @@ async fn ag_plan_delegation_waits_for_an_explicit_level() {
         .show_selection_view(fork::delegation_view(menu));
     let popup = render_bottom_popup(&app.chat_widget, 106);
     assert!(popup.contains("Choose a Level"), "{popup}");
-    assert!(popup.contains("review its tools"), "{popup}");
-    assert!(popup.contains("Confirm a coordination level."), "{popup}");
+    assert!(
+        popup.contains("Confirm a coordination level first."),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("Work begins when you select Implement Plan."),
+        "{popup}"
+    );
     app.chat_widget
         .handle_key_event(crossterm::event::KeyCode::Down.into());
     app.chat_widget
@@ -71,7 +120,7 @@ async fn ag_plan_delegation_waits_for_an_explicit_level() {
 }
 
 #[tokio::test]
-async fn ag_empty_team_menu_separates_capabilities_at_tablet_width() {
+async fn ag_empty_team_menu_explains_when_the_first_team_becomes_default() {
     let mut app = Box::pin(make_test_app()).await;
     let menu = ui::list(
         &Delegation::default(),
@@ -84,14 +133,10 @@ async fn ag_empty_team_menu_separates_capabilities_at_tablet_width() {
         .show_selection_view(fork::delegation_view(menu));
     for width in [60, 106] {
         let popup = render_bottom_popup(&app.chat_widget, width);
-        for capability in Capability::ALL {
-            assert!(
-                popup
-                    .lines()
-                    .any(|line| line.trim_start().starts_with(capability.label())),
-                "{popup}"
-            );
-        }
+        assert!(
+            popup.contains("The first team becomes the global default for Delegation."),
+            "{popup}"
+        );
         assert!(
             popup.contains("New Team") && popup.contains("Back"),
             "{popup}"
@@ -123,19 +168,20 @@ async fn ag_agent_teams_render_the_full_roster_on_separate_lines() {
     let popup = render_bottom_popup(&app.chat_widget, 100);
     let members = popup
         .lines()
-        .filter(|line| line.contains("Coordinator:") || line.contains("Speed:"))
+        .filter(|line| line.contains("Coordinator") || line.contains("Speed"))
         .collect::<Vec<_>>();
     assert_eq!(members.len(), 3, "{popup}");
     assert!(
-        members[0].contains("Coordinator: OpenAI / coordinator (High)"),
+        members[0].contains("OpenAI / coordinator (High)")
+            && members[0].contains("Assigns tasks and reviews"),
         "{popup}"
     );
     assert!(
-        members[1].contains("Speed: Other Provider / Worker Model (Low)"),
+        members[1].contains("Other Provider / Worker Model (Low)"),
         "{popup}"
     );
     assert!(
-        members[2].contains("Speed: Other Provider / Worker Model (Medium)"),
+        members[2].contains("Other Provider / Worker Model (Medium)"),
         "{popup}"
     );
 }
@@ -179,17 +225,92 @@ async fn ag_agent_teams_save_and_replace_referenced_global_default() -> Result<(
         Some(second.team.clone())
     );
 
-    assert!(stage_delete(&mut config, "first", None).is_err());
-    stage_delete(&mut config, "first", Some("second".into()))?;
+    let mut deleting = first.clone();
+    deleting.original = Some(first.team);
+    let replacements = ui::confirm_delete(
+        &config,
+        deleting.clone(),
+        None,
+        0,
+        &ui::TeamLabels::default(),
+    )?;
+    let choose_replacement = menu_action(&replacements, 0);
+    assert!(matches!(choose_replacement, Action::ConfirmReplacement(..)));
+    app.delegation_action(&mut server, choose_replacement)
+        .await?;
+    let popup = render_bottom_popup(&app.chat_widget, 106);
+    assert!(popup.contains("Delete First Team?"), "{popup}");
+    assert!(
+        popup.contains("Second Team will become the global default."),
+        "{popup}"
+    );
+    assert!(
+        popup
+            .lines()
+            .any(|line| line.contains("›") && line.contains("Back")),
+        "{popup}"
+    );
+    assert_eq!(app.load_local_settings().await?.0.delegation, config);
+
+    let confirmation = ui::confirm_delete(
+        &config,
+        deleting.clone(),
+        Some("second"),
+        0,
+        &ui::TeamLabels::default(),
+    )?;
+    let back = menu_action(
+        &confirmation,
+        confirmation
+            .initial_selected_idx
+            .expect("initial selection"),
+    );
+    assert!(matches!(back, Action::ConfirmDelete(_)));
+    app.delegation_action(&mut server, back).await?;
+    assert_eq!(app.load_local_settings().await?.0.delegation, config);
+
+    let stale_delete = menu_action(&confirmation, 0);
+    config
+        .provider_overrides
+        .insert("new.account".into(), "first".into());
     app.save_team_preferences(&mut server, config.clone())
         .await?;
-    let (reopened, _) = app.load_local_settings().await?;
-    assert_eq!(reopened.delegation, config);
+    app.delegation_action(&mut server, stale_delete).await?;
+    assert_eq!(app.load_local_settings().await?.0.delegation, config);
+
+    let confirmation = ui::confirm_delete(
+        &config,
+        deleting,
+        Some("second"),
+        0,
+        &ui::TeamLabels::default(),
+    )?;
+    app.delegation_action(&mut server, menu_action(&confirmation, 0))
+        .await?;
+    let config = app.load_local_settings().await?.0.delegation;
     assert_eq!(config.teams, [second.team]);
     assert_eq!(config.default_team.as_deref(), Some("second"));
     assert_eq!(
         config.provider_overrides,
         BTreeMap::from([("openai".into(), "second".into())])
     );
+
+    let override_menu =
+        ui::choose_preference(&config, Some(("openai", 0)), &ui::TeamLabels::default());
+    assert_eq!(override_menu.items[0].name, "Use Global Default");
+    assert_eq!(override_menu.items[0].value.as_deref(), Some("Second Team"));
+    assert!(!override_menu.items[0].is_current);
+    app.delegation_action(&mut server, menu_action(&override_menu, 0))
+        .await?;
+    let inherited = app.load_local_settings().await?.0.delegation;
+    assert_eq!(inherited.default_team.as_deref(), Some("second"));
+    assert!(inherited.provider_overrides.is_empty());
     Ok(())
+}
+
+fn menu_action(menu: &codex_settings::Menu, index: usize) -> Action {
+    let codex_settings::Event::Delegation(action) = &menu.items[index].event else {
+        panic!("expected a team action")
+    };
+    action.as_ref().clone()
 }

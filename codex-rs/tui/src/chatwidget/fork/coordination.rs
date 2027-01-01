@@ -5,6 +5,7 @@ use crate::bottom_pane::MultiSelectItem;
 use crate::bottom_pane::MultiSelectPicker;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+use crate::bottom_pane::delegation_columns;
 use codex_config::config_toml::delegation::Access;
 use codex_config::config_toml::delegation::Selection;
 use codex_config::config_toml::delegation::Team;
@@ -173,22 +174,26 @@ impl ChatWidget {
 
     fn show_levels(&mut self, destination: Destination) {
         let default = self.local_settings.delegation.access;
-        let (title, guidance, current, back) = match &destination {
+        let in_turn = "Changes can take effect during the current turn. Tools already running finish normally.";
+        let (title, note, current, back) = match &destination {
             Destination::Global => (
                 "Default Coordination Level",
-                "Choose how much work the coordinator does across teams. Chats with their own level keep it.",
+                format!(
+                    "This setting applies to all teams unless a chat has its own coordination level. {in_turn}"
+                ),
                 Some(default),
                 Some(Action::Root(3)),
             ),
             Destination::Chat => (
                 "Coordination Level for This Chat",
-                "Choose how much work the coordinator does in this chat. Select Use Global Default to reset it.",
+                format!("This setting applies only to the current chat. {in_turn}"),
                 self.coordination_choice().coordination(),
                 None,
             ),
             Destination::Plan(thread, team, selected) => (
                 "Choose a Coordination Level",
-                "Choose how the coordinator shares this work with subagents. Review its tools on the next screen.",
+                "Codex will ask which tools the coordinator can use before implementation begins."
+                    .to_owned(),
                 *selected,
                 Some(Action::ReturnToPlan(*thread, team.clone(), *selected)),
             ),
@@ -203,9 +208,20 @@ impl ChatWidget {
                     Destination::Global => Action::Customize(true, value),
                     Destination::Chat => Action::Customize(false, value),
                 };
+                let (role, description) = match level {
+                    CoordinationLevel::Delegate => ("Manage", "Assigns all work to subagents."),
+                    CoordinationLevel::Review => {
+                        ("Review", "Checks results and requests corrections.")
+                    }
+                    CoordinationLevel::Help => ("Assist", "Handles smaller tasks directly."),
+                    CoordinationLevel::Share => {
+                        ("Implement", "Shares implementation with subagents.")
+                    }
+                };
                 SelectionItem {
                     name: value.label(),
-                    description: Some(level.instructions().to_owned()),
+                    category_tag: Some(role.into()),
+                    description: Some(description.into()),
                     is_current: selected.is_some(),
                     actions: vec![Box::new(move |tx| {
                         tx.send(AppEvent::ForkSetting(event(action.clone())));
@@ -233,9 +249,13 @@ impl ChatWidget {
             });
         }
         items.push(SelectionItem::back());
-        self.bottom_pane.show_selection_view(SelectionViewParams {
+        let params = SelectionViewParams {
             title: Some(title.into()),
-            subtitle: Some(guidance.into()),
+            subtitle: Some(
+                "The coordination level determines how much work the coordinator performs and how much it assigns to subagents."
+                    .into(),
+            ),
+            footer_note: Some(Line::from(note)),
             on_cancel: Some(Box::new(move |tx| {
                 if let Some(action) = &back {
                     tx.send(AppEvent::ForkSetting(event(action.clone())));
@@ -244,7 +264,11 @@ impl ChatWidget {
             initial_selected_idx: items.iter().position(|item| item.is_current),
             items,
             ..SelectionViewParams::picker()
-        });
+        };
+        self.bottom_pane.show_selection_view(delegation_columns(
+            params,
+            Some(("Level", "Coordinator’s Role", "Description")),
+        ));
     }
 
     pub(crate) fn open_access_checkboxes(&mut self, global: bool, access: Access) {
@@ -272,19 +296,19 @@ impl ChatWidget {
             (
                 "files",
                 "Inspect Files",
-                "Read files, list directories and search text.",
+                "Read files and search the workspace.",
                 access.inspect,
             ),
             (
                 "web",
                 "Search the Web",
-                "Search when the provider supports it.",
+                "Look up information online.",
                 access.web,
             ),
             (
                 "commands",
                 "Run Commands and Edit Files",
-                "Commands can also read files. Workspace restrictions still apply.",
+                "Execute commands and modify files.",
                 access.commands,
             ),
         ]
@@ -304,20 +328,21 @@ impl ChatWidget {
         });
         let thread = self.thread_id;
         let catalog = self.model_catalog.clone();
-        let guidance = match destination {
-            Destination::Global => {
-                "Choose the coordinator’s default tools for all teams. Subagent permissions stay unchanged."
-            }
-            Destination::Chat => {
-                "Choose the tools the coordinator can use in this chat. Subagent permissions stay unchanged."
-            }
+        let timing = match destination {
             Destination::Plan(..) => {
-                "Choose the tools the coordinator can use. Press Enter to review the plan settings before starting."
+                "Select Implement Plan to apply these permissions and start work."
+            }
+            Destination::Global | Destination::Chat => {
+                "Changes apply to subsequent tool calls, including during the current turn."
             }
         };
+        let note = format!("Workspace restrictions and approval settings still apply. {timing}");
         let picker = MultiSelectPicker::builder(
             access.level.label().into(),
-            Some(guidance.into()),
+            Some(
+                "These permissions control which tools the coordinator can use directly. Each subagent keeps its own permissions."
+                    .into(),
+            ),
             self.app_event_tx.clone(),
         )
         .list_keymap(self.bottom_pane.list_keymap())
@@ -344,7 +369,9 @@ impl ChatWidget {
             }
         })
         .build()
-        .with_item_name_width("Run Commands and Edit Files".len());
+        .with_item_name_width("Run Commands and Edit Files".len())
+        .with_wrapped_rows()
+        .with_footer_note(Line::from(note));
         self.bottom_pane.show_view(Box::new(picker));
     }
 }

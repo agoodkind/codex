@@ -49,16 +49,34 @@ fn ag_team_picker_lists_every_member_and_uses_provider_display_names() {
         )]),
     };
     let mode = ModeKind::DelegationWeb;
-    let menu = list(&config, Some(&team), TeamList::Chat(mode), &labels, 0);
-    let row = &menu.items[0];
+    let settings = list(&config, None, TeamList::Settings, &labels, 0);
+    assert_eq!(
+        settings.items[0].details,
+        [
+            (
+                "Coordinator".into(),
+                "OpenAI / Lead Model (High)".into(),
+                "Assigns tasks and reviews results.".into()
+            ),
+            (
+                "Speed".into(),
+                "OpenAI / Lead Model (High)".into(),
+                "Handles quick and simple tasks.".into()
+            ),
+            (
+                "Speed".into(),
+                "Work Gateway / helper (Model Default)".into(),
+                "Handles quick and simple tasks.".into()
+            ),
+        ]
+    );
+    let chat = list(&config, Some(&team), TeamList::Chat(mode), &labels, 0);
+    let row = &chat.items[0];
     assert_eq!(row.name, "Lead Team (Global Default)");
     assert!(row.is_current);
-    assert_eq!(
-        row.description.as_deref(),
-        Some(
-            "Coordinator: OpenAI / Lead Model (High)\nSpeed: OpenAI / Lead Model (High)\nSpeed: Work Gateway / helper (Model Default)"
-        )
-    );
+    assert_eq!(chat.columns, Some(("Team", "Coordinator", "Subagents")));
+    assert_eq!(row.value.as_deref(), Some("OpenAI / Lead Model"));
+    assert_eq!(row.description.as_deref(), Some("2 subagents"));
     assert!(
         matches!(&row.event, Event::Delegation(action) if matches!(action.as_ref(), Action::Apply(selected_mode, selected) if *selected_mode == mode && selected == &team))
     );
@@ -90,10 +108,7 @@ fn ag_empty_team_preferences_open_the_editor_with_their_own_return_destination()
     let config = Delegation::default();
     let labels = TeamLabels::default();
     let teams = list(&config, None, TeamList::Settings, &labels, 0);
-    let help = teams.subtitle.expect("empty team guidance");
-    for capability in Capability::ALL {
-        assert!(help.contains(capability.description()));
-    }
+    assert_eq!(teams.items[0].name, "New Team");
     let global = choose_preference(&config, None, &labels);
     let overrides = provider_overrides(&config, &labels.providers, 0);
     let draft_for = |view: &Menu| {
@@ -134,15 +149,8 @@ fn ag_provider_overrides_identify_the_inherited_team() {
     };
     let providers = ProviderNames::from([("openai".into(), "OpenAI".into())]);
     let view = provider_overrides(&config, &providers, 0);
-    assert_eq!(
-        view.items[0].description.as_deref(),
-        Some("Global Default (Lead Team)")
-    );
-    assert!(
-        view.subtitle
-            .expect("override guidance")
-            .contains("before entering Delegation")
-    );
+    assert_eq!(view.items[0].value.as_deref(), Some("Lead Team"));
+    assert_eq!(view.items[0].description.as_deref(), Some("Global Default"));
 }
 
 #[test]
@@ -152,7 +160,7 @@ fn ag_plan_requires_access_confirmation_before_enabling_implementation() {
     let incomplete = plan(thread, Some(team.clone()), None, 0);
     assert_eq!(
         incomplete.items[2].disabled_reason.as_deref(),
-        Some("Confirm a coordination level.")
+        Some("Confirm a coordination level first.")
     );
     assert!(
         matches!(&incomplete.on_cancel, Some(Event::Delegation(action)) if matches!(action.as_ref(), Action::ReopenPlan(owner) if *owner == thread))
@@ -171,7 +179,7 @@ fn ag_plan_requires_access_confirmation_before_enabling_implementation() {
         plan(thread, None, Some(access), 1).items[2]
             .disabled_reason
             .as_deref(),
-        Some("Choose an agent team.")
+        Some("Choose an agent team first.")
     );
 }
 
@@ -210,5 +218,60 @@ fn ag_team_edits_preserve_permissions_and_the_original_chat() -> color_eyre::Res
     assert_eq!(selection.previous, first.previous);
     assert_eq!(selection.effort, Some(ReasoningEffort::Low));
     assert!(validate_target(&selection.team.coordinator, &[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn ag_deleting_a_team_uses_saved_names_and_clears_only_its_overrides() -> color_eyre::Result<()> {
+    let default = team();
+    let mut other = default.clone();
+    other.id = "other-team".into();
+    other.name = "Other Team".into();
+    let mut config = Delegation {
+        default_team: Some(default.id.clone()),
+        teams: vec![default.clone(), other.clone()],
+        provider_overrides: BTreeMap::from([
+            ("personal".into(), default.id.clone()),
+            ("work".into(), other.id.clone()),
+        ]),
+        ..Default::default()
+    };
+    let mut draft = Draft {
+        team: other.clone(),
+        original: Some(other),
+        list: TeamList::Settings,
+        list_index: 1,
+    };
+    draft.team.name = "Unsaved Name".into();
+    let labels = TeamLabels {
+        providers: ProviderNames::from([("work".into(), "Work Gateway".into())]),
+        ..Default::default()
+    };
+    let confirmation = confirm_delete(&config, draft, None, 0, &labels)?;
+    assert_eq!(confirmation.title, "Delete Other Team?");
+    assert_eq!(
+        confirmation.subtitle.as_deref(),
+        Some(
+            "Deleting Other Team removes it from all accounts. Work Gateway will use the global default, Lead Team."
+        )
+    );
+    assert_eq!(confirmation.initial_selected_idx, Some(1));
+    let Event::Delegation(action) = &confirmation.items[0].event else {
+        panic!("expected a team action");
+    };
+    let Action::Delete(_, deletion) = action.as_ref() else {
+        panic!("expected a deletion");
+    };
+    stage_delete(&mut config, deletion)?;
+    assert_eq!(config.teams, [default.clone()]);
+    assert_eq!(config.default_team, Some(default.id.clone()));
+    assert_eq!(
+        config.provider_overrides,
+        BTreeMap::from([("personal".into(), default.id.clone())])
+    );
+
+    let last = prepare_deletion(&config, &default, None)?;
+    stage_delete(&mut config, &last)?;
+    assert_eq!(config, Delegation::default());
     Ok(())
 }

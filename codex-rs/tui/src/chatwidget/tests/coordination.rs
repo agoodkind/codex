@@ -104,6 +104,25 @@ async fn ag_delegation_checkboxes_select_files_and_web_independently() {
 }
 
 #[tokio::test]
+async fn ag_delegation_permissions_remain_readable_in_a_narrow_picker() {
+    let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
+    chat.open_access_checkboxes(false, CoordinationLevel::Delegate.suggested());
+    let popup = render_bottom_popup(&chat, 64);
+    let rendered = popup.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    for phrase in [
+        "Each subagent keeps its own permissions.",
+        "Inspect Files Read files and search the workspace.",
+        "Search the Web Look up information online.",
+        "Run Commands and Edit Files Execute commands and modify files.",
+        "Workspace restrictions and approval settings still apply.",
+        "Changes apply to subsequent tool calls, including during the current turn.",
+    ] {
+        assert_eq!(rendered.matches(phrase).count(), 1, "{popup}");
+    }
+}
+
+#[tokio::test]
 async fn ag_preferred_startup_mode_only_affects_fresh_chats() {
     use codex_config::config_toml::delegation::StartupMode;
     let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
@@ -146,6 +165,15 @@ async fn ag_plan_back_returns_to_levels_without_applying_permissions() {
         let permissions = render_bottom_popup(&chat, 106);
         assert!(permissions.contains("Verify and Review"), "{permissions}");
         assert!(permissions.contains("Back"), "{permissions}");
+        let rendered = permissions.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            rendered.contains("Select Implement Plan to apply these permissions and start work."),
+            "{permissions}"
+        );
+        assert!(
+            !rendered.contains("during the current turn"),
+            "{permissions}"
+        );
         if back == KeyCode::Enter {
             chat.handle_key_event(KeyCode::End.into());
         }

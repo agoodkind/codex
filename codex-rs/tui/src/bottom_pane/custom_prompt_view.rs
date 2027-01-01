@@ -100,6 +100,11 @@ impl CustomPromptView {
         self
     }
 
+    pub(crate) fn with_submit_label(mut self, label: &'static str) -> Self {
+        self.submit_label = label;
+        self
+    }
+
     /// Keep the prompt open while its submission opens a child view.
     pub(crate) fn with_child_flow(mut self, submit_label: &'static str) -> Self {
         self.submit_label = submit_label;

@@ -36,7 +36,10 @@ pub use picker_menu::preference_event;
 
 pub struct Choice {
     pub name: String,
+    pub value: Option<String>,
     pub description: Option<String>,
+    pub details: Vec<(String, String, String)>,
+    pub section: Option<String>,
     pub search_value: Option<String>,
     pub event: Event,
     pub is_current: bool,
@@ -49,6 +52,8 @@ pub struct Menu {
     pub view_id: &'static str,
     pub title: String,
     pub subtitle: Option<String>,
+    pub note: Option<String>,
+    pub columns: Option<(&'static str, &'static str, &'static str)>,
     pub initial_selected_idx: Option<usize>,
     pub items: Vec<Choice>,
     pub is_searchable: bool,
@@ -84,7 +89,10 @@ pub enum Event {
 fn row(name: impl Into<String>, event: Event, selected: bool, dismiss: bool) -> Choice {
     Choice {
         name: name.into(),
+        value: None,
         description: None,
+        details: Vec::new(),
+        section: None,
         search_value: None,
         event,
         is_current: selected,
@@ -110,6 +118,8 @@ fn view(page: Page, items: Vec<Choice>) -> Menu {
         view_id: page.label(),
         title: page.label().into(),
         subtitle: None,
+        note: None,
+        columns: None,
         initial_selected_idx: items.iter().position(|item| item.is_current),
         items,
         is_searchable: false,

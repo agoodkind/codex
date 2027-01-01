@@ -3,11 +3,13 @@
 //! These surfaces are tightly related because changing one often redirects
 //! into another, especially while Plan mode is active.
 
+use super::provider_models::team;
 use super::provider_models::team::TEAM_ADVANCED_VIEW_ID;
 use super::provider_models::team::TEAM_REASONING_VIEW_ID;
 use super::provider_models::team::TeamModelSelection;
 use super::session_model_selection::PickerScope;
 use super::*;
+use crate::bottom_pane::delegation_columns;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
 use crate::update_versions::ServerVersionNoticeKind;
 use crate::update_versions::server_version_notice_kind;
@@ -692,8 +694,8 @@ impl ChatWidget {
         let mut items: Vec<SelectionItem> = Vec::new();
         for choice in choices.iter() {
             let effort = choice.clone();
-            let mut effort_label = if team.is_some() && effort == ReasoningEffortConfig::XHigh {
-                "Extra High".to_owned()
+            let mut effort_label = if team.is_some() {
+                team::effort_label(&effort)
             } else {
                 Self::reasoning_effort_label(&effort)
             };
@@ -710,7 +712,7 @@ impl ChatWidget {
             let show_warning = provider.as_deref().is_none_or(|id| id == "openai")
                 && warn_for_model
                 && warn_effort.as_ref() == Some(&effort);
-            let selected_description = if show_warning {
+            let selected_description = if team.is_none() && show_warning {
                 warning_text.as_ref().map(|warning_message| {
                     description.as_ref().map_or_else(
                         || warning_message.clone(),
@@ -719,6 +721,15 @@ impl ChatWidget {
                 })
             } else {
                 None
+            };
+            let selected_note = warning_text
+                .as_ref()
+                .filter(|_| team.is_some() && show_warning)
+                .cloned();
+            let (category_tag, description) = match team.and_then(|_| team::effort_example(choice))
+            {
+                Some((best_for, example)) => (Some(best_for.into()), Some(example.into())),
+                None => (None, description),
             };
 
             let choice_effort = Some(effort);
@@ -731,8 +742,10 @@ impl ChatWidget {
 
             items.push(SelectionItem {
                 name: effort_label,
+                category_tag,
                 description,
                 selected_description,
+                selected_note,
                 is_current: is_current_model && Some(choice) == current_effort.as_ref(),
                 secondary_action: provider
                     .is_none()
@@ -796,8 +809,8 @@ impl ChatWidget {
         let mut header = vec![Line::from(
             format!("Select Reasoning Level for {model_label}").bold(),
         )];
-        if let Some(team) = team {
-            header.push(Line::from(team.effort_guidance().dim()));
+        if team.is_some() {
+            header.push(Line::from(team::EFFORT_GUIDANCE.dim()));
         }
         let header = self.model_picker_header(header, team.is_some());
         let initial_selected_idx =
@@ -806,7 +819,7 @@ impl ChatWidget {
             items.push(SelectionItem::back());
         }
 
-        self.bottom_pane.show_selection_view(SelectionViewParams {
+        let params = SelectionViewParams {
             view_id: Some(if team.is_some() {
                 TEAM_REASONING_VIEW_ID
             } else {
@@ -816,7 +829,13 @@ impl ChatWidget {
             items,
             initial_selected_idx,
             ..SelectionViewParams::picker()
-        });
+        };
+        let params = if team.is_some() {
+            delegation_columns(params, Some(team::EFFORT_COLUMNS))
+        } else {
+            params
+        };
+        self.bottom_pane.show_selection_view(params);
     }
 
     /// Open the explicit Max/Ultra effort picker for the given model.

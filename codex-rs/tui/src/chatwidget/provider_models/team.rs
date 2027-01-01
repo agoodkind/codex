@@ -8,6 +8,11 @@ pub(in crate::chatwidget) const TEAM_MODELS_VIEW_ID: &str = "team-models";
 pub(in crate::chatwidget) const TEAM_REASONING_VIEW_ID: &str = "team-reasoning";
 pub(in crate::chatwidget) const TEAM_ADVANCED_VIEW_ID: &str = "team-advanced-reasoning";
 
+pub(super) const PROVIDER_NOTE: &str = "The selected provider receives assigned tasks and any conversation history shared with the agent.";
+pub(in crate::chatwidget) const EFFORT_GUIDANCE: &str = "Reasoning effort controls how much time a model spends thinking before responding. Higher levels can improve results on difficult tasks but may take longer.";
+pub(in crate::chatwidget) const EFFORT_COLUMNS: (&str, &str, &str) =
+    ("Level", "Best For", "Example");
+
 type PickTarget = dyn Fn(TeamTarget, &AppEventSender) + Send + Sync;
 type Cancel = dyn Fn(&AppEventSender) + Send + Sync;
 
@@ -21,31 +26,28 @@ pub(in crate::chatwidget) struct TeamModelSelection {
 }
 
 impl TeamModelSelection {
-    pub(super) fn guidance(&self, page: &ProviderPage) -> String {
-        let role = self.role.label();
+    pub(super) fn guidance(&self, page: &ProviderPage) -> &'static str {
         match page {
             ProviderPage::Providers => {
-                format!("Choose a provider for the {role}, or search across providers for a model.")
+                "A provider supplies the models an agent can use. Each member of a team can use a different provider."
             }
-            ProviderPage::Accounts(_) => {
-                format!("Choose the account the {role} will use for requests.")
-            }
-            ProviderPage::Models(_) => match self.role {
+            ProviderPage::Accounts(_) => match self.role {
                 TeamRole::Coordinator => {
-                    "Choose the model that assigns tasks and combines the results.".into()
+                    "Each account can have different models and usage limits. The coordinator will use the selected account for its work."
                 }
                 TeamRole::Subagent => {
-                    "Choose the model this subagent uses for assigned tasks.".into()
+                    "Each account can have different models and usage limits. This subagent will use the selected account for its work."
+                }
+            },
+            ProviderPage::Models(_) => match self.role {
+                TeamRole::Coordinator => {
+                    "The coordinator uses the selected model to divide work among subagents and review their results. Available reasoning levels depend on the model."
+                }
+                TeamRole::Subagent => {
+                    "This subagent uses the selected model to complete tasks from the coordinator. Available reasoning levels depend on the model."
                 }
             },
         }
-    }
-
-    pub(in crate::chatwidget) fn effort_guidance(&self) -> String {
-        format!(
-            "Higher effort gives the {} more time to reason through complex tasks.",
-            self.role.label()
-        )
     }
 
     pub(super) fn is_current_provider(&self, provider: &str) -> bool {
@@ -116,6 +118,101 @@ impl TeamModelSelection {
                 advanced,
             })
         })
+    }
+}
+
+pub(super) fn describe_provider_row(
+    item: &mut SelectionItem,
+    page: &ProviderPage,
+    target: &ProviderPage,
+    providers: &Providers<'_>,
+    choices: &Result<Vec<ModelPreset>, Unavailable>,
+) {
+    match page {
+        ProviderPage::Providers => {
+            let opens_accounts = matches!(target, ProviderPage::Accounts(_));
+            let account_count = if opens_accounts {
+                providers
+                    .0
+                    .iter()
+                    .filter(|provider| target.includes(provider))
+                    .count()
+            } else {
+                1
+            };
+            item.category_tag = Some(count_label(account_count, "account"));
+            item.description = Some(
+                if opens_accounts {
+                    "Choose an account to view its models."
+                } else {
+                    "View available models."
+                }
+                .into(),
+            );
+        }
+        ProviderPage::Accounts(_) => match choices {
+            Ok(choices) => {
+                item.category_tag = Some(count_label(choices.len(), "model"));
+                item.description = Some(
+                    choices
+                        .iter()
+                        .map(|model| model.display_name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            Err(Unavailable::Empty) => {
+                item.category_tag = Some(count_label(0, "model"));
+            }
+            Err(Unavailable::Loading | Unavailable::Failed(_)) => {}
+        },
+        ProviderPage::Models(_) => {}
+    }
+}
+
+fn count_label(count: usize, noun: &str) -> String {
+    let suffix = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{suffix}")
+}
+
+pub(super) fn model_columns(provider: &str, preset: &ModelPreset) -> (String, String) {
+    let supported = &preset.supported_reasoning_efforts;
+    let default = if supported.is_empty() && provider != OPENAI_PROVIDER_ID {
+        "Provider default".into()
+    } else {
+        effort_label(&preset.default_reasoning_effort)
+    };
+    let levels = if supported.is_empty() {
+        "Not advertised".into()
+    } else {
+        supported
+            .iter()
+            .map(|level| effort_label(&level.effort))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    (default, levels)
+}
+
+pub(in crate::chatwidget) fn effort_label(effort: &ReasoningEffortConfig) -> String {
+    if effort == &ReasoningEffortConfig::XHigh {
+        "Extra High".into()
+    } else {
+        ChatWidget::reasoning_effort_label(effort)
+    }
+}
+
+pub(in crate::chatwidget) fn effort_example(
+    effort: &ReasoningEffortConfig,
+) -> Option<(&'static str, &'static str)> {
+    match effort {
+        ReasoningEffortConfig::Low => Some(("Simple tasks", "Find references to a function.")),
+        ReasoningEffortConfig::Medium => Some(("Everyday work", "Implement a new feature.")),
+        ReasoningEffortConfig::High => Some(("Complex tasks", "Diagnose a recurring bug.")),
+        ReasoningEffortConfig::XHigh => {
+            Some(("Difficult problems", "Investigate a race condition."))
+        }
+        _ => None,
     }
 }
 
@@ -238,9 +335,7 @@ impl ChatWidget {
             .cloned()
             .collect::<Vec<_>>();
         if choices.is_empty() {
-            return Err(Unavailable::Failed(
-                "No models are available for Delegation.".into(),
-            ));
+            return Err(Unavailable::Empty);
         }
         Ok(choices)
     }

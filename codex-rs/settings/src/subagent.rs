@@ -15,19 +15,15 @@ mod policy; // [ag]
 pub use editor::*;
 pub use policy::*;
 
+const TEAM_COLUMNS: (&str, &str, &str) = ("Team", "Coordinator", "Subagents");
+pub const MODEL_COLUMNS: (&str, &str, &str) =
+    ("Model", "Default Effort", "Available Reasoning Levels");
+const COORDINATOR_DESCRIPTION: &str = "Assigns tasks and reviews results.";
+
 #[derive(Clone, Copy)]
 pub enum TeamRole {
     Coordinator,
     Subagent,
-}
-
-impl TeamRole {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Coordinator => "coordinator",
-            Self::Subagent => "subagent",
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -57,8 +53,8 @@ pub enum Action {
     Save(Draft),
     Move(Draft, bool),
     ConfirmDelete(Draft),
-    ReplaceDeleted(Draft),
-    Delete(Draft, Option<String>),
+    ConfirmReplacement(Draft, String),
+    Delete(Draft, Box<Deletion>),
     GlobalDefault,
     ProviderOverrides(usize),
     ProviderOverride(String, usize),
@@ -126,10 +122,24 @@ pub fn item(name: impl Into<String>, action: Action) -> Choice {
     row(name, event(action), false, true)
 }
 
-fn value(name: &str, description: String, action: Action) -> Choice {
+fn value(name: &str, value: String, description: impl Into<String>, action: Action) -> Choice {
     Choice {
-        description: Some(description),
+        value: Some(value),
+        description: Some(description.into()),
         ..item(name, action)
+    }
+}
+
+fn describe(choice: Choice, description: impl Into<String>) -> Choice {
+    Choice {
+        description: Some(description.into()),
+        ..choice
+    }
+}
+
+fn describe_back(menu: &mut Menu, description: &str) {
+    if let Some(back) = menu.items.last_mut() {
+        back.description = Some(description.into());
     }
 }
 
@@ -179,9 +189,15 @@ pub fn root(config: &Delegation, selected: usize) -> Menu {
                 } else {
                     format!("{saved} saved teams")
                 },
+                "Create and manage teams of agents.",
                 Action::List(None),
             ),
-            value("Global Default", default, Action::GlobalDefault),
+            value(
+                "Global Default",
+                default,
+                "Choose which team Codex uses by default.",
+                Action::GlobalDefault,
+            ),
             value(
                 "Provider Overrides",
                 if overrides == 1 {
@@ -189,22 +205,24 @@ pub fn root(config: &Delegation, selected: usize) -> Menu {
                 } else {
                     format!("{overrides} overrides")
                 },
+                "Choose a different team for each provider.",
                 Action::ProviderOverrides(0),
             ),
-            value("Coordination Level", config.access.label(), Action::Access),
+            value(
+                "Coordination Level",
+                config.access.label(),
+                "Set how much work the coordinator delegates.",
+                Action::Access,
+            ),
         ],
         selected,
         Action::Close,
     );
-    result.subtitle = Some(if saved == 0 {
-        "Start with Agent Teams. A coordinator assigns tasks to the subagents on its team."
-    } else {
-        "Choose a default team and decide how much work the coordinator does. Use Provider Overrides to change teams by account."
-    }.into());
+    result.subtitle = Some("In Delegation mode, multiple agents work together as a team. One agent acts as the coordinator and assigns tasks to the others.".into());
     result
 }
 
-pub fn target_label(target: &TeamTarget, labels: &TeamLabels) -> String {
+fn model_label(target: &TeamTarget, labels: &TeamLabels) -> String {
     let provider = labels
         .providers
         .get(&target.provider)
@@ -214,6 +232,10 @@ pub fn target_label(target: &TeamTarget, labels: &TeamLabels) -> String {
         .get(&target.provider)
         .and_then(|models| models.get(&target.model))
         .unwrap_or(&target.model);
+    format!("{provider} / {model}")
+}
+
+pub fn target_label(target: &TeamTarget, labels: &TeamLabels) -> String {
     let effort = match &target.reasoning_effort {
         Some(ReasoningEffort::XHigh) => "Extra High".into(),
         Some(ReasoningEffort::Custom(effort)) => effort.clone(),
@@ -224,22 +246,46 @@ pub fn target_label(target: &TeamTarget, labels: &TeamLabels) -> String {
         }
         None => "Model Default".into(),
     };
-    format!("{provider} / {model} ({effort})")
+    format!("{} ({effort})", model_label(target, labels))
 }
 
-fn team_summary(team: &Team, labels: &TeamLabels) -> String {
-    let mut rows = vec![format!(
-        "Coordinator: {}",
-        target_label(&team.coordinator, labels)
+fn capability_description(capability: Capability) -> &'static str {
+    match capability {
+        Capability::Speed => "Handles quick and simple tasks.",
+        Capability::Balanced => "Handles everyday coding tasks.",
+        Capability::Deep => "Handles complex problems.",
+    }
+}
+
+fn team_roster(team: &Team, labels: &TeamLabels) -> Vec<(String, String, String)> {
+    let mut roster = vec![(
+        "Coordinator".into(),
+        target_label(&team.coordinator, labels),
+        COORDINATOR_DESCRIPTION.into(),
     )];
-    rows.extend(team.subagents.iter().map(|member| {
-        format!(
-            "{}: {}",
-            member.capability.label(),
-            target_label(&member.target, labels)
+    roster.extend(team.subagents.iter().map(|member| {
+        (
+            member.capability.label().into(),
+            target_label(&member.target, labels),
+            capability_description(member.capability).into(),
         )
     }));
-    rows.join("\n")
+    roster
+}
+
+fn team_choice(name: &str, team: &Team, labels: &TeamLabels, action: Action) -> Choice {
+    let count = team.subagents.len();
+    let subagents = if count == 1 {
+        "1 subagent".into()
+    } else {
+        format!("{count} subagents")
+    };
+    value(
+        name,
+        model_label(&team.coordinator, labels),
+        subagents,
+        action,
+    )
 }
 
 pub fn list(
@@ -249,6 +295,7 @@ pub fn list(
     labels: &TeamLabels,
     selected: usize,
 ) -> Menu {
+    let is_chat = matches!(list, TeamList::Chat(_));
     let mut items = Vec::new();
     for (index, team) in config.teams.iter().enumerate() {
         let action = match &list {
@@ -274,17 +321,24 @@ pub fn list(
         };
         items.push(Choice {
             is_current: current.is_some_and(|current| current.id == team.id),
-            ..value(&name, team_summary(team, labels), action)
+            ..if is_chat {
+                team_choice(&name, team, labels, action)
+            } else {
+                Choice {
+                    details: team_roster(team, labels),
+                    ..item(name, action)
+                }
+            }
         });
     }
     items.push(item("New Team", Action::NewTeam(list.clone())));
     let (guidance, back) = match list {
         TeamList::Settings => (
-            "Select a team to edit its members. Any provider can use any team.",
+            "Each team has one coordinator and one or more subagents. Each member can use a different model, provider and reasoning effort.",
             Action::Root(0),
         ),
         TeamList::Chat(_) => (
-            "Choose a team for this chat. Subagents already at work keep their models.",
+            "Switching teams changes the coordinator and the models available for new assignments. Existing subagents continue their work with their original models.",
             Action::Close,
         ),
         TeamList::Plan(thread, team, access) => (
@@ -294,53 +348,51 @@ pub fn list(
         _ => unreachable!("preference screens have their own menus"),
     };
     let mut result = menu("delegation-teams", "Agent Teams", items, selected, back);
-    result.subtitle = Some(if config.teams.is_empty() {
-        format!(
-            "A team has one coordinator and one or more subagents. The first team becomes the global default.\n{}",
-            Capability::ALL
-                .map(|capability| format!("{}: {}", capability.label(), capability.description()))
-                .join("\n")
-        )
-    } else {
-        guidance.into()
-    });
+    result.subtitle = Some(guidance.into());
+    if config.teams.is_empty() {
+        result.note = Some("The first team becomes the global default for Delegation.".into());
+    } else if is_chat {
+        result.columns = Some(TEAM_COLUMNS);
+        result.note = Some(
+            "The new team takes over immediately. This selection applies only to the current chat."
+                .into(),
+        );
+    }
     result
 }
 
 pub fn plan(thread: ThreadId, team: Option<Team>, access: Option<Access>, selected: usize) -> Menu {
-    let guidance = match (team.is_some(), access.is_some()) {
-        (false, _) => "Open Agent Teams to choose or create a team for this plan.",
-        (true, false) => "Choose how much work the coordinator should do, then review its tools.",
-        (true, true) => "Select Implement Plan to leave Plan mode and start work with this team.",
-    };
     let mut items = vec![
         value(
             "Agent Teams",
             team.as_ref()
                 .map_or_else(|| "Choose a Team".into(), |team| team.name.clone()),
+            "Choose which agents implement the plan.",
             Action::Teams(TeamList::Plan(thread, team.clone(), access), 0),
         ),
         value(
             "Coordination Level",
             access.map_or_else(|| "Choose a Level".into(), Access::label),
+            "Set how much work the coordinator delegates.",
             Action::ChoosePlanAccess(thread, team.clone(), access),
         ),
     ];
     items.push(match (team, access) {
-        (Some(team), Some(access)) => {
-            item("Implement Plan", Action::LaunchPlan(thread, team, access))
+        (Some(team), Some(access)) => describe(
+            item("Implement Plan", Action::LaunchPlan(thread, team, access)),
+            "Start implementation with this team.",
+        ),
+        (team, _) => {
+            let reason = if team.is_some() {
+                "Confirm a coordination level first."
+            } else {
+                "Choose an agent team first."
+            };
+            Choice {
+                disabled_reason: Some(reason.into()),
+                ..describe(item("Implement Plan", Action::Close), reason)
+            }
         }
-        (team, _) => Choice {
-            disabled_reason: Some(
-                if team.is_some() {
-                    "Confirm a coordination level."
-                } else {
-                    "Choose an agent team."
-                }
-                .into(),
-            ),
-            ..item("Implement Plan", Action::Close)
-        },
     });
     let mut result = menu(
         "delegation-implement-plan",
@@ -349,7 +401,9 @@ pub fn plan(thread: ThreadId, team: Option<Team>, access: Option<Access>, select
         selected,
         Action::ReopenPlan(thread),
     );
-    result.subtitle = Some(guidance.into());
+    result.subtitle = Some("An agent team can implement this plan together. The coordination level determines how the team divides the work.".into());
+    result.note = Some("Work begins when you select Implement Plan.".into());
+    describe_back(&mut result, "Return to Plan mode.");
     result
 }
 
@@ -371,6 +425,7 @@ pub fn choose_preference(
             ..value(
                 "Use Global Default",
                 global_default_name(config),
+                "Follow changes to the global default.",
                 Action::SetProviderOverride(id.into(), index, None),
             )
         });
@@ -388,7 +443,7 @@ pub fn choose_preference(
         };
         items.push(Choice {
             is_current: current == Some(&team.id),
-            ..value(&team.name, team_summary(team, labels), action)
+            ..team_choice(&team.name, team, labels, action)
         });
     }
     let selected = items
@@ -406,13 +461,25 @@ pub fn choose_preference(
         None => ("Global Default".into(), Action::Root(1)),
     };
     let mut result = menu("delegation-team-preference", &title, items, selected, back);
+    if !config.teams.is_empty() && provider.is_none() {
+        result.columns = Some(TEAM_COLUMNS);
+    }
     if config.teams.is_empty() {
         result.subtitle = Some("Create a team first. Codex uses it as the global default.".into());
     } else if provider.is_some() {
-        result.subtitle = Some("Choose a team for this account. Select Use Global Default to follow future changes to the default team.".into());
+        let article = if title.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
+            "an"
+        } else {
+            "a"
+        };
+        result.subtitle = Some(format!(
+            "Codex uses this team when {article} {title} chat enters Delegation. The team can include models from any provider."
+        ));
+        result.note =
+            Some("Changes apply the next time a chat with this provider enters Delegation.".into());
     } else {
-        result.subtitle =
-            Some("Choose the team Codex uses when Delegation starts. Accounts with an override keep their own team.".into());
+        result.subtitle = Some("The global default is the team Codex uses when entering Delegation. Individual providers can use a different team.".into());
+        result.note = Some("Changes apply the next time a chat enters Delegation.".into());
     }
     result
 }
@@ -427,12 +494,13 @@ pub fn provider_overrides(config: &Delegation, providers: &ProviderNames, select
     } else {
         let default = global_default_name(config);
         for (index, (id, name)) in providers.iter().enumerate() {
-            let preference = config.provider_overrides.get(id).map_or_else(
-                || format!("Global Default ({default})"),
-                |team| team_name(config, Some(team)),
+            let (team, preference) = config.provider_overrides.get(id).map_or_else(
+                || (default.clone(), "Global Default"),
+                |team| (team_name(config, Some(team)), "Override"),
             );
             items.push(value(
                 name,
+                team,
                 preference,
                 Action::ProviderOverride(id.clone(), index),
             ));
@@ -445,11 +513,14 @@ pub fn provider_overrides(config: &Delegation, providers: &ProviderNames, select
         selected,
         Action::Root(2),
     );
-    result.subtitle = Some(if config.teams.is_empty() {
-        "Create a team first. Then choose which accounts use it."
+    if config.teams.is_empty() {
+        result.note = Some("The first team becomes the global default for Delegation.".into());
     } else {
-        "Select an account to change its team. Codex checks the chat’s account before entering Delegation."
-    }.into());
+        result.columns = Some(("Provider", "Team", "Preference"));
+        result.note =
+            Some("Changes apply the next time a chat with that provider enters Delegation.".into());
+    }
+    result.subtitle = Some("A provider override lets chats with a particular provider use a different team. Other providers continue to use the global default.".into());
     result
 }
 

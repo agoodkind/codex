@@ -60,26 +60,90 @@ pub fn stage_move(config: &mut Delegation, id: &str, down: bool) -> Result<usize
     Ok(destination)
 }
 
-pub fn stage_delete(config: &mut Delegation, id: &str, replacement: Option<String>) -> Result<()> {
-    let index = config
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deletion {
+    pub(super) team: Team,
+    pub(super) default_team: Option<Team>,
+    pub(super) replacement: Option<Team>,
+    pub(super) overrides: Vec<String>,
+}
+
+fn check_saved_team(config: &Delegation, team: &Team) -> Result<()> {
+    let saved = config
         .teams
         .iter()
-        .position(|team| team.id == id)
+        .find(|saved| saved.id == team.id)
         .ok_or_else(|| eyre!("This team was deleted. Reopen Agent Teams."))?;
-    if config.default_team.as_deref() == Some(id) {
-        if config.teams.len() > 1 {
-            ensure!(
-                replacement
-                    .as_deref()
-                    .is_some_and(|replacement| replacement != id
-                        && config.teams.iter().any(|team| team.id == replacement)),
-                "Choose another saved team as the global default."
-            );
-        }
-        config.default_team = replacement;
+    ensure!(
+        saved == team,
+        "This team changed. Reopen the team to edit the latest version."
+    );
+    Ok(())
+}
+
+pub(super) fn saved_team_for_deletion<'a>(
+    config: &Delegation,
+    draft: &'a Draft,
+) -> Result<&'a Team> {
+    let team = draft
+        .original
+        .as_ref()
+        .ok_or_else(|| eyre!("Save this team before deleting it."))?;
+    check_saved_team(config, team)?;
+    Ok(team)
+}
+
+pub(super) fn prepare_deletion(
+    config: &Delegation,
+    team: &Team,
+    replacement_id: Option<&str>,
+) -> Result<Deletion> {
+    check_saved_team(config, team)?;
+    let default = config
+        .default_team
+        .as_ref()
+        .and_then(|id| config.teams.iter().find(|saved| &saved.id == id));
+    let replacement = if default == Some(team) && config.teams.len() > 1 {
+        let replacement = config
+            .teams
+            .iter()
+            .find(|saved| saved.id != team.id && Some(saved.id.as_str()) == replacement_id)
+            .ok_or_else(|| eyre!("Choose another saved team as the global default."))?;
+        Some(replacement.clone())
+    } else {
+        ensure!(
+            replacement_id.is_none(),
+            "The global default changed. Review the latest settings and try again."
+        );
+        None
+    };
+    let overrides = config
+        .provider_overrides
+        .iter()
+        .filter(|(_, id)| *id == &team.id)
+        .map(|(provider, _)| provider.clone())
+        .collect();
+    Ok(Deletion {
+        team: team.clone(),
+        default_team: default.cloned(),
+        replacement,
+        overrides,
+    })
+}
+
+pub fn stage_delete(config: &mut Delegation, deletion: &Deletion) -> Result<()> {
+    let replacement_id = deletion.replacement.as_ref().map(|team| team.id.as_str());
+    let current = prepare_deletion(config, &deletion.team, replacement_id)?;
+    ensure!(
+        &current == deletion,
+        "Team preferences changed. Review the latest settings and confirm the deletion again."
+    );
+    let id = &deletion.team.id;
+    if config.default_team.as_ref() == Some(id) {
+        config.default_team = current.replacement.map(|team| team.id);
     }
     config.provider_overrides.retain(|_, team| team != id);
-    config.teams.remove(index);
+    config.teams.retain(|team| &team.id != id);
     Ok(())
 }
 

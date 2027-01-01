@@ -55,6 +55,17 @@ fn assert_chat_model_unchanged(event: AppEvent) {
     ));
 }
 
+fn assert_row(popup: &str, label: &str, middle: &str, right: &str) {
+    assert!(
+        popup.lines().any(|line| {
+            line.split_once(label)
+                .and_then(|(_, rest)| rest.split_once(middle))
+                .is_some_and(|(_, rest)| rest.contains(right))
+        }),
+        "{popup}"
+    );
+}
+
 #[tokio::test]
 async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
@@ -66,8 +77,10 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     model.display_name = "Draft Model".into();
     model.default_reasoning_effort = ReasoningEffortConfig::Medium;
     model.supported_reasoning_efforts = [
+        ReasoningEffortConfig::Low,
         ReasoningEffortConfig::Medium,
         ReasoningEffortConfig::High,
+        ReasoningEffortConfig::XHigh,
         ReasoningEffortConfig::Max,
         ReasoningEffortConfig::Ultra,
     ]
@@ -77,6 +90,15 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         description: String::new(),
     })
     .collect();
+    let mut adaptive = model.clone();
+    adaptive.id = "adaptive-id".into();
+    adaptive.model = "adaptive-model".into();
+    adaptive.display_name = "Adaptive Model".into();
+    adaptive.default_reasoning_effort = ReasoningEffortConfig::Custom("adaptive".into());
+    adaptive.supported_reasoning_efforts = vec![ReasoningEffortPreset {
+        effort: adaptive.default_reasoning_effort.clone(),
+        description: "Let the model choose its reasoning depth.".into(),
+    }];
     let mut disabled = model.clone();
     disabled.model = "disabled-model".into();
     disabled.display_name = "Disabled Model".into();
@@ -116,24 +138,53 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     chat.on_picker_models(
         request,
         "work".into(),
-        Ok(vec![model.clone(), disabled, hidden]),
+        Ok(vec![model, disabled, adaptive, hidden]),
     );
-    chat.on_picker_models(request, "home".into(), Ok(vec![model]));
     assert_eq!(
         chat.bottom_pane
             .selected_index_for_present_view(TEAM_MODELS_VIEW_ID),
         Some(1)
     );
+    let providers = render_bottom_popup(&chat, 120);
+    assert_row(
+        &providers,
+        "Gemini",
+        "2 accounts",
+        "Choose an account to view its models.",
+    );
+    assert!(providers.contains("View available models."), "{providers}");
+    assert!(providers.contains("shared with the agent."), "{providers}");
     enter(&mut chat, &mut events);
-    assert!(render_bottom_popup(&chat, 120).contains("Select Account"));
+    let accounts = render_bottom_popup(&chat, 120);
+    assert!(accounts.contains("Select Account"), "{accounts}");
+    assert_row(&accounts, "Work", "2 models", "Draft Model, Adaptive Model");
+    assert!(accounts.contains("Personal (loading...)"), "{accounts}");
+    chat.on_picker_models(request, "home".into(), Err("Credentials expired.".into()));
+    let accounts = render_bottom_popup(&chat, 120);
+    assert!(accounts.contains("Credentials expired."), "{accounts}");
     enter(&mut chat, &mut events);
     let rendered = render_bottom_popup(&chat, 120);
     assert!(
         rendered.contains("Gemini › Work › Select Model"),
         "{rendered}"
     );
-    assert!(rendered.contains("Draft Model"), "{rendered}");
-    assert!(rendered.contains("assigns tasks"), "{rendered}");
+    assert!(
+        rendered.contains("divide work among subagents"),
+        "{rendered}"
+    );
+    assert_row(
+        &rendered,
+        "Model",
+        "Default Effort",
+        "Available Reasoning Levels",
+    );
+    assert_row(
+        &rendered,
+        "Draft Model",
+        "Medium",
+        "Low, Medium, High, Extra High, Max, Ultra",
+    );
+    assert_row(&rendered, "Adaptive Model", "adaptive", "adaptive");
     assert!(
         !rendered.contains("Disabled Model") && !rendered.contains("Hidden Model"),
         "{rendered}"
@@ -144,13 +195,39 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     enter(&mut chat, &mut events);
     let effort = render_bottom_popup(&chat, 60);
     assert!(
-        effort.contains("coordinator") && effort.contains("Back"),
+        effort.contains("Reasoning effort controls") && effort.contains("Back"),
         "{effort}"
+    );
+    let effort = render_bottom_popup(&chat, 120);
+    assert_row(&effort, "Level", "Best For", "Example");
+    assert_row(
+        &effort,
+        "Low",
+        "Simple tasks",
+        "Find references to a function.",
+    );
+    assert_row(
+        &effort,
+        "Medium",
+        "Everyday work",
+        "Implement a new feature.",
+    );
+    assert_row(
+        &effort,
+        "High",
+        "Complex tasks",
+        "Diagnose a recurring bug.",
+    );
+    assert_row(
+        &effort,
+        "Extra High",
+        "Difficult problems",
+        "Investigate a race condition.",
     );
     assert_eq!(
         chat.bottom_pane
             .selected_index_for_present_view(TEAM_REASONING_VIEW_ID),
-        Some(2)
+        Some(4)
     );
     enter(&mut chat, &mut events);
     assert_eq!(
@@ -163,7 +240,7 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     assert_eq!(
         chat.bottom_pane
             .selected_index_for_present_view(TEAM_REASONING_VIEW_ID),
-        Some(2)
+        Some(4)
     );
     chat.handle_key_event(KeyCode::Esc.into());
     assert_eq!(
@@ -208,6 +285,13 @@ async fn ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effor
         assert!(
             models.contains("subagent") && models.contains("Back"),
             "{models}"
+        );
+        let models = render_bottom_popup(&chat, 120);
+        assert_row(
+            &models,
+            &model.display_name,
+            "Provider default",
+            "Not advertised",
         );
         chat.handle_key_event(exit_key.into());
         if exit_key == KeyCode::Down {

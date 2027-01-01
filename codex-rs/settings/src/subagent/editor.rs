@@ -2,18 +2,26 @@ use super::*;
 
 pub const EDIT_TEAM: &str = "delegation-edit-team";
 
+const EDIT_TIMING: &str = "Changes apply the next time this team becomes active. Chats already using this team keep their current settings. Sending another message does not apply these edits.";
+
 pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: usize) -> Menu {
     let back = draft.list.clone().open(draft.list_index);
     let index = config
         .teams
         .iter()
         .position(|team| team.id == draft.team.id);
+    let is_saved = draft.original.is_some();
     let mut name = value(
         "Name",
         if draft.team.name.is_empty() {
             "Enter a Name".into()
         } else {
             draft.team.name.clone()
+        },
+        if is_saved {
+            "Change the team name."
+        } else {
+            "Give the team a unique name."
         },
         Action::Name(draft.clone()),
     );
@@ -23,6 +31,7 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
         value(
             "Coordinator",
             target_label(&draft.team.coordinator, labels),
+            COORDINATOR_DESCRIPTION,
             Action::PickCoordinator(draft.clone()),
         ),
     ];
@@ -30,6 +39,7 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
         items.push(value(
             member.capability.label(),
             target_label(&member.target, labels),
+            capability_description(member.capability),
             Action::EditMember(
                 MemberDraft {
                     team: draft.clone(),
@@ -40,44 +50,68 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
             ),
         ));
     }
-    items.push(item("Add Subagent", Action::AddMember(draft.clone())));
-    let guidance = if draft.team.name.trim().is_empty() {
-        "Name the team and add at least one subagent. The coordinator starts with this chat’s model."
-    } else if draft.team.subagents.is_empty() {
-        "Choose Add Subagent to select a model and the kinds of tasks it should handle."
-    } else if index.is_some() {
-        "Select a member to make changes. Saving updates the team for every account that uses it."
+    items.push(describe(
+        item("Add Subagent", Action::AddMember(draft.clone())),
+        if is_saved {
+            "Add another member to the team."
+        } else {
+            "Choose a model and its capabilities."
+        },
+    ));
+    if !draft.team.subagents.is_empty() {
+        items[2].section = Some("Subagents".into());
+    }
+    let can_save = !draft.team.name.trim().is_empty() && !draft.team.subagents.is_empty();
+    let save_description = if !can_save {
+        "A team requires a name and at least one subagent."
+    } else if is_saved {
+        "Save changes to this team."
     } else if config.teams.is_empty() {
-        "Add another subagent or save this team as the global default."
+        "Save this team as the global default."
     } else {
-        "Save this team to make it available in any chat. Existing defaults stay the same."
+        "Save this team for use in any chat."
     };
     items.push(Choice {
-        disabled_reason: if draft.team.name.trim().is_empty() {
-            Some("Enter a team name.".into())
-        } else if draft.team.subagents.is_empty() {
-            Some("Add at least one subagent.".into())
-        } else {
-            None
-        },
-        ..item("Save Team", Action::Save(draft.clone()))
+        disabled_reason: (!can_save).then(|| save_description.into()),
+        ..describe(
+            item("Save Team", Action::Save(draft.clone())),
+            save_description,
+        )
     });
     if let Some(index) = index {
         if index > 0 {
-            items.push(item("Move Up", Action::Move(draft.clone(), false)));
+            items.push(describe(
+                item("Move Up", Action::Move(draft.clone(), false)),
+                "Change the order of the team list.",
+            ));
         }
         if index + 1 < config.teams.len() {
-            items.push(item("Move Down", Action::Move(draft.clone(), true)));
+            items.push(describe(
+                item("Move Down", Action::Move(draft.clone(), true)),
+                "Change the order of the team list.",
+            ));
         }
-        items.push(item("Delete Team", Action::ConfirmDelete(draft)));
+        items.push(describe(
+            item("Delete Team", Action::ConfirmDelete(draft)),
+            "Remove this team from Delegation.",
+        ));
     }
-    let title = if index.is_some() {
-        "Edit Team"
-    } else {
-        "New Team"
-    };
+    let title = if is_saved { "Edit Team" } else { "New Team" };
     let mut result = menu(EDIT_TEAM, title, items, selected, back);
-    result.subtitle = Some(guidance.into());
+    result.subtitle = Some(if is_saved {
+        "Changes to this team apply to every account that uses it. Subagents already working keep their current settings."
+    } else {
+        "A team can include different models for different tasks. The coordinator decides which subagent handles each task."
+    }.into());
+    result.note = Some(
+        if is_saved {
+            EDIT_TIMING
+        } else {
+            "The team becomes available as soon as it is saved."
+        }
+        .into(),
+    );
+    describe_back(&mut result, "Discard unsaved changes.");
     result
 }
 
@@ -90,20 +124,30 @@ pub fn edit_member(draft: MemberDraft, labels: &TeamLabels, selected: usize) -> 
             value(
                 "Model",
                 target_label(&draft.member.target, labels),
+                "Change the model and reasoning effort.",
                 Action::PickMemberModel(draft.clone()),
             ),
             value(
                 "Capability",
                 draft.member.capability.label().into(),
+                "Change the type of work this agent handles.",
                 Action::Capability(draft.clone()),
             ),
-            item("Save Changes", Action::SaveMember(draft.clone())),
-            item("Remove Subagent", Action::RemoveMember(draft)),
+            describe(
+                item("Save Changes", Action::SaveMember(draft.clone())),
+                "Update this member in the team editor.",
+            ),
+            describe(
+                item("Remove Subagent", Action::RemoveMember(draft)),
+                "Remove this member from the team.",
+            ),
         ],
         selected,
         back,
     );
-    result.subtitle = Some("Choose a model, reasoning effort and type of work. Select Save Team in the team editor to keep the changes.".into());
+    result.subtitle = Some("The model performs the work. The capability tells the coordinator which tasks this subagent is best suited for.".into());
+    result.note = Some(EDIT_TIMING.into());
+    describe_back(&mut result, "Discard unsaved changes.");
     result
 }
 
@@ -117,13 +161,21 @@ pub fn capabilities(draft: MemberDraft, labels: &TeamLabels) -> Menu {
     };
     let items = Capability::ALL
         .into_iter()
-        .map(|capability| Choice {
-            is_current: !is_new && capability == draft.member.capability,
-            ..value(
-                capability.label(),
-                capability.description().into(),
-                Action::SetCapability(draft.clone(), capability),
-            )
+        .map(|capability| {
+            let (best_for, example) = match capability {
+                Capability::Speed => ("Quick, simple tasks", "Find where a function is called."),
+                Capability::Balanced => ("Everyday coding", "Implement a feature and write tests."),
+                Capability::Deep => ("Complex problems", "Diagnose an intermittent failure."),
+            };
+            Choice {
+                is_current: !is_new && capability == draft.member.capability,
+                ..value(
+                    capability.label(),
+                    best_for.into(),
+                    example,
+                    Action::SetCapability(draft.clone(), capability),
+                )
+            }
         })
         .collect::<Vec<_>>();
     let selected = items
@@ -138,85 +190,105 @@ pub fn capabilities(draft: MemberDraft, labels: &TeamLabels) -> Menu {
         back,
     );
     result.subtitle = Some(format!(
-        "{target}\nChoose which tasks suit this subagent. This choice does not change reasoning effort."
+        "{target}\nThe coordinator uses each subagent’s capability to decide which tasks to assign to it. The model and reasoning effort stay the same."
     ));
+    result.columns = Some(("Capability", "Best For", "Example"));
+    result.note = Some("A team can include multiple subagents with the same capability.".into());
     result
 }
 
 pub fn confirm_delete(
     config: &Delegation,
     draft: Draft,
-    replacement: bool,
+    replacement: Option<&str>,
     back_index: usize,
-    providers: &ProviderNames,
-) -> Menu {
-    let id = &draft.team.id;
-    let needs_replacement = config.default_team.as_ref() == Some(id) && config.teams.len() > 1;
-    let items = if replacement && needs_replacement {
-        config
+    labels: &TeamLabels,
+) -> color_eyre::Result<Menu> {
+    let team = saved_team_for_deletion(config, &draft)?;
+    if replacement.is_none()
+        && config.default_team.as_ref() == Some(&team.id)
+        && config.teams.len() > 1
+    {
+        let items = config
             .teams
             .iter()
-            .filter(|team| &team.id != id)
-            .map(|team| {
-                item(
-                    team.name.clone(),
-                    Action::Delete(draft.clone(), Some(team.id.clone())),
+            .filter(|candidate| candidate.id != team.id)
+            .map(|candidate| {
+                team_choice(
+                    &candidate.name,
+                    candidate,
+                    labels,
+                    Action::ConfirmReplacement(draft.clone(), candidate.id.clone()),
                 )
             })
-            .collect()
-    } else if needs_replacement {
-        vec![item(
-            "Choose Replacement",
-            Action::ReplaceDeleted(draft.clone()),
-        )]
+            .collect::<Vec<_>>();
+        let subtitle = format!(
+            "{} is the global default. Another team must replace it before Codex can delete it.",
+            team.name
+        );
+        let back_index_in_picker = items.len();
+        let mut result = menu(
+            "delegation-replace-default",
+            "Replace Global Default",
+            items,
+            back_index_in_picker,
+            Action::Edit(draft, back_index),
+        );
+        result.columns = Some(TEAM_COLUMNS);
+        result.subtitle = Some(subtitle);
+        return Ok(result);
+    }
+
+    let deletion = prepare_deletion(config, team, replacement)?;
+    let name = &deletion.team.name;
+    let title = format!("Delete {name}?");
+    let (subtitle, description, back, back_description) = if let Some(replacement) =
+        &deletion.replacement
+    {
+        (
+            format!(
+                "{} will become the global default. All providers that use {name} will use {} instead.",
+                replacement.name, replacement.name
+            ),
+            format!("Replace the default and delete {name}."),
+            Action::ConfirmDelete(draft.clone()),
+            "Keep the current settings.",
+        )
     } else {
-        vec![item("Delete Team", Action::Delete(draft.clone(), None))]
-    };
-    let back = if replacement {
-        Action::ConfirmDelete(draft.clone())
-    } else {
-        Action::Edit(draft.clone(), back_index)
+        let mut subtitle = format!("Deleting {name} removes it from all accounts.");
+        match &deletion.default_team {
+            Some(default) if default.id == deletion.team.id => {
+                subtitle.push_str(" Create another team before entering Delegation again.");
+            }
+            Some(default) => {
+                for provider in &deletion.overrides {
+                    let provider = labels.providers.get(provider).unwrap_or(provider);
+                    subtitle.push_str(&format!(
+                        " {provider} will use the global default, {}.",
+                        default.name
+                    ));
+                }
+            }
+            None => {}
+        }
+        (
+            subtitle,
+            format!("Permanently delete {name}."),
+            Action::Edit(draft.clone(), back_index),
+            "Keep this team.",
+        )
     };
     let mut result = menu(
         "delegation-delete-team",
-        if replacement {
-            "Replace Global Default"
-        } else {
-            "Delete Team"
-        },
-        items,
-        0,
+        &title,
+        vec![describe(
+            item("Delete Team", Action::Delete(draft, Box::new(deletion))),
+            description,
+        )],
+        1,
         back,
     );
-    if replacement {
-        result.subtitle = Some(format!(
-            "Selecting a replacement makes it the global default and deletes {}.",
-            draft.team.name
-        ));
-    } else if needs_replacement {
-        result.subtitle = Some(format!(
-            "{} is the global default. Choose a replacement before deleting this team.",
-            draft.team.name
-        ));
-    } else {
-        result.subtitle = Some(format!(
-            "Delete {}? This removes the team from every account. Existing workers can finish their tasks.",
-            draft.team.name
-        ));
-    }
-    let affected = config
-        .provider_overrides
-        .iter()
-        .filter(|(_, override_id)| *override_id == id)
-        .map(|(provider, _)| providers.get(provider).unwrap_or(provider).as_str())
-        .collect::<Vec<_>>();
-    if !affected.is_empty() {
-        let names = affected.join(", ");
-        result
-            .subtitle
-            .as_mut()
-            .expect("delete prompt")
-            .push_str(&format!(" Codex will clear overrides for {names}."));
-    }
-    result
+    result.subtitle = Some(subtitle);
+    describe_back(&mut result, back_description);
+    Ok(result)
 }

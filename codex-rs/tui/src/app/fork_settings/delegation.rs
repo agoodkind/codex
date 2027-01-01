@@ -161,10 +161,7 @@ impl App {
         };
         let mut view = ui::list(&config, current, list.clone(), &labels, selected);
         if let Some(error) = error.or(provider_error) {
-            view.subtitle = Some(match view.subtitle {
-                Some(subtitle) => format!("{error}\n{subtitle}"),
-                None => error,
-            });
+            show_menu_error(&mut view, Some(error));
             if let TeamList::Chat(_) = list
                 && let Some(team) = config.teams.get(selected)
             {
@@ -277,7 +274,7 @@ impl App {
                     Err(error) => (None, Some(error)),
                 };
                 let mut view = ui::plan(thread, team, None, 0);
-                view.subtitle = error.or(view.subtitle);
+                show_menu_error(&mut view, error);
                 self.chat_widget
                     .show_selection_view(fork::delegation_view(view));
             }
@@ -340,7 +337,7 @@ impl App {
                                 ),
                             );
                         }
-                        view.subtitle = Some(error.to_string());
+                        show_menu_error(&mut view, Some(error.to_string()));
                         self.chat_widget
                             .show_selection_view(fork::delegation_view(view));
                     }
@@ -526,5 +523,14 @@ impl App {
             }
         }
         Ok((coordinator_effort, catalogs))
+    }
+}
+
+fn show_menu_error(view: &mut codex_settings::Menu, error: Option<String>) {
+    if let Some(error) = error {
+        view.subtitle = Some(match view.subtitle.take() {
+            Some(subtitle) => format!("{error}\n{subtitle}"),
+            None => error,
+        });
     }
 }

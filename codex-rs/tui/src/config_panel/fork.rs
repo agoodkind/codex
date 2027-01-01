@@ -57,6 +57,7 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
     SelectionViewParams {
         view_id: Some(menu.view_id),
         title: Some(menu.title),
+        footer_note: menu.note.map(Into::into),
         footer_hint: Some(standard_popup_hint_line()),
         initial_selected_idx: menu.initial_selected_idx,
         items: menu
@@ -66,6 +67,17 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
                 let event = item.event;
                 SelectionItem {
                     name: item.name,
+                    delegation_group: (item.section.is_some() || !item.details.is_empty()).then(
+                        || {
+                            Box::new(crate::bottom_pane::DelegationGroup {
+                                section: item.section,
+                                details: item.details,
+                            })
+                        },
+                    ),
+                    category_tag: item
+                        .value
+                        .or_else(|| item.disabled_reason.as_ref().map(|_| "(disabled)".into())),
                     is_disabled: item.disabled_reason.is_some(),
                     description: item.disabled_reason.or(item.description),
                     search_value: item.search_value,
@@ -92,6 +104,7 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
 }
 
 pub(crate) fn delegation_view(menu: Menu) -> SelectionViewParams {
+    let columns = menu.columns;
     let mut params = view(menu);
     if params
         .subtitle
@@ -116,11 +129,10 @@ pub(crate) fn delegation_view(menu: Menu) -> SelectionViewParams {
         }
         params.header = Box::new(Paragraph::new(lines).wrap(Wrap { trim: false }));
     }
-    params.description_layout = crate::bottom_pane::SelectionDescriptionLayout::Columns;
     if let Some(last) = params.items.last_mut() {
-        *last = SelectionItem::back();
+        last.cancel_on_select = true;
     }
-    params
+    crate::bottom_pane::delegation_columns(params, columns)
 }
 
 pub(crate) fn menu(page: Page, settings: &LocalSettings) -> SelectionViewParams {

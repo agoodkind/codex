@@ -64,6 +64,8 @@ use super::picker_rows;
 use super::picker_style;
 use super::selection_popup_common::ColumnWidthConfig;
 use super::selection_popup_common::GenericDisplayRow;
+use super::selection_popup_common::measure_rows_height;
+use super::selection_popup_common::render_rows_with_col_width_mode;
 use super::selection_popup_common::wrap_styled_line;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
@@ -202,6 +204,7 @@ pub(crate) struct MultiSelectPicker {
     /// Footer line showing keyboard hints.
     footer_hint: Line<'static>,
     action_footer_hint: Line<'static>,
+    footer_note: Option<Line<'static>>, // [ag] Explain when saved permissions apply.
 
     /// Current search/filter query entered by the user.
     search_query: String,
@@ -212,6 +215,7 @@ pub(crate) struct MultiSelectPicker {
     /// Whether left/right arrow reordering is enabled.
     ordering_enabled: bool,
     item_name_width: usize, // [ag] Keep permission labels readable.
+    wrap_rows: bool,        // [ag] Keep permission descriptions readable.
     require_selection: bool,
     accepts_input_when_disconnected: bool,
 
@@ -238,6 +242,16 @@ impl MultiSelectPicker {
     // [ag] Some controls need more space than status line items.
     pub(crate) fn with_item_name_width(mut self, width: usize) -> Self {
         self.item_name_width = width;
+        self
+    }
+
+    pub(crate) fn with_wrapped_rows(mut self) -> Self {
+        self.wrap_rows = true;
+        self
+    }
+
+    pub(crate) fn with_footer_note(mut self, note: Line<'static>) -> Self {
+        self.footer_note = Some(note);
         self
     }
 
@@ -329,17 +343,22 @@ impl MultiSelectPicker {
         } else {
             &self.footer_hint
         };
-        wrap_styled_line(hint, width.saturating_sub(/*rhs*/ 2))
+        let width = width.saturating_sub(/*rhs*/ 2);
+        self.footer_note
+            .iter()
+            .flat_map(|note| wrap_styled_line(note, width))
+            .chain(wrap_styled_line(hint, width))
+            .collect()
     }
 
     /// Calculates the height needed for the row list area.
-    fn rows_height(&self, rows: &BuiltRows) -> u16 {
-        let height: u16 = rows
-            .rows
-            .len()
-            .clamp(/*min*/ 1, MAX_POPUP_ROWS)
-            .try_into()
-            .unwrap_or(/*default*/ 1);
+    fn rows_height(&self, rows: &BuiltRows, width: u16) -> u16 {
+        let max_rows = Self::max_visible_rows(rows.rows.len());
+        let height = if self.wrap_rows {
+            measure_rows_height(&rows.rows, &rows.state, max_rows, width)
+        } else {
+            max_rows as u16
+        };
         height.saturating_add(/*rhs*/ 2)
     }
 
@@ -368,6 +387,7 @@ impl MultiSelectPicker {
                 name,
                 description: item.description.clone(),
                 selection_style: Some(picker_style::selection_style()),
+                wrap_indent: self.wrap_rows.then_some(6),
                 ..Default::default()
             });
 
@@ -640,7 +660,7 @@ impl BottomPaneView for MultiSelectPicker {
 impl Renderable for MultiSelectPicker {
     fn desired_height(&self, width: u16) -> u16 {
         let rows = self.build_rows();
-        let rows_height = self.rows_height(&rows);
+        let rows_height = self.rows_height(&rows, width);
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
 
         let mut height = self.header.desired_height(width.saturating_sub(4));
@@ -653,7 +673,7 @@ impl Renderable for MultiSelectPicker {
             return;
         }
 
-        // Reserve the footer line for the key-hint row.
+        // Reserve the footer for the keyboard hints and any note or preview.
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
         let hint_lines = self.footer_lines(area.width);
         let hint_height = hint_lines.len() as u16;
@@ -669,7 +689,7 @@ impl Renderable for MultiSelectPicker {
             .header
             .desired_height(content_area.width.saturating_sub(4));
         let rows = self.build_rows();
-        let rows_height = self.rows_height(&rows);
+        let rows_height = self.rows_height(&rows, content_area.width);
         let [header_area, search_area, list_area] =
             picker_rows::layout(content_area, header_height, /*search*/ 1, rows_height);
 
@@ -685,12 +705,17 @@ impl Renderable for MultiSelectPicker {
 
         if list_area.height > 0 {
             let body = list_area.inset(Insets::vh(u16::from(list_area.height >= 3), /*h*/ 0));
-            let rendered = render_rows_single_line_with_col_width_mode(
+            let render_rows = if self.wrap_rows {
+                render_rows_with_col_width_mode
+            } else {
+                render_rows_single_line_with_col_width_mode
+            };
+            let rendered = render_rows(
                 body,
                 buf,
                 &rows.rows,
                 &rows.state,
-                usize::from(body.height),
+                usize::from(body.height).min(MAX_POPUP_ROWS),
                 "no matches",
                 ColumnWidthConfig::default(),
             );
@@ -901,8 +926,10 @@ impl MultiSelectPickerBuilder {
             header: Box::new(header),
             footer_hint: Line::from(instructions),
             action_footer_hint: super::popup_consts::picker_hint_line_for_keymap(&self.keymap),
+            footer_note: None,
             ordering_enabled: self.ordering_enabled,
             item_name_width: ITEM_NAME_TRUNCATE_LEN,
+            wrap_rows: false,
             require_selection: self.require_selection,
             accepts_input_when_disconnected: self.accepts_input_when_disconnected,
             keymap: self.keymap,

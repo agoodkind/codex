@@ -35,12 +35,7 @@ impl App {
             }
             _ => unreachable!("agent team preference action"),
         };
-        if let Some(error) = error {
-            view.subtitle = Some(match view.subtitle {
-                Some(subtitle) => format!("{error}\n{subtitle}"),
-                None => error,
-            });
-        }
+        show_menu_error(&mut view, error);
         self.chat_widget
             .show_selection_view(fork::delegation_view(view));
         Ok(())

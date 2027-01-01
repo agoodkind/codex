@@ -5,6 +5,7 @@ use super::model_popups::MODEL_SELECTION_VIEW_ID;
 use super::*;
 use crate::app_event::PickerProvider;
 use crate::app_event::ProviderPage;
+use crate::bottom_pane::delegation_columns;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_settings::picker::Destination;
 use codex_settings::picker::Providers;
@@ -22,6 +23,7 @@ pub(super) const PROVIDER_MODELS_VIEW_ID: &str = "provider-models";
 
 enum Unavailable {
     Loading,
+    Empty,
     Failed(String),
 }
 
@@ -31,6 +33,11 @@ impl Unavailable {
             Self::Loading => SelectionItem {
                 name: format!("{label} (loading...)"),
                 is_disabled: true,
+                ..Default::default()
+            },
+            Self::Empty => SelectionItem {
+                name: label.to_owned(),
+                disabled_reason: Some("No models are available for Delegation.".into()),
                 ..Default::default()
             },
             Self::Failed(reason) => SelectionItem {
@@ -434,29 +441,32 @@ impl ChatWidget {
             };
             if let Some(index) = keys.rows.iter().position(|id| id == &row_id) {
                 items[index].is_current |= active;
-            } else if let Some(issue) = unavailable {
-                keys.rows.push(row_id);
-                items.push(SelectionItem {
-                    is_current: active,
-                    ..issue.row(&row_name)
-                });
             } else {
                 keys.rows.push(row_id);
-                let scoped = self.scope_model_picker_event();
-                items.push(SelectionItem {
-                    name: format!("{row_name} ›"),
-                    description: self.preference_summary(&target),
-                    is_current: active,
-                    actions: vec![Box::new(move |tx| {
+                let mut item = unavailable.map_or_else(
+                    || SelectionItem {
+                        name: format!("{row_name} ›"),
+                        description: self.preference_summary(&target),
+                        ..Default::default()
+                    },
+                    |issue| issue.row(&row_name),
+                );
+                item.is_current = active;
+                if team.is_some() {
+                    team::describe_provider_row(&mut item, &page, &target, &providers, &choices);
+                }
+                if unavailable.is_none() {
+                    let scoped = self.scope_model_picker_event();
+                    item.actions.push(Box::new(move |tx| {
                         tx.send(scoped(AppEvent::OpenProviderPage {
                             request_id,
                             parent: view_id,
                             page: target.clone(),
                         }))
-                    })],
-                    dismiss_parent_on_child_accept: true,
-                    ..Default::default()
-                });
+                    }));
+                    item.dismiss_parent_on_child_accept = true;
+                }
+                items.push(item);
             }
             self.add_model_rows(
                 provider,
@@ -468,13 +478,11 @@ impl ChatWidget {
             );
         }
         let header = if let Some(team) = team {
-            self.model_picker_header(
-                vec![
-                    Line::from(title.bold()),
-                    Line::from(team.guidance(&page).dim()),
-                ],
-                /*team*/ true,
-            )
+            let header = vec![
+                Line::from(title.bold()),
+                Line::from(team.guidance(&page).dim()),
+            ];
+            self.model_picker_header(header, /*team*/ true)
         } else if let Some(destination) = &self.fork.provider_picker.destination {
             self.settings_header(destination, &title)
         } else if let Some(provider) = self.missing_provider() {
@@ -553,7 +561,7 @@ impl ChatWidget {
             is_searchable: true,
             auto_number_shortcuts: false,
             search_placeholder: Some(
-                match page {
+                match &page {
                     ProviderPage::Providers => "Search providers, accounts and models",
                     ProviderPage::Accounts(_) => "Search accounts and models",
                     ProviderPage::Models(_) => "Search models",
@@ -561,7 +569,16 @@ impl ChatWidget {
                 .into(),
             ),
             on_cancel,
+            footer_note: (team.is_some() && matches!(page, ProviderPage::Providers))
+                .then(|| Line::from(team::PROVIDER_NOTE)),
             ..SelectionViewParams::picker()
+        };
+        let params = if team.is_some() {
+            let columns = matches!(page, ProviderPage::Models(_))
+                .then_some(codex_settings::subagent::MODEL_COLUMNS);
+            delegation_columns(params, columns)
+        } else {
+            params
         };
         if state.is_some() {
             self.bottom_pane
@@ -686,6 +703,15 @@ impl ChatWidget {
                 }
             };
             let scoped = self.scope_model_picker_event();
+            let (category_tag, description) = if team.is_some() {
+                let (default_effort, levels) = team::model_columns(provider_id, &preset);
+                (Some(default_effort), Some(levels))
+            } else {
+                (
+                    None,
+                    (!preset.description.is_empty()).then(|| preset.description.clone()),
+                )
+            };
             let provider_id = provider_id.clone();
             let is_current = team.map_or_else(
                 || active && preset.model == self.current_model(),
@@ -712,8 +738,9 @@ impl ChatWidget {
                     "{search}{} {} {}",
                     preset.display_name, preset.model, preset.id
                 )),
-                description: (!preset.description.is_empty()).then(|| preset.description.clone()),
-                selected_note: Some(Self::model_details(&preset)),
+                category_tag,
+                description,
+                selected_note: team.is_none().then(|| Self::model_details(&preset)),
                 is_current,
                 actions,
                 dismiss_on_select: direct,

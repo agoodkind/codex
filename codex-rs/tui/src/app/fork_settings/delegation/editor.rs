@@ -16,7 +16,10 @@ impl App {
         action: Action,
     ) -> Result<()> {
         let mut config = self.local_settings.delegation.normalized();
-        let replacing = matches!(action, Action::ReplaceDeleted(_));
+        let replacement = match &action {
+            Action::ConfirmReplacement(_, id) => Some(id.clone()),
+            _ => None,
+        };
         let view = match action {
             Action::NewTeam(list) => {
                 let draft = Draft {
@@ -44,9 +47,10 @@ impl App {
                     "Team Name".into(),
                     "Code Review".into(),
                     draft.team.name.clone(),
-                    Some("Choose a unique name that makes the team easy to recognize.".into()),
+                    Some("This name identifies the team in Delegation settings and the model picker. Each team needs a unique name.".into()),
                     Box::new(move |name| send(&tx, Action::Named(draft.clone(), name))),
                 )
+                .with_submit_label("save")
                 .with_back_button();
                 view.set_keymap_bindings(&self.keymap);
                 self.chat_widget.show_bottom_pane_view(Box::new(view));
@@ -93,7 +97,7 @@ impl App {
             Action::EditMember(draft, selected) => {
                 let (labels, error) = self.delegation_labels(server, &config).await;
                 let mut view = ui::edit_member(draft, &labels, selected);
-                view.subtitle = error.or(view.subtitle);
+                show_menu_error(&mut view, error);
                 view
             }
             Action::PickMemberModel(draft) => {
@@ -124,7 +128,7 @@ impl App {
                 }
                 let (labels, error) = self.delegation_labels(server, &config).await;
                 let mut view = ui::edit_member(draft, &labels, 1);
-                view.subtitle = error.or(view.subtitle);
+                show_menu_error(&mut view, error);
                 view
             }
             Action::SaveMember(mut draft) => {
@@ -192,21 +196,48 @@ impl App {
                     .await;
                 return Ok(());
             }
-            Action::ConfirmDelete(draft) | Action::ReplaceDeleted(draft) => {
-                let index = config
+            Action::ConfirmDelete(draft) | Action::ConfirmReplacement(draft, _) => {
+                let Some(index) = config
                     .teams
                     .iter()
                     .position(|team| team.id == draft.team.id)
-                    .ok_or_else(|| eyre!("This team was deleted. Reopen Agent Teams."))?;
+                else {
+                    self.show_agent_teams(
+                        server,
+                        draft.list,
+                        draft.list_index,
+                        Some("This team was deleted. Reopen Agent Teams.".into()),
+                    )
+                    .await;
+                    return Ok(());
+                };
                 let back_index = draft.team.subagents.len()
                     + 4
                     + usize::from(index > 0)
                     + usize::from(index + 1 < config.teams.len());
-                let (providers, _) = self.delegation_providers(server, &config).await;
-                ui::confirm_delete(&config, draft, replacing, back_index, &providers)
+                let (labels, _) = self.delegation_labels(server, &config).await;
+                match ui::confirm_delete(
+                    &config,
+                    draft.clone(),
+                    replacement.as_deref(),
+                    back_index,
+                    &labels,
+                ) {
+                    Ok(view) => view,
+                    Err(error) => {
+                        self.show_agent_teams(
+                            server,
+                            draft.list,
+                            draft.list_index,
+                            Some(error.to_string()),
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                }
             }
-            Action::Delete(draft, replacement) => {
-                let result = match stage_delete(&mut config, &draft.team.id, replacement) {
+            Action::Delete(draft, deletion) => {
+                let result = match stage_delete(&mut config, &deletion) {
                     Ok(()) => self.save_team_preferences(server, config).await,
                     Err(error) => Err(error),
                 };
@@ -237,7 +268,7 @@ impl App {
         let config = self.local_settings.delegation.normalized();
         let (labels, provider_error) = self.delegation_labels(server, &config).await;
         let mut view = ui::edit(&config, draft, &labels, selected);
-        view.subtitle = error.or(provider_error).or(view.subtitle);
+        show_menu_error(&mut view, error.or(provider_error));
         let params = fork::delegation_view(view);
         if replace {
             self.chat_widget
