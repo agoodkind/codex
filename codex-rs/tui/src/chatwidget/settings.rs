@@ -850,7 +850,7 @@ impl ChatWidget {
 
     pub(super) fn update_collaboration_mode_indicator(&mut self) {
         let indicator = self.collaboration_mode_indicator();
-        let goal_indicator = if indicator.is_none() {
+        let goal_indicator = if self.shows_goal_status(indicator) {
             self.goal_status_indicator(Instant::now())
         } else {
             None
@@ -861,7 +861,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn refresh_goal_status_indicator_for_time_tick(&mut self) {
-        if self.collaboration_mode_indicator().is_some() {
+        if !self.shows_goal_status(self.collaboration_mode_indicator()) {
             return;
         }
         let goal_indicator = self.goal_status_indicator(Instant::now());

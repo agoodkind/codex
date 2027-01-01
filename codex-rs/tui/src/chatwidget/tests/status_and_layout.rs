@@ -5433,6 +5433,9 @@ async fn status_line_model_with_reasoning_context_remaining_footer_snapshot() {
     );
 }
 
+#[path = "delegation_goal.rs"]
+mod delegation_goal; // [ag]
+
 #[tokio::test]
 async fn status_line_goal_active_token_budget_footer_snapshot() {
     use ratatui::Terminal;

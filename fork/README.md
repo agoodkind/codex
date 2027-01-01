@@ -355,6 +355,8 @@ Suggestions use **work-fast** here. Titles use **work-coder**. Select **Use shar
 
 With Goals enabled, enter `/goal Investigate the failing tests` to save the objective and start work with the current model. Enter `/goal` to see the objective, status, and usage.
 
+In Delegation mode, the footer shows the goal status beside the coordination level when both fit.
+
 Enter `/goal edit` while Codex works. Edit the existing text and press Enter to update the objective. Codex continues the current turn and preserves the goal’s token budget and usage. Press Esc to cancel the edit.
 
 Use `/goal pause` to pause the goal and `/goal resume` to continue. Use `/goal clear` to remove it.
@@ -971,6 +973,7 @@ Fork Rust tests:
 | Compaction settings and commands | `ag_compact_keep_percent_accepts_zero_through_ninety_nine`, `ag_compact_keep_percent_dispatches_one_override`, `ag_compact_rejects_invalid_percent_before_starting`, `ag_queued_compact_keep_percent_dispatches_after_active_turn` |
 | Recent conversation history | `ag_compact_keeps_parallel_tool_exchanges_together`, `ag_compact_excludes_instructions_and_keeps_whole_messages`, `ag_compact_retries_without_publishing_oversized_summaries`, `ag_compact_background_preserves_recent_history` |
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
+| [Delegation footer](../codex-rs/tui/src/chatwidget/tests/delegation_goal.rs) | `ag_delegation_keeps_the_goal_visible` |
 | Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
 | Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
 | [Terminal input framing](../codex-rs/terminal-drop/src/framing/tests.rs) | The tests distinguish partial drop reports from keyboard input. |
