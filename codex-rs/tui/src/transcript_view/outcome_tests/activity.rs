@@ -26,8 +26,8 @@ fn ag_failed_lookup_identifies_the_file_and_revision() {
     view.sync_turn_details(&cells, true, None);
     let screen = |view: &mut TranscriptView| strip_osc8(&text(&render(view, &cells, 112, 16)));
     for needle in [
-        "Ran 2 commands, 1 failed",
-        "✗ git show HEAD:missing-demo-file.txt",
+        "▸ Ran cargo fmt, View missing-demo-file.txt at HEAD, 1 failed",
+        "▸ View missing-demo-file.txt at HEAD",
     ] {
         let s = screen(&mut view);
         assert!(!s.contains("fatal:"), "{s}");
@@ -39,7 +39,14 @@ fn ag_failed_lookup_identifies_the_file_and_revision() {
         let x = line.chars().position(|ch| ch == '▸').unwrap();
         assert!(view.toggle_disclosure_at(&cells, x as u16, y as u16), "{s}");
     }
-    assert!(screen(&mut view).contains("fatal: missing path"));
+    let expanded = screen(&mut view);
+    for item in [
+        "git show HEAD:missing-demo-file.txt",
+        "fatal: missing path",
+        "Exit 128",
+    ] {
+        assert!(expanded.contains(item), "{expanded}");
+    }
 }
 
 #[test]
@@ -158,13 +165,13 @@ fn ag_command_output_requires_an_independent_click() {
         let s = screen(view);
         let y = s
             .lines()
-            .position(|l| l.contains(needle))
+            .position(|l| l.contains('▸') && l.contains(needle))
             .unwrap_or_else(|| panic!("{s}"));
         let x = s.lines().nth(y).unwrap().find('▸').unwrap();
         assert!(view.toggle_disclosure_at(&cells, x as u16, y as u16), "{s}");
     };
     open(&mut view, "Switched to branch");
-    assert!(screen(&mut view).contains("Ran 2 commands"));
+    assert!(screen(&mut view).contains("▾ Checked working tree status, Switched to branch topic"));
     open(&mut view, "Checked working tree status");
     let s = screen(&mut view);
     assert!(

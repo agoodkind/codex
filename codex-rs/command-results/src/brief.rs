@@ -30,9 +30,7 @@ impl State {
 
     pub fn mark(self) -> &'static str {
         match self {
-            Self::Pending => "",
-            Self::Done => "✓ ",
-            Self::Failed => "✗ ",
+            Self::Pending | Self::Done | Self::Failed => "",
             Self::Rejected => "Rejected: ",
             Self::Interrupted => "Interrupted: ",
         }

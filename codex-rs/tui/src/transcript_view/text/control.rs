@@ -59,7 +59,8 @@ fn display_line(
     line.spans.insert(0, " ".repeat(indent).into());
     let line = if anchor == DisclosureAnchor::Block {
         line.red()
-    } else if anchor == DisclosureAnchor::Chat {
+    } else if anchor == DisclosureAnchor::Chat || line.style.fg == Some(ratatui::style::Color::Red)
+    {
         line
     } else {
         line.dim()

@@ -491,11 +491,11 @@ Codex hides the background terminal count during a turn. Use `/ps` to inspect ru
 
 In full-screen chat, Codex keeps each collapsed command group on one line. Starting another command leaves the completed summary in place. Each redraw includes the results that arrived since the previous redraw.
 
-Codex displays actions in order and reserves room for counts. When another target would wrap the row, Codex adds a count such as **Read chatwidget.rs, +10 more**. A failure count includes failures among those additional calls. If two Git lookups fail and a formatting command succeeds between them, the heading reads **Ran 3 commands, 2 failed**. Codex reports rejected and interrupted calls separately.
+Codex reserves room for counts. When another target would wrap the row, Codex adds a count such as **Read chatwidget.rs, +10 more**. The failure count includes failures among those additional calls. Codex reports rejected and interrupted calls separately.
 
-Open a group to see the command count and each action. Open an action to see the original command. Open the command to read its output. Codex omits the last arrow when a successful command prints nothing or repeats the action label, including quotes around a branch name. Extra lines and errors remain available.
+Expand a command group to see each action under its original heading. Codex shows failed actions in red and keeps successful rows in place. Open a failed action to see its command, output and exit status together.
 
-When a group includes failures, open it to see which commands succeeded and which failed. Open a failed command to read its output and exit status.
+Open a successful action to see the original command. Open the command to read its output. Codex omits the last arrow when a successful command prints nothing or repeats the action label, including quotes around a branch name. Extra lines remain available.
 
 Some commands use nonzero exit codes for ordinary results. Codex excludes empty searches, pending checks and differences between files from the failure count. When GitHub reports that a branch lacks a pull request, Codex shows the branch, as in **Checked PR for feat/delegation-mode**. If the output omits the branch, Codex keeps `gh pr view`.
 
@@ -1271,6 +1271,7 @@ Fork Rust tests:
 | [Transcript controls](../codex-rs/transcript-format/src/disclosure/tests.rs) | The tests check link priority and navigation between groups and individual tools. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
+| [Mixed command results](../codex-rs/tui/src/transcript_view/outcome_tests/mixed.rs) | Tests check action labels, failure colors, row alignment after a failure, resizing and access to commands and errors. |
 | [Command targets](../codex-rs/tui/src/transcript_view/outcome_tests/context.rs) | Tests check grouping across intervening actions, link destinations, expanded command order, list shortening, duplicate filenames, repetition counts, relative directories, clock formats and Git revisions. |
 | [Group replay](../codex-rs/tui/src/transcript_view/turn_details/brief/replay.rs) | The optional local replay measures row height, width, abbreviated targets and counter changes at three terminal widths. |
 | [Command results](../codex-rs/tui/src/transcript_view/command_results/tests.rs) | Tests cover Git operations, stack submissions, review changes, checks, workflow runs, builds, test counts, infrastructure changes, and partial failures. |

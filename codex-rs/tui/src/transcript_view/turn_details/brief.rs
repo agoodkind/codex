@@ -86,24 +86,6 @@ impl Brief {
         };
         self.actions.push(Entry { action, phrase });
     }
-
-    pub(super) fn expanded(&self) -> Option<HyperlinkLine> {
-        if !self.has_issues() {
-            return None;
-        }
-        Some(
-            format!(
-                "▾ {}{}",
-                self.total(),
-                if self.failed == 0 {
-                    String::new()
-                } else {
-                    format!(", {} failed", self.failed)
-                }
-            )
-            .into(),
-        )
-    }
 }
 
 impl TurnRow {
@@ -183,9 +165,7 @@ pub(super) fn collect(
     if !supported || brief.is_empty() {
         return HashMap::new();
     }
-    if !brief.has_issues() {
-        marks.clear();
-    } else if let Some(anchor) = group.anchor {
+    if let Some(anchor) = group.anchor {
         brief.first = marks.remove(&anchor).unwrap_or_default();
     }
     for mut checkout in std::mem::take(&mut group.worktrees) {
@@ -224,12 +204,19 @@ fn shell_action(call: &ExecCall, state: State, results: &[Outcome]) -> Action {
         .and_then(|output| output.activity.cwd.as_ref())
         .and_then(|path| path.file_name())
         .and_then(|file| file.to_str());
-    actions::shell_action(
+    let action = actions::shell_action(
         command,
         state,
         results,
         directory,
         || crate::exec_command::strip_bash_lc_and_escape(&call.command),
         super::command_results::label,
-    )
+    );
+    if state == State::Failed
+        && matches!(&action,Action::Read(name)|Action::Run(name) if name.is_empty())
+        && let Some(title) = call.output.as_ref().and_then(|o| o.activity.label.get())
+    {
+        return Action::Label(clean(title));
+    }
+    action
 }

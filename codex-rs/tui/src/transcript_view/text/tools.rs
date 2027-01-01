@@ -9,6 +9,7 @@ use crate::transcript_view::image_requests::TranscriptImages;
 
 #[derive(Default)]
 pub(in crate::transcript_view) struct ToolBody {
+    pub(in crate::transcript_view) summary: Option<Arc<super::super::turn_details::brief::Brief>>,
     logical: Vec<LogicalLine>,
     rows: Vec<ToolRow>,
 }
@@ -24,7 +25,7 @@ pub(super) struct ToolRow {
 enum Content {
     Control {
         id: String,
-        label: String,
+        label: Line<'static>,
     },
     Image {
         data: Arc<str>,
@@ -51,7 +52,7 @@ impl ToolBody {
         });
     }
 
-    pub(in crate::transcript_view) fn control(&mut self, id: String, label: String) {
+    pub(in crate::transcript_view) fn control(&mut self, id: String, label: Line<'static>) {
         self.push(Content::Control { id, label });
     }
 
@@ -68,7 +69,7 @@ impl ToolBody {
         depth: detail::Detail,
         auxiliary: Vec<HyperlinkLine>,
         width: u16,
-        first: Option<(String, String)>,
+        first: Option<(String, Line<'static>)>,
         header: HyperlinkLine,
         outcomes: bool,
     ) -> TextLayout {
@@ -79,7 +80,11 @@ impl ToolBody {
         self.logical.extend(logical_lines(&auxiliary));
         let mut layout = TextLayout::from_logical(self.logical, width, block);
         layout.first_command = first;
-        layout = layout.with_group_header(header, outcomes);
+        layout = if let Some(summary) = self.summary {
+            layout.with_command_summary(summary, true)
+        } else {
+            layout.with_group_header(header, outcomes)
+        };
         layout.tools = self.rows;
         layout.place_tool_rows();
         layout
@@ -120,10 +125,10 @@ impl TextLayout {
                     } else {
                         " ".repeat(indent)
                     };
-                    let line = truncate_line_with_ellipsis_if_overflow(
-                        Line::from(format!("{prefix}{label}")).dim(),
-                        usize::from(self.width),
-                    );
+                    let mut line = label.clone();
+                    line.spans.insert(0, prefix.into());
+                    let line =
+                        truncate_line_with_ellipsis_if_overflow(line, usize::from(self.width));
                     self.insert_presentation_row(row, pos, indent, line);
                     row += 1;
                 }

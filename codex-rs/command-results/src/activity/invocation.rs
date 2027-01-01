@@ -9,7 +9,7 @@ pub(super) struct Command<'a> {
     background: bool,
 }
 
-fn skip_options<'a>(
+pub(super) fn skip_options<'a>(
     mut args: &'a [&'a str],
     values: &[&str],
     switches: &[&str],

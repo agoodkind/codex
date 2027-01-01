@@ -75,7 +75,11 @@ impl TurnRow {
         let body_width = depth.body_width(width);
         let mut body = text::tools::ToolBody::default();
         let mut first = None;
-        let mut header = group.map(|group| group.header("▾")).unwrap_or_default();
+        body.summary = group.and_then(|group| group.command_summary(true)).cloned();
+        let mut header = group
+            .filter(|_| body.summary.is_none())
+            .map(|group| group.header("▾"))
+            .unwrap_or_default();
         for (index, (key, label)) in self.calls().zip(cell.tool_call_labels()).enumerate() {
             let open = if index == 0 && !nested {
                 expanded
@@ -95,28 +99,30 @@ impl TurnRow {
                     !c.is_unified_exec_interaction()
                         && c.output.as_ref().is_none_or(|o| o.exit_code.is_some())
                 });
-            let label = shell
+            let state = self.marks().get(index).copied();
+            let failed = state == Some(brief::State::Failed);
+            let title = shell
                 .and_then(|c| c.output.as_ref())
                 .and_then(|o| o.activity.label.get())
                 .cloned()
-                .unwrap_or(label);
-            let title = label.clone();
-            let state = self.marks().get(index).copied();
-            let label = if let (Some(call), Some(brief::State::Failed)) = (shell, state) {
-                crate::exec_command::strip_bash_lc_and_escape(&call.command).to_string()
-            } else if shell.is_some() && state == Some(brief::State::Done) {
-                label.strip_prefix("Ran ").unwrap_or(&label).to_owned()
-            } else {
-                label
-            };
+                .unwrap_or_else(|| match shell {
+                    Some(call) if failed => {
+                        crate::exec_command::strip_bash_lc_and_escape(&call.command)
+                    }
+                    _ => label,
+                });
             let marker = state.map_or("", brief::State::mark);
-            let label = format!("{arrow} {marker}{}", label.replace(char::is_control, " "));
+            let label = title.replace(char::is_control, " ");
+            let line = Line::from(format!("{arrow} {marker}{label}"));
+            let line = if failed { line.red() } else { line.dim() };
             if index != 0 {
-                body.control(key.clone(), label);
+                body.control(key.clone(), line);
             } else if nested {
-                first = Some((key.clone(), label));
+                first = Some((key.clone(), line));
             } else if group.is_none() {
-                header = format!("  {label}").into();
+                let mut line = line;
+                line.spans.insert(0, "  ".into());
+                header = HyperlinkLine::new(line);
             }
             if !open {
                 continue;
@@ -124,11 +130,13 @@ impl TurnRow {
             let input_id = format!("input:{key}");
             let show_input = opened.contains(&input_id);
             if let Some(call) = shell {
-                if state == Some(brief::State::Failed) && (nested || group.is_none()) {
+                if failed {
                     if let Some(details) = cell.tool_details(index, body_width, true) {
-                        // A clipped control alone cannot show the complete command.
                         if let Some(input) = details.input
-                            && input.len() > 1
+                            && (input.len() > 1
+                                || !nested && group.is_some()
+                                || title
+                                    != crate::exec_command::strip_bash_lc_and_escape(&call.command))
                         {
                             body.append(input, bidi_layout);
                         }
@@ -155,7 +163,7 @@ impl TurnRow {
                 let mut lines =
                     crate::history_cell::tool_lines(&raw, body_width.saturating_sub(2)).into_iter();
                 let command = lines.next().map(|l| l.line.to_string()).unwrap_or_default();
-                body.control(input_id, format!("{arrow} {command}"));
+                body.control(input_id, Line::from(format!("{arrow} {command}")).dim());
                 body.append(lines.collect(), bidi_layout);
                 if show_input && let Some(details) = cell.tool_details(index, body_width, false) {
                     body.append(details.output, bidi_layout)
@@ -171,7 +179,7 @@ impl TurnRow {
             };
             if let Some(input) = details.input {
                 let arrow = if show_input { "▾" } else { "▸" };
-                body.control(input_id, format!("{arrow} Input"));
+                body.control(input_id, Line::from(format!("{arrow} Input")).dim());
                 body.append(input, bidi_layout);
             }
             if details.output.is_empty() {

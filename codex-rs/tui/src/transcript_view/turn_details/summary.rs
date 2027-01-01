@@ -30,12 +30,6 @@ impl ToolGroup {
     }
 
     pub(super) fn header(&self, arrow: &str) -> HyperlinkLine {
-        if arrow == "▾"
-            && self.call_count > 1
-            && let Some(line) = self.brief.as_ref().and_then(|b| b.expanded())
-        {
-            return line;
-        }
         self.render_header(arrow, false)
     }
 

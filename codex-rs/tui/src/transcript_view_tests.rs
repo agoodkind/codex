@@ -1776,10 +1776,10 @@ fn hidden_reasoning_keeps_the_next_command_in_the_same_tool_group() {
     view.handle_key(KeyCode::Enter.into(), cells);
     let first = parked_screen(&mut view, cells, Some(&next));
     insta::assert_snapshot!(format!("{list}\n{first}"), @r"
-        ▾ Called task 2 times · Running task
+        ▾ Ran task lint
           ▸ Ran task lint
           ▸ Running task test
-        ▾ Called task 2 times · Running task
+        ▾ Ran task lint
           ▾ Ran task lint
           │ $ task lint
           │ lint passed

@@ -90,7 +90,7 @@ impl TurnRow {
         if command.is_some()
             && let Some(cell) = cell
             && (expanded || group.is_none())
-            && (tools::uses_details(cell) || !self.marks().is_empty())
+            && (tools::uses_details(cell) || self.marks().contains(&brief::State::Failed))
         {
             return self.tool_layout(cell, width, expanded, auxiliary, bidi_layout, opened);
         }
@@ -128,7 +128,7 @@ impl TurnRow {
                 } else if nested {
                     first = command
                         .as_ref()
-                        .map(|id| (id.clone(), format!("{arrow} {label}")));
+                        .map(|id| (id.clone(), Line::from(format!("{arrow} {label}")).dim()));
                 } else if group.is_none() {
                     return detail
                         .layout(lines, auxiliary, width)
@@ -143,11 +143,11 @@ impl TurnRow {
         let Some(group) = group else { return layout };
         layout.first_command = first;
 
+        if let Some(brief) = group.command_summary(expanded) {
+            return layout.with_command_summary(Arc::clone(brief), expanded);
+        }
         if expanded {
             return layout.with_group_header(group.header("▾"), !group.summary.outcomes.is_empty());
-        }
-        if let Some(brief) = &group.brief {
-            return layout.with_command_summary(Arc::clone(brief));
         }
         let heading = group.collapsed_heading();
         if let Some(short) = group.short_push_header("▸") {
@@ -213,6 +213,12 @@ fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
 }
 
 impl ToolGroup {
+    fn command_summary(&self, expanded: bool) -> Option<&Arc<brief::Brief>> {
+        self.brief
+            .as_ref()
+            .filter(|brief| !expanded || self.call_count > 1 || brief.has_issues())
+    }
+
     fn collapsed_heading(&self) -> HyperlinkLine {
         self.header(controls::collapsed_control(self.last_call.as_deref()))
     }

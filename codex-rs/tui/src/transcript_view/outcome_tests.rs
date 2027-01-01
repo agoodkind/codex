@@ -2,6 +2,8 @@
 mod activity;
 #[path = "outcome_tests/context.rs"]
 mod context; // [ag] Check targets in collapsed activity.
+#[path = "outcome_tests/mixed.rs"]
+mod mixed; // [ag] Keep labels and disclosure positions independent of failures.
 #[path = "outcome_tests/ordered.rs"]
 mod ordered; // [ag] Exercise chronological command summaries.
 use super::*;
@@ -637,7 +639,7 @@ fn ag_two_inline_results_count_remaining_calls_and_expand_all_details() {
         .expect("linked review");
     assert!(chat.toggle_disclosure_at(&cells, 4, point.y));
     let expanded = heading_text(&strip_osc8(&text(&render(&mut chat, &cells, 120, 20))));
-    assert!(expanded.contains("Ran 8 commands ▸ Added label documentation to PR acme/nug#23 ▸ Checked PR acme/nug#23 (2 passed) ▸ Workflow Checks completed successfully on branch main"),"{expanded}");
+    assert!(expanded.contains("▾ Added label to acme/nug#23, Checked acme/nug#23, Workflow Checks passed, +5 more ▸ Added label documentation to PR acme/nug#23 ▸ Checked PR acme/nug#23 (2 passed) ▸ Workflow Checks completed successfully on branch main"),"{expanded}");
 }
 
 #[test]
