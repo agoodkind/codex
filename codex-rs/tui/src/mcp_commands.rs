@@ -4,7 +4,7 @@ use crate::bottom_pane::MentionBinding;
 use codex_app_server_protocol::McpCommand;
 use codex_app_server_protocol::McpCommandResolveParams;
 pub(crate) use codex_mcp_commands::mentions::command_label;
-use codex_mcp_commands::mentions::mentions;
+pub(crate) use codex_mcp_commands::mentions::mentions;
 use std::collections::HashMap;
 
 pub(crate) fn label(command: &McpCommand) -> String {

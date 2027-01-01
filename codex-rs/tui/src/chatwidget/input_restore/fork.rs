@@ -50,20 +50,16 @@ impl ChatWidget {
                 continue;
             };
             // A completed decision must never reopen over a later turn.
-            if self.active_mode_kind() != ModeKind::Plan
-                || self.is_user_turn_pending_or_running()
-                || self.has_queued_follow_up_messages()
-                || self.is_read_only_view()
-                || self.bottom_pane.has_active_view()
-                || self
-                    .last_turn_id()
-                    .is_some_and(|id| Some(id) != turn.as_deref())
-                || self
-                    .transcript
-                    .latest_proposed_plan_markdown
-                    .as_ref()
-                    .is_some_and(|plan| Some(plan) != markdown.as_ref())
-            {
+            let form = codex_reconnect_policy::PlanForm {
+                plan_mode: self.active_mode_kind() == ModeKind::Plan,
+                busy: self.is_user_turn_pending_or_running(),
+                followups: self.has_queued_follow_up_messages(),
+                read_only: self.is_read_only_view(),
+                active_view: self.bottom_pane.has_active_view(),
+                current_turn: self.last_turn_id(),
+                current_markdown: self.transcript.latest_proposed_plan_markdown.as_deref(),
+            };
+            if !form.can_restore(turn.as_deref(), markdown.as_deref()) {
                 continue;
             }
             let mut params = plan_implementation::selection_view_params(

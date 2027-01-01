@@ -30,6 +30,13 @@ const PAGE_SIZE: u32 = 10;
 const NO_STATE_DB: &str = "state DB unavailable for section-ordered thread listing";
 
 // Pair each row with its batched receipt before buffering or merging source pages.
+mod policy; // [ag] Classify and rank discovered conversations.
+pub(super) use policy::HistorySort;
+pub(super) use policy::is_overview_root;
+pub(super) use policy::is_visible_in_agents_overview;
+pub(super) use policy::matches_query;
+pub(super) use policy::supports_pinning;
+
 fn listed_threads(page: ThreadListResponse) -> impl Iterator<Item = (Thread, bool)> {
     page.data.into_iter().map(move |thread| {
         let unread = page
@@ -107,36 +114,6 @@ pub(crate) async fn list_pinned_threads(
         }
     }
     Ok(Some(threads))
-}
-
-pub(super) fn is_visible_in_agents_overview(thread: &Thread) -> bool {
-    !thread.ephemeral && thread.attached_to_thread_id.is_none()
-}
-
-pub(super) fn is_overview_root(thread: &Thread) -> bool {
-    is_visible_in_agents_overview(thread)
-        && thread.parent_thread_id.is_none()
-        && !matches!(
-            thread.source,
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
-        )
-}
-
-pub(super) fn supports_pinning(thread: &Thread, cloud: bool) -> bool {
-    if !is_overview_root(thread) {
-        return false;
-    }
-    let source = &thread.source;
-    if cloud {
-        return !matches!(source, SessionSource::SubAgent(_))
-            && thread.originator.as_deref().is_some_and(|origin| {
-                crate::app_server_session::CLOUD_ORIGINATORS.contains(&origin)
-            });
-    }
-    matches!(
-        source,
-        SessionSource::Cli | SessionSource::VsCode | SessionSource::Exec | SessionSource::AppServer
-    ) || matches!(source, SessionSource::Custom(source) if matches!(source.as_str(), "atlas" | "chatgpt"))
 }
 
 #[derive(Clone, Debug)]
@@ -429,68 +406,6 @@ impl SourcePage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum HistorySort {
-    #[default]
-    Relevance,
-    Created,
-    Updated,
-}
-
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum TitleMatch {
-    Exact,
-    Prefix,
-    Contains,
-    Other,
-}
-
-impl HistorySort {
-    pub(super) fn order_key(
-        self,
-        thread: &Thread,
-        query: &str,
-    ) -> (TitleMatch, std::cmp::Reverse<i64>) {
-        let tier = if self == Self::Relevance {
-            let title = super::agents_overview_view::display_title(thread).to_lowercase();
-            if title == query {
-                TitleMatch::Exact
-            } else if title.starts_with(query) {
-                TitleMatch::Prefix
-            } else if title.contains(query) {
-                TitleMatch::Contains
-            } else {
-                TitleMatch::Other
-            }
-        } else {
-            TitleMatch::Other
-        };
-        (tier, std::cmp::Reverse(self.timestamp(thread)))
-    }
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Relevance => "Relevance",
-            Self::Created => "Created",
-            Self::Updated => "Updated",
-        }
-    }
-
-    fn sort_key(self) -> ThreadSortKey {
-        match self {
-            Self::Created => ThreadSortKey::CreatedAt,
-            Self::Relevance | Self::Updated => ThreadSortKey::UpdatedAt,
-        }
-    }
-
-    pub(super) fn timestamp(self, thread: &Thread) -> i64 {
-        match self {
-            Self::Created => thread.created_at,
-            Self::Relevance | Self::Updated => thread.updated_at,
-        }
-    }
-}
-
 /// Search drains active sources before starting a separate archived pass.
 /// The dashboard and Cloud history never request archived pages.
 #[derive(Clone, Debug, Default)]
@@ -513,8 +428,12 @@ impl HistoryCursor {
         limit: usize,
         sort: HistorySort,
     ) -> (Vec<(Thread, bool)>, bool) {
-        let start_archived =
-            limit != 0 && !self.discovery.has_more() && self.include_archived && !self.archived;
+        let start_archived = policy::archived_pass(
+            limit,
+            self.discovery.has_more(),
+            self.include_archived,
+            self.archived,
+        );
         if self.refresh_pins || start_archived {
             match list_pinned_threads(handle, /*archived*/ true).await {
                 Ok(pins) => {
@@ -580,20 +499,6 @@ impl HistorySearch {
     fn invalidate_backend(&mut self, backend: BackendId) {
         self.starts.retain(|(owner, ..)| *owner != backend);
     }
-}
-
-pub(super) fn matches_query(thread: &Thread, query: &str) -> bool {
-    let name = thread.name.as_deref().unwrap_or_default();
-    let cwd = &thread.cwd;
-    format!("{name} {} {cwd}", thread.preview)
-        .to_lowercase()
-        .contains(query)
-        || thread.id.to_lowercase().contains(query)
-        || thread
-            .git_info
-            .as_ref()
-            .and_then(|git| git.branch.as_deref())
-            .is_some_and(|branch| branch.to_lowercase().contains(query))
 }
 
 impl App {

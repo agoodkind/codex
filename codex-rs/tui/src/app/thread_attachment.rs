@@ -126,8 +126,11 @@ impl Incoming {
         channel: Option<&ThreadEventChannel>,
         owner: BackendId,
     ) -> bool {
-        channel
-            .is_some_and(|channel| channel.backend_id == Some(owner) && self.uses_channel(channel))
+        channel.is_some_and(|channel| {
+            codex_pane_policy::owns_attachment(owner, channel.backend_id, || {
+                self.uses_channel(channel)
+            })
+        })
     }
 
     /// Drop our provisional channel and return the release for an unclaimed live subscription.

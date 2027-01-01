@@ -127,3 +127,55 @@ impl ReceiptLookup {
             && !self.server_retiring
     }
 }
+
+pub enum StashAction {
+    Nothing,
+    Stash,
+    Restore,
+    KeepBoth,
+}
+
+pub fn stash_action(empty: bool, has_stash: bool) -> StashAction {
+    match (empty, has_stash) {
+        (true, false) => StashAction::Nothing,
+        (true, true) => StashAction::Restore,
+        (false, false) => StashAction::Stash,
+        (false, true) => StashAction::KeepBoth,
+    }
+}
+
+pub fn combine_prefix<Message>(
+    messages: impl Iterator<Item = Message>,
+    can_combine: impl Fn(&Message) -> bool,
+    include_pending: bool,
+    pending_answers: bool,
+    rejected_steers: bool,
+) -> Option<usize> {
+    if (include_pending && pending_answers) || rejected_steers {
+        return None;
+    }
+    Some(messages.take_while(can_combine).count())
+}
+
+pub fn partition_records<Message, History>(
+    messages: impl IntoIterator<Item = Message>,
+    mut history: impl Iterator<Item = History>,
+    default_history: impl Fn() -> History,
+    select: impl Fn(&Message) -> bool,
+) -> (Vec<(Message, History)>, Vec<(Message, History)>) {
+    messages
+        .into_iter()
+        .map(|message| (message, history.next().unwrap_or_else(&default_history)))
+        .partition(|(message, _)| select(message))
+}
+
+pub fn prepend_records<Message, History>(
+    messages: &mut std::collections::VecDeque<Message>,
+    history: &mut std::collections::VecDeque<History>,
+    records: impl DoubleEndedIterator<Item = (Message, History)>,
+) {
+    for (message, record) in records.rev() {
+        messages.push_front(message);
+        history.push_front(record);
+    }
+}

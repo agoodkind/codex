@@ -216,3 +216,51 @@ impl StartupInput {
         matches!(self, Self::PreserveSubmission)
     }
 }
+
+pub struct PlanForm<'a> {
+    pub plan_mode: bool,
+    pub busy: bool,
+    pub followups: bool,
+    pub read_only: bool,
+    pub active_view: bool,
+    pub current_turn: Option<&'a str>,
+    pub current_markdown: Option<&'a str>,
+}
+
+impl PlanForm<'_> {
+    pub fn can_restore(&self, turn: Option<&str>, markdown: Option<&str>) -> bool {
+        self.plan_mode
+            && !self.busy
+            && !self.followups
+            && !self.read_only
+            && !self.active_view
+            && self.current_turn.is_none_or(|id| Some(id) == turn)
+            && self
+                .current_markdown
+                .is_none_or(|plan| Some(plan) == markdown)
+    }
+}
+
+pub enum CloudRecoveryFailure {
+    ConnectionInterrupted,
+    ReplyPending,
+    InstallationInterrupted,
+    Terminal,
+}
+
+impl CloudRecoveryFailure {
+    pub fn can_retry(self) -> bool {
+        matches!(
+            self,
+            Self::ConnectionInterrupted | Self::ReplyPending | Self::InstallationInterrupted
+        )
+    }
+}
+
+pub fn can_drain_after_update(updating: bool, offline: bool, selected_backend: bool) -> bool {
+    !updating && !offline && selected_backend
+}
+
+pub fn ignore_close_during_update(retiring: bool, updating: bool) -> bool {
+    retiring || updating
+}

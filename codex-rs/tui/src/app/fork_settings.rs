@@ -61,7 +61,7 @@ impl App {
                 dismissed,
                 choices,
             } => {
-                if matches!(dismissed.has_changed(), Ok(false)) {
+                if codex_settings::discovery_view_is_present(&dismissed) {
                     let view = if page == Page::ModelPicker {
                         fork::picker_providers(&self.local_settings, choices)
                     } else {
@@ -99,7 +99,7 @@ impl App {
                 dismissed,
                 models,
             } => {
-                if matches!(dismissed.has_changed(), Ok(false)) {
+                if codex_settings::discovery_view_is_present(&dismissed) {
                     let view = fork::picker_models(&self.local_settings, provider, models);
                     self.chat_widget
                         .replace_selection_view_if_present(fork::LOADING, view);
@@ -332,25 +332,26 @@ impl App {
         }
         for (key, view) in self.thread_views.iter_mut() {
             let chat = &mut view.chat_widget;
-            if page == Page::AgentReactions {
-                chat.local_settings.tui.agent_reactions = resolved.tui.agent_reactions;
-                chat.config_panel_tui.agent_reactions = resolved.tui.agent_reactions;
-                continue;
-            }
-            // The terminal uses one display preference across all connected backends.
-            if matches!(page, Page::InlineReasoning | Page::ReasoningStatus) {
-                chat.local_settings.tui.reasoning = resolved.tui.reasoning;
-                chat.config_panel_tui.reasoning = resolved.tui.reasoning;
-                chat.request_redraw();
-                continue;
-            }
-            if key.is_some_and(|id| id.backend_id != server.backend_id()) {
-                continue;
-            }
-            chat.local_settings.adopt_fork(&resolved);
-            chat.config_panel_tui.clone_from(&chat.local_settings.tui);
-            if !resolved.tui.prompt_suggestions_enabled() {
-                chat.clear_prompt_suggestion();
+            use codex_settings::ViewPreference;
+
+            match page.view_preference(key.map(|id| id.backend_id), server.backend_id()) {
+                ViewPreference::Reactions => {
+                    chat.local_settings.tui.agent_reactions = resolved.tui.agent_reactions;
+                    chat.config_panel_tui.agent_reactions = resolved.tui.agent_reactions;
+                }
+                ViewPreference::Reasoning => {
+                    chat.local_settings.tui.reasoning = resolved.tui.reasoning;
+                    chat.config_panel_tui.reasoning = resolved.tui.reasoning;
+                    chat.request_redraw();
+                }
+                ViewPreference::Backend => {
+                    chat.local_settings.adopt_fork(&resolved);
+                    chat.config_panel_tui.clone_from(&chat.local_settings.tui);
+                    if !resolved.tui.prompt_suggestions_enabled() {
+                        chat.clear_prompt_suggestion();
+                    }
+                }
+                ViewPreference::Skip => {}
             }
         }
         if !resolved.tui.prompt_suggestions_enabled() {

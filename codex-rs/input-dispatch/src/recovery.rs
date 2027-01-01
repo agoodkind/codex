@@ -84,3 +84,15 @@ pub fn attached_cloud_retry_turn<'a>(
             && Some(*turn) == current_turn
     })
 }
+
+pub enum SnapshotDelivery<Id> {
+    Unconfirmed(Id),
+    Unsent,
+}
+
+pub fn snapshot_dispatch<Id>(receipt: Option<Id>) -> SnapshotDelivery<Id> {
+    match receipt {
+        Some(id) => SnapshotDelivery::Unconfirmed(id),
+        None => SnapshotDelivery::Unsent,
+    }
+}

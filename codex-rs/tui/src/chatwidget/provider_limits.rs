@@ -129,23 +129,16 @@ impl ChatWidget {
         let active = self.quota_provider_id();
         let effective = self.config.config_layer_stack.effective_config();
         let configured = effective.get("model_providers");
-        let mut ids = self
-            .config
-            .model_providers
-            .keys()
-            .filter(|id| {
-                id.as_str() == OPENAI_PROVIDER_ID
+        providers::status_provider_ids(
+            active,
+            self.config.model_providers.iter().map(|(id, provider)| {
+                let visible = id.as_str() == OPENAI_PROVIDER_ID
                     || !is_reserved_model_provider_id(id)
                     || configured.is_some_and(|table| table.get(id.as_str()).is_some())
-                    || self.config.model_providers[*id].usage_url.is_some()
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        if !ids.iter().any(|id| id == active) {
-            ids.push(active.to_owned());
-        }
-        ids.sort_by_key(|id| (id != active, id.clone()));
-        ids
+                    || provider.usage_url.is_some();
+                (id.as_str(), visible)
+            }),
+        )
     }
 
     pub(super) fn start_provider_status(&mut self) {
@@ -183,9 +176,11 @@ impl ChatWidget {
         id: String,
         result: Result<GetAccountRateLimitsResponse, RateLimitReadError>,
     ) {
-        if self.fork.provider_limits.refresh != Some(request_id)
-            || self.active_status.upgrade().is_none()
-        {
+        if !providers::accepts_refresh(
+            self.fork.provider_limits.refresh,
+            request_id,
+            self.active_status.upgrade().is_some(),
+        ) {
             return;
         }
         let rows = match result {
@@ -216,8 +211,15 @@ impl ChatWidget {
                     .collect::<Vec<_>>();
                 provider_limit_rows(&snapshots)
             }
-            Err(_) if id == OPENAI_PROVIDER_ID && !self.has_chatgpt_account => Vec::new(),
-            Err(_) => vec![("Usage".into(), "Could not refresh".into())],
+            Err(_) => {
+                match providers::refresh_failure(id == OPENAI_PROVIDER_ID, self.has_chatgpt_account)
+                {
+                    providers::RefreshFailure::Unavailable => Vec::new(),
+                    providers::RefreshFailure::Failed => {
+                        vec![("Usage".into(), "Could not refresh".into())]
+                    }
+                }
+            }
         };
         self.fork.provider_limits.sections.insert(id, rows);
         self.update_provider_sections();

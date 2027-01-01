@@ -186,10 +186,13 @@ impl App {
             return;
         };
         let widget = &view.chat_widget;
-        if (!deferred && widget.thread_name().as_ref() != Some(&title))
-            || !widget.background_model_available()
-            || widget.is_read_only_view()
-        {
+        if !codex_title_policy::can_review_checkpoint(
+            deferred,
+            &title,
+            widget.thread_name().as_deref(),
+            widget.background_model_available(),
+            widget.is_read_only_view(),
+        ) {
             return;
         }
         let handle = server.request_handle();

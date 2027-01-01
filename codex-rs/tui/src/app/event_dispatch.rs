@@ -11,7 +11,6 @@ use super::rate_limit_refresh::RateLimitRefreshOutcome;
 use super::session_lifecycle::FreshSessionStart;
 use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
-use crate::app_event::AgentsOverviewAction;
 use crate::app_event::OverviewRemoval;
 use crate::app_event::RateLimitReadError;
 use crate::app_event::RecapTrigger;

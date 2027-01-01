@@ -22,7 +22,6 @@ use codex_input_dispatch::waiting::Send as SendAction;
 use codex_input_dispatch::waiting::SendRequest;
 use codex_input_dispatch::waiting::Waiting;
 use std::collections::HashSet;
-use std::collections::VecDeque;
 
 const FLASH_DURATION: Duration = Duration::from_secs(3);
 
@@ -472,15 +471,16 @@ impl ChatWidget {
             .pending_steers
             .iter()
             .any(|steer| steer.source == UserMessageSource::QuestionAnswer);
-        if (include_pending && has_answers) || !self.input_queue.rejected_steers_queue.is_empty() {
-            return;
-        }
         let queue = &mut self.input_queue;
-        let count = queue
-            .queued_user_messages
-            .iter()
-            .take_while(|message| can_combine(message))
-            .count();
+        let Some(count) = waiting::combine_prefix(
+            queue.queued_user_messages.iter(),
+            |message| can_combine(message),
+            include_pending,
+            has_answers,
+            !queue.rejected_steers_queue.is_empty(),
+        ) else {
+            return;
+        };
         let pending_count = if include_pending {
             queue.pending_steers.len()
         } else {
@@ -523,19 +523,16 @@ impl ChatWidget {
     ) -> Vec<(QueuedUserMessage, UserMessageHistoryRecord)> {
         let queue = &mut self.input_queue;
         let messages = std::mem::take(&mut queue.queued_user_messages);
-        let mut records: VecDeque<_> =
-            std::mem::take(&mut queue.queued_user_message_history_records);
-        let mut kept = Vec::new();
-        for message in messages {
-            let record = records
-                .pop_front()
-                .unwrap_or(UserMessageHistoryRecord::UserMessageText);
-            if keep(&message) {
-                kept.push((message, record));
-            } else {
-                queue.queued_user_messages.push_back(message);
-                queue.queued_user_message_history_records.push_back(record);
-            }
+        let records = std::mem::take(&mut queue.queued_user_message_history_records);
+        let (kept, remaining) = waiting::partition_records(
+            messages,
+            records.into_iter(),
+            || UserMessageHistoryRecord::UserMessageText,
+            keep,
+        );
+        for (message, record) in remaining {
+            queue.queued_user_messages.push_back(message);
+            queue.queued_user_message_history_records.push_back(record);
         }
         kept
     }

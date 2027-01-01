@@ -789,3 +789,37 @@ pub fn coordination_is_current(
 ) -> bool {
     current == Some(thread)
 }
+
+pub enum ViewPreference {
+    Reactions,
+    Reasoning,
+    Backend,
+    Skip,
+}
+
+impl Page {
+    pub fn view_preference<Backend: Eq>(
+        self,
+        view_owner: Option<Backend>,
+        settings_owner: Backend,
+    ) -> ViewPreference {
+        match self {
+            Self::AgentReactions => ViewPreference::Reactions,
+            Self::InlineReasoning | Self::ReasoningStatus => ViewPreference::Reasoning,
+            _ if view_owner.is_some_and(|owner| owner != settings_owner) => ViewPreference::Skip,
+            _ => ViewPreference::Backend,
+        }
+    }
+}
+
+pub fn discovery_view_is_present(dismissed: &tokio::sync::watch::Receiver<()>) -> bool {
+    matches!(dismissed.has_changed(), Ok(false))
+}
+
+pub fn cycle_mode<Mode>(
+    current: Mode,
+    presses: usize,
+    mut next: impl FnMut(Mode) -> Option<Mode>,
+) -> Option<Mode> {
+    (0..presses).try_fold(current, |mode, _| next(mode))
+}

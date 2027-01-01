@@ -39,7 +39,11 @@ impl App {
             self.app_event_tx
                 .send(crate::app_event::AppEvent::ForkStatusChanged);
         }
-        if !updating && !self.reconnect.offline && self.selected_backend_id() == owner {
+        if codex_reconnect_policy::can_drain_after_update(
+            updating,
+            self.reconnect.offline,
+            self.selected_backend_id() == owner,
+        ) {
             self.chat_widget.maybe_send_next_queued_input();
         }
         self.chat_widget.request_redraw();
@@ -59,7 +63,12 @@ impl App {
             ServerNotification::ThreadClosed(closed) => ThreadId::from_string(&closed.thread_id)
                 .ok()
                 .and_then(|id| self.app_event_tx.thread_server(owner.thread(id)))
-                .is_some_and(|status| status.retiring || status.updating),
+                .is_some_and(|status| {
+                    codex_reconnect_policy::ignore_close_during_update(
+                        status.retiring,
+                        status.updating,
+                    )
+                }),
             _ => false,
         }
     }

@@ -86,20 +86,21 @@ impl ChatWidget {
         };
         self.input_queue.startup_mode = StartupMode::Unchanged;
         self.refresh_startup_hint();
-        let mut target = self.active_mode_kind();
-        for _ in 0..presses {
-            let Some(next) = collaboration_modes::next_mask(
+        let Some(target) = codex_settings::cycle_mode(self.active_mode_kind(), presses, |mode| {
+            collaboration_modes::next_mask(
                 &self.model_catalog,
-                Some(target),
+                Some(mode),
                 self.coordination_choice(),
             )
-            .and_then(|mask| mask.mode) else {
-                self.reject_startup_mode();
-                self.add_error_message("The server did not offer collaboration modes. Check the mode before submitting.".into());
-                return;
-            };
-            target = next;
-        }
+            .and_then(|mask| mask.mode)
+        }) else {
+            self.reject_startup_mode();
+            self.add_error_message(
+                "The server did not offer collaboration modes. Check the mode before submitting."
+                    .into(),
+            );
+            return;
+        };
         if target == self.active_mode_kind() {
             return;
         }

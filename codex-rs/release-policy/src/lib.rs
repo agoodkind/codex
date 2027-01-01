@@ -233,3 +233,15 @@ impl Mode {
         }
     }
 }
+
+pub fn fresh(checked: DateTime<Utc>, now: DateTime<Utc>, interval: Duration) -> bool {
+    checked <= now && now - checked < interval
+}
+
+pub fn obsolete_package(
+    selected_path: bool,
+    package: &(Version, u64),
+    running: &(Version, u64),
+) -> bool {
+    !selected_path && package < running
+}

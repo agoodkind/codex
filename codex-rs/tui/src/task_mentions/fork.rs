@@ -1,5 +1,7 @@
 //! [ag] Fork additions to `task_mentions`.
 
+mod claude; // [ag] Decode Claude session records.
+
 use super::*;
 use codex_app_server_protocol::ListMcpServerStatusParams;
 use codex_app_server_protocol::ListMcpServerStatusResponse;
@@ -49,13 +51,11 @@ async fn wait_until_readable<F: Future<Output = bool>>(
         return;
     }
     unavailable();
-    let mut delay = Duration::from_millis(250);
-    loop {
+    for delay in codex_mcp_routing::task_tool_retry_delays() {
         tokio::time::sleep(delay).await;
         if ready().await {
             return;
         }
-        delay = (delay * 2).min(Duration::from_secs(4));
     }
 }
 
@@ -109,33 +109,7 @@ pub(super) async fn claude_matches(
         tracing::warn!("Could not list Claude sessions");
         return Vec::new();
     };
-    let Some(data) = response
-        .content
-        .first()
-        .and_then(|value| value["text"].as_str())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-    else {
-        return Vec::new();
-    };
-    data["sessions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|peer| {
-            let id = Uuid::parse_str(peer["sessionId"].as_str()?).ok()?;
-            Some(TaskMention {
-                updated_at: None,
-                thread_id: format!("claude-{id}"),
-                title: format!(
-                    "Claude: {} ({})",
-                    inert_title(peer["name"].as_str()?),
-                    &id.to_string()[30..]
-                ),
-                label_style: ThreadLabelStyle::Plain,
-                cwd: peer["cwd"].as_str()?.to_owned(),
-            })
-        })
-        .collect()
+    claude::decode_sessions(&response.content)
 }
 
 async fn server_has_tool(
@@ -162,9 +136,12 @@ async fn server_has_tool(
         return false;
     };
     response.data.iter().any(|server| {
-        server.name == server_name
-            && server.environment_id.is_none()
-            && server.runtime_status == Some(McpServerConnectionStatus::Connected)
-            && server.tools.contains_key(tool)
+        codex_mcp_routing::offers_thread_tool(
+            &server.name,
+            server_name,
+            server.environment_id.is_some(),
+            server.runtime_status == Some(McpServerConnectionStatus::Connected),
+            server.tools.contains_key(tool),
+        )
     })
 }

@@ -169,3 +169,23 @@ fn ag_startup_restores_draft_but_does_not_flush_paste_into_an_open_panel() {
     assert!(!readiness.can_restore_draft());
     assert!(!readiness.can_flush_paste());
 }
+
+#[test]
+fn ag_restart_counts_overlapping_daemon_and_terminal_pauses_once() {
+    assert_eq!(
+        crate::interruption_duration(Some(60), 110, Some(10), Some(80)),
+        Some(100)
+    );
+    assert_eq!(
+        crate::interruption_duration(Some(60), 110, None, Some(80)),
+        Some(80)
+    );
+    assert_eq!(
+        crate::interruption_duration(Some(60), 110, None, None),
+        Some(50)
+    );
+    assert_eq!(
+        crate::interruption_duration(Some(120), 110, Some(10), Some(80)),
+        Some(80)
+    );
+}

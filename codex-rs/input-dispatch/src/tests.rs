@@ -84,3 +84,15 @@ fn ag_input_priority_leaves_stash_available_after_history_search_closes() {
         ComposerShortcut::Stash
     ));
 }
+
+#[test]
+fn ag_recalled_messages_keep_their_original_history_records() {
+    let (selected, remaining) = crate::waiting::partition_records(
+        [1, 2, 3],
+        ["first", "second"].into_iter(),
+        || "missing",
+        |message| *message != 2,
+    );
+    assert_eq!(selected, vec![(1, "first"), (3, "missing")]);
+    assert_eq!(remaining, vec![(2, "second")]);
+}

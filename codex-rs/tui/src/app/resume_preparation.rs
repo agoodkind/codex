@@ -953,15 +953,27 @@ impl App {
         let channel = self.ensure_thread_channel(thread_id);
         channel.mark_history_gap();
         if let Err(error) = result {
-            if matches!(
-                error.kind(),
-                io::ErrorKind::ConnectionAborted | io::ErrorKind::TimedOut
-            ) || matches!(
-                error.get_ref().and_then(|reason| reason.downcast_ref()),
-                Some(CloudHistoryCheck::PendingReply)
-            ) || (attempt.phase == ResumePhase::InstallInterruptedByNavigation
-                && error.kind() == io::ErrorKind::BrokenPipe)
-            {
+            use codex_reconnect_policy::CloudRecoveryFailure;
+
+            let failure = match error.kind() {
+                io::ErrorKind::ConnectionAborted | io::ErrorKind::TimedOut => {
+                    CloudRecoveryFailure::ConnectionInterrupted
+                }
+                io::ErrorKind::BrokenPipe
+                    if attempt.phase == ResumePhase::InstallInterruptedByNavigation =>
+                {
+                    CloudRecoveryFailure::InstallationInterrupted
+                }
+                _ if matches!(
+                    error.get_ref().and_then(|reason| reason.downcast_ref()),
+                    Some(CloudHistoryCheck::PendingReply)
+                ) =>
+                {
+                    CloudRecoveryFailure::ReplyPending
+                }
+                _ => CloudRecoveryFailure::Terminal,
+            };
+            if failure.can_retry() {
                 // The worker backs off before the next Attach. Keep the draft and queue paused.
                 self.start_cloud_resume(app_server);
             } else {

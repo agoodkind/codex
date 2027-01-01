@@ -237,3 +237,13 @@ impl Registration {
 
 #[cfg(test)]
 mod tests;
+
+pub fn confirmed_workspace<Cwd: Eq, Roots: Eq>(
+    confirmed: bool,
+    requested_cwd: &Cwd,
+    confirmed_cwd: &Cwd,
+    requested_roots: &Roots,
+    confirmed_roots: &Roots,
+) -> bool {
+    confirmed && requested_cwd == confirmed_cwd && requested_roots == confirmed_roots
+}

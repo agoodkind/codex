@@ -387,18 +387,18 @@ impl App {
             .collect();
         let selected = self.thread_views.selected;
         self.thread_views.views.retain(|key, view| {
-            if *key == selected
-                || (keep_subscribed_views && view.chat_widget.cloud_connection_pending())
-            {
-                return true;
-            }
-            if keep_subscribed_views
-                && view.parked.is_some()
-                && key
-                    .key()
-                    .and_then(|key| self.threads.parked_stores.get(&key))
-                    .is_some_and(|parked| view.receives_from(&parked.store))
-            {
+            if codex_pane_policy::keep_view(
+                *key == selected,
+                keep_subscribed_views,
+                || view.chat_widget.cloud_connection_pending(),
+                || {
+                    view.parked.is_some()
+                        && key
+                            .key()
+                            .and_then(|key| self.threads.parked_stores.get(&key))
+                            .is_some_and(|parked| view.receives_from(&parked.store))
+                },
+            ) {
                 return true;
             }
             view.parked = None;

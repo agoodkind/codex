@@ -221,3 +221,14 @@ pub fn session_header_update(
         SessionHeaderUpdate::Release
     }
 }
+
+pub fn connected_server_version(
+    connection_present: bool,
+    active_version: Option<&str>,
+) -> Option<String> {
+    if connection_present {
+        active_version.map(|version| format!("v{version}"))
+    } else {
+        None
+    }
+}

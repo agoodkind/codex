@@ -9,6 +9,7 @@ use std::io::Write;
 use crate::bottom_pane::ChatComposer;
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::InputResult;
+use codex_restart_policy::RecoveryStage;
 
 tokio::task_local! {
     static RECOVERY: StartupRecovery;
@@ -23,13 +24,6 @@ struct StartupRecovery {
 struct RecoveryDraft {
     snapshot: ComposerDraftSnapshot,
     stage: RecoveryStage,
-}
-
-enum RecoveryStage {
-    Startup,
-    HandedOff,
-    Submitted,
-    Dispatched(String),
 }
 
 /// Keep recovery isolated to this startup, including futures polled during initialization.
@@ -108,7 +102,7 @@ pub(crate) fn submitted(result: &InputResult) {
     };
     let _ = RECOVERY.try_with(|recovery| {
         if let Some(draft) = recovery.draft.borrow_mut().as_mut()
-            && matches!(draft.stage, RecoveryStage::HandedOff)
+            && draft.stage.submitted()
         {
             if let Some((text, text_elements, pending_pastes)) = submission {
                 draft.snapshot.text.clone_from(text);
@@ -117,7 +111,6 @@ pub(crate) fn submitted(result: &InputResult) {
                 draft.snapshot.cursor = text.len();
             }
             // Later editor input is a different draft; preserve this one until acknowledgment.
-            draft.stage = RecoveryStage::Submitted;
         }
     });
 }
@@ -126,7 +119,7 @@ pub(crate) fn submitted(result: &InputResult) {
 pub(crate) fn bind_submission(text: &str, client_id: &str) {
     let _ = RECOVERY.try_with(|recovery| {
         if let Some(draft) = recovery.draft.borrow_mut().as_mut()
-            && matches!(draft.stage, RecoveryStage::Submitted)
+            && draft.stage.binds_submission()
         {
             let expanded = ChatComposer::expand_pending_pastes(
                 &draft.snapshot.text,
@@ -149,9 +142,10 @@ pub(crate) fn bind_submission(text: &str, client_id: &str) {
 pub(crate) fn acknowledged(client_id: &str) {
     let _ = RECOVERY.try_with(|recovery| {
         let mut draft = recovery.draft.borrow_mut();
-        if draft.as_ref().is_some_and(
-            |draft| matches!(&draft.stage, RecoveryStage::Dispatched(id) if id == client_id),
-        ) {
+        if draft
+            .as_ref()
+            .is_some_and(|draft| draft.stage.acknowledged(client_id))
+        {
             draft.take();
         }
     });

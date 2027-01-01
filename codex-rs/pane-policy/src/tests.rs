@@ -49,3 +49,21 @@ fn ag_background_event_needs_its_own_backend_session() {
         Some("displayed")
     );
 }
+
+#[test]
+fn ag_parked_subscription_survives_missing_completion_but_replay_does_not() {
+    use crate::ParkedNotification;
+
+    assert!(matches!(
+        crate::parked_notification(true, false, true, false, || true),
+        ParkedNotification::Invalidate
+    ));
+    assert!(matches!(
+        crate::parked_notification(false, false, true, false, || true),
+        ParkedNotification::Release
+    ));
+    assert!(matches!(
+        crate::parked_notification(false, false, false, false, || true),
+        ParkedNotification::Retain
+    ));
+}

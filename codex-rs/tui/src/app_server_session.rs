@@ -202,6 +202,7 @@ use futures::future::RemoteHandle;
 pub(crate) use launch_overrides::LaunchOverrides;
 pub(crate) use launch_overrides::launch_value;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -2272,7 +2273,9 @@ impl AppServerSession {
             self.instruct_chat_fork(thread_id, started.session.thread_id)
                 .await?;
         }
-        if self.dynamic_tool_mcp.is_some() || self.task_tools_available(thread_id) {
+        if codex_mcp_routing::tools_available_after_resume(self.dynamic_tool_mcp.is_some(), || {
+            self.task_tools_available(thread_id)
+        }) {
             started.task_tools_available = true;
             self.remember_task_tool_thread(started.session.thread_id);
         }

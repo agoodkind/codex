@@ -52,14 +52,18 @@ struct WriteAccess {
 impl WriteAccess {
     fn for_session(session: &ThreadSessionState) -> Option<Self> {
         let server = session.confirmed_permissions.as_ref()?;
-        (session.thread_settings_confirmed
-            && session.cwd == server.cwd
-            && session.runtime_workspace_roots == server.roots)
-            .then(|| Self {
-                server: Arc::clone(server),
-                local: (session.permission_profile != server.profile)
-                    .then(|| session.permission_profile.clone()),
-            })
+        codex_terminal_resume::confirmed_workspace(
+            session.thread_settings_confirmed,
+            &session.cwd,
+            &server.cwd,
+            &session.runtime_workspace_roots,
+            &server.roots,
+        )
+        .then(|| Self {
+            server: Arc::clone(server),
+            local: (session.permission_profile != server.profile)
+                .then(|| session.permission_profile.clone()),
+        })
     }
 
     // Check the current installation. The terminal resolves the command on restart.

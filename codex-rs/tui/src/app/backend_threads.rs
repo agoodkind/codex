@@ -539,19 +539,26 @@ impl BackendThreads {
             if store.parked_cloud_probe.is_none()
                 && store.active_turn_id().map_or(!subscribed, |active| active != start.turn.id));
         store.push_notification_ref(notification);
-        if unexpected_start && subscribed {
-            // A missing completion invalidates replay, but the server still owns this stream.
-            store.buffer_truncated = true;
-            return false;
+        use codex_pane_policy::ParkedNotification;
+
+        match codex_pane_policy::parked_notification(
+            subscribed,
+            ended,
+            unexpected_start,
+            store.buffer_truncated,
+            || store.has_parked_turn(),
+        ) {
+            ParkedNotification::Invalidate => {
+                // A missing completion invalidates replay, but the server still owns this stream.
+                store.buffer_truncated = true;
+                false
+            }
+            ParkedNotification::Release => {
+                drop(store);
+                self.retire_parked_subscription(key);
+                false
+            }
+            ParkedNotification::Retain => has_view,
         }
-        if ended
-            || unexpected_start
-            || (!subscribed && (store.buffer_truncated || !store.has_parked_turn()))
-        {
-            drop(store);
-            self.retire_parked_subscription(key);
-            return false;
-        }
-        has_view
     }
 }

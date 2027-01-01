@@ -279,9 +279,11 @@ impl AgentsOverviewViewState {
     }
 
     fn includes_row(&self, row: &AgentsOverviewRow) -> bool {
-        row.search_id.is_none()
-            || row.search_id == self.history.as_ref().map(|search| search.id)
-            || self.rename_target == Some(row.thread_id)
+        codex_pane_policy::include_search_row(
+            row.search_id,
+            self.history.as_ref().map(|search| search.id),
+            self.rename_target == Some(row.thread_id),
+        )
     }
 
     fn more_available(&self) -> bool {

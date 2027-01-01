@@ -65,3 +65,24 @@ impl<Thread: Copy + Eq + std::hash::Hash> TaskToolRegistrations<Thread> {
         self.0.insert(thread) && !uses_dynamic_mcp
     }
 }
+
+pub fn tools_available_after_resume(dynamic_mcp: bool, registered: impl FnOnce() -> bool) -> bool {
+    dynamic_mcp || registered()
+}
+
+pub fn offers_thread_tool(
+    server: &str,
+    expected_server: &str,
+    thread_environment: bool,
+    connected: bool,
+    registered: bool,
+) -> bool {
+    server == expected_server && !thread_environment && connected && registered
+}
+
+pub fn task_tool_retry_delays() -> impl Iterator<Item = std::time::Duration> {
+    use std::time::Duration;
+    std::iter::successors(Some(Duration::from_millis(250)), |delay| {
+        Some((*delay * 2).min(Duration::from_secs(4)))
+    })
+}

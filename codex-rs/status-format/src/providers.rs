@@ -294,3 +294,39 @@ pub fn groups(sections: &[ProviderSection]) -> Vec<Group<'_>> {
     }
     groups
 }
+
+pub fn status_provider_ids<'a>(
+    active: &str,
+    providers: impl IntoIterator<Item = (&'a str, bool)>,
+) -> Vec<String> {
+    let mut ids = providers
+        .into_iter()
+        .filter_map(|(id, visible)| visible.then(|| id.to_owned()))
+        .collect::<Vec<_>>();
+    if !ids.iter().any(|id| id == active) {
+        ids.push(active.to_owned());
+    }
+    ids.sort_by_key(|id| (id != active, id.clone()));
+    ids
+}
+
+pub fn accepts_refresh<Request: Eq>(
+    active_request: Option<Request>,
+    request: Request,
+    panel_open: bool,
+) -> bool {
+    active_request == Some(request) && panel_open
+}
+
+pub enum RefreshFailure {
+    Unavailable,
+    Failed,
+}
+
+pub fn refresh_failure(openai: bool, chatgpt_account: bool) -> RefreshFailure {
+    if openai && !chatgpt_account {
+        RefreshFailure::Unavailable
+    } else {
+        RefreshFailure::Failed
+    }
+}

@@ -139,3 +139,48 @@ pub fn failure_banner(previous: &ForkStatus, failure: CheckFailure) -> ForkStatu
     };
     status
 }
+
+pub fn observations_outdated(
+    status: &ForkStatus,
+    versions: &codex_status_format::updates::Versions<'_>,
+) -> bool {
+    matches!(status.notice, ForkNotice::Outdated)
+        || release_outdated(
+            status.latest.as_deref(),
+            [
+                Some(versions.running),
+                versions.current_server,
+                versions.server,
+                versions.successor,
+                versions.cli,
+            ]
+            .into_iter()
+            .flatten(),
+        )
+}
+
+pub enum RecordedFailure<'a, Config> {
+    Installation(&'a str),
+    Configuration(&'a Config),
+    Lookup(&'a str),
+}
+
+impl<'a, Config> RecordedFailure<'a, Config> {
+    pub fn read(
+        install_failed: Option<&'a str>,
+        config_rejected: Option<&'a Config>,
+        failure: Option<&'a str>,
+    ) -> Option<Self> {
+        install_failed
+            .map(Self::Installation)
+            .or_else(|| config_rejected.map(Self::Configuration))
+            .or_else(|| failure.map(Self::Lookup))
+    }
+}
+
+pub fn remaining_notice_time(
+    deadline: std::time::Instant,
+    now: std::time::Instant,
+) -> Option<std::time::Duration> {
+    (deadline > now).then(|| deadline.duration_since(now))
+}

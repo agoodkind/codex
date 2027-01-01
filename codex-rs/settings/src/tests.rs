@@ -37,3 +37,26 @@ fn ag_model_picker_selection_requires_the_original_catalog_and_conversation() {
     assert!(!scope.accepts(1, Some(2), true, 3));
     assert!(!scope.accepts(1, Some(2), false, 4));
 }
+
+#[test]
+fn ag_display_settings_cross_backends_but_other_preferences_stay_local() {
+    use crate::Page;
+    use crate::ViewPreference;
+
+    assert!(matches!(
+        Page::AgentReactions.view_preference(Some(1), 2),
+        ViewPreference::Reactions
+    ));
+    assert!(matches!(
+        Page::InlineReasoning.view_preference(Some(1), 2),
+        ViewPreference::Reasoning
+    ));
+    assert!(matches!(
+        Page::SuggestionModel.view_preference(Some(1), 2),
+        ViewPreference::Skip
+    ));
+    assert!(matches!(
+        Page::SuggestionModel.view_preference(None, 2),
+        ViewPreference::Backend
+    ));
+}

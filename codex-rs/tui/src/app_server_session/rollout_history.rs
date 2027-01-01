@@ -171,7 +171,7 @@ impl AppServerSession {
     }
 
     pub(crate) fn with_local_codex_home(mut self, codex_home: &AbsolutePathBuf) -> Self {
-        self.task_tool_capabilities = task_tool_store::TaskToolStore::new(
+        self.task_tool_capabilities = super::task_tool_store::TaskToolStore::new(
             codex_home.join("tui-thread-reference-capabilities"),
         );
         self
@@ -640,7 +640,9 @@ impl AppServerSession {
                 .await?;
         self.verify_turn_recovery(thread_id, &started.turns); // [ag]
         started.session.fork_parent_title = fork_parent_title;
-        if self.dynamic_tool_mcp.is_some() || self.task_tools_available(thread_id) {
+        if codex_mcp_routing::tools_available_after_resume(self.dynamic_tool_mcp.is_some(), || {
+            self.task_tools_available(thread_id)
+        }) {
             self.remember_task_tool_thread(thread_id);
             started.task_tools_available = true;
         }
