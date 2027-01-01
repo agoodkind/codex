@@ -24,7 +24,25 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Restore compiler cache from R2
+        uses: runs-on/cache/restore@3c223729b4fda74ee12f4976048dd69b420fdd26 # v5
+        with: &test_cache
+          path: ~/.cache/sccache
+          key: sccache-fork-tests-x86_64-unknown-linux-gnu
+        env: &test_cache_env
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_TEST_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_TEST_R2_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          RUNS_ON_AWS_REGION: auto
+          RUNS_ON_S3_BUCKET_CACHE: codex-test-sccache
+          RUNS_ON_S3_BUCKET_ENDPOINT: https://ee7d7ca7d611ef8c2a07885e8362de0c.r2.cloudflarestorage.com
+          RUNS_ON_S3_FORCE_PATH_STYLE: "true"
       - uses: ./.github/actions/fork-test-restore
+      - name: Save compiler cache to R2
+        uses: runs-on/cache/save@3c223729b4fda74ee12f4976048dd69b420fdd26 # v5
+        with: *test_cache
+        env: *test_cache_env
 
   footprint:
     name: Fork Edit Count

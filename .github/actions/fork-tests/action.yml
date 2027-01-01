@@ -1,10 +1,6 @@
-# [ag] Run the fork tests for every check trigger.
+# [ag] Run fork tests on pull requests and manual runs.
 name: Run fork tests
-description: Restore the compiler cache and run the fork Rust unit tests and CLI integration tests.
-outputs:
-  compiler-key:
-    description: Cache key for this test run.
-    value: ${{ steps.compiler.outputs.cache-primary-key }}
+description: Run Rust unit tests and CLI integration tests for fork features.
 runs:
   using: composite
   steps:
@@ -29,15 +25,6 @@ runs:
     - name: Check Python types and test upstream integration
       shell: bash
       run: make -C fork check
-    - id: compiler
-      uses: actions/cache/restore@v6
-      with:
-        path: ~/.cache/sccache
-        key: sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.run_id }}
-        restore-keys: |
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-${{ env.TARGET }}-
-          sccache-${{ runner.arch }}-${{ github.job }}-
     - shell: bash
       run: sudo apt-get update
     - shell: bash
