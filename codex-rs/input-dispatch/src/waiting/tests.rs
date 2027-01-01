@@ -110,6 +110,99 @@ fn ag_shell_commands_must_return_to_an_empty_composer_alone() {
 }
 
 #[test]
+fn ag_take_back_requires_a_recoverable_input() {
+    let waiting = Waiting {
+        queued: 2,
+        ..Default::default()
+    };
+    assert!(!waiting.can_take_back(|| false, [(Action::Shell, false), (Action::Literal, true)]));
+    assert!(waiting.can_take_back(|| false, [(Action::Shell, false), (Action::Literal, false)]));
+    assert!(waiting.can_take_back(|| true, []));
+    assert!(
+        Waiting {
+            preparing_images: true,
+            ..Default::default()
+        }
+        .can_take_back(
+            || unreachable!("image preparation can return to the composer"),
+            []
+        )
+    );
+    assert!(
+        Waiting {
+            rejected_steers: true,
+            ..Default::default()
+        }
+        .can_take_back(|| false, [])
+    );
+}
+
+#[test]
+fn ag_edit_follow_up_waits_for_image_preparation_and_held_steers() {
+    let mut waiting = Waiting::default();
+    assert!(!waiting.can_edit_follow_up(false));
+    waiting.queued = 1;
+    assert!(waiting.can_edit_follow_up(false));
+    assert!(!waiting.can_edit_follow_up(true));
+    waiting.preparing_images = true;
+    assert!(!waiting.can_edit_follow_up(false));
+    waiting.preparing_images = false;
+    waiting.queued = 0;
+    waiting.rejected_steers = true;
+    assert!(waiting.can_edit_follow_up(false));
+}
+
+#[test]
+fn ag_queue_can_steer_when_its_first_message_can_combine() {
+    let eligible = || SteerRequest {
+        running_or_admitted: true,
+        recovered_queue: false,
+        recovered_answers: false,
+        reviewing: false,
+        interrupt_pending: false,
+        first_can_combine: true,
+    };
+    let mut waiting = Waiting {
+        queued: 1,
+        ..Default::default()
+    };
+    assert!(waiting.can_steer(eligible()));
+    for blocked in [
+        SteerRequest {
+            running_or_admitted: false,
+            ..eligible()
+        },
+        SteerRequest {
+            recovered_queue: true,
+            ..eligible()
+        },
+        SteerRequest {
+            recovered_answers: true,
+            ..eligible()
+        },
+        SteerRequest {
+            reviewing: true,
+            ..eligible()
+        },
+        SteerRequest {
+            interrupt_pending: true,
+            ..eligible()
+        },
+        SteerRequest {
+            first_can_combine: false,
+            ..eligible()
+        },
+    ] {
+        assert!(!waiting.can_steer(blocked));
+    }
+    waiting.preparing_images = true;
+    assert!(!waiting.can_steer(eligible()));
+    waiting.preparing_images = false;
+    waiting.rejected_steers = true;
+    assert!(!waiting.can_steer(eligible()));
+}
+
+#[test]
 fn ag_recall_skips_answers_and_unconfirmed_steers() {
     assert!(can_withdraw(Source::DirectEnter, false, false, false));
     assert!(!can_withdraw(Source::QuestionAnswer, false, false, false));
