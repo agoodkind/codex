@@ -1,4 +1,4 @@
-name: Build the Windows CLI
+name: Build Codex for Windows
 description: Cross-compile the Windows executable and report compiler cache statistics.
 runs:
   using: composite

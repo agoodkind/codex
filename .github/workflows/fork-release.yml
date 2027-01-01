@@ -305,7 +305,7 @@ jobs:
           overwrite: true
       - *r2-sccache-save
       - *timings
-      - name: Prepare the Linux archive
+      - name: Package Codex for Linux
         uses: ./.github/actions/fork-package-linux
       - *archive
       - *checksum
@@ -415,7 +415,7 @@ jobs:
         with:
           name: cli-${{ matrix.target }}
           path: cli
-      - name: Assemble the Windows package
+      - name: Package Codex for Windows
         uses: ./.github/actions/fork-package-windows
       - *archive
       - *checksum

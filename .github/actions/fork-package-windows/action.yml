@@ -1,4 +1,4 @@
-name: Assemble the Windows package
+name: Package Codex for Windows
 description: Restore the executable permission and include the Windows sandbox helpers.
 runs:
   using: composite
@@ -6,7 +6,7 @@ runs:
     - name: Extract upstream package
       shell: bash
       run: ruby fork/release/package.rb extract
-    - name: Restore execute permission on the downloaded Windows CLI
+    - name: Make codex.exe executable
       shell: bash
       run: chmod 755 cli/codex.exe
     - name: Assemble Windows package
