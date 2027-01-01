@@ -170,6 +170,7 @@ impl TurnLifecycleState {
 
     pub(super) fn reset_thread(&mut self) {
         self.finish();
+        self.fork.last_committed_user_input_turn_id = None;
         self.fork.pending_mode = None;
         self.last_turn_id = None;
         // [ag] Clear thread-specific suggestion settings and request state.

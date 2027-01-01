@@ -30,7 +30,6 @@ pub struct Waiting {
 
 pub struct SteerRequest {
     pub running_or_admitted: bool,
-    pub recovered_queue: bool,
     pub recovered_answers: bool,
     pub reviewing: bool,
     pub interrupt_pending: bool,
@@ -61,6 +60,7 @@ pub enum Send {
     Drain,
     CancelReviewFirst,
     Steer,
+    InterruptSteers,
     Interrupt,
 }
 
@@ -85,7 +85,6 @@ impl Waiting {
 
     pub fn can_steer(&self, request: SteerRequest) -> bool {
         request.running_or_admitted
-            && !request.recovered_queue
             && !request.recovered_answers
             && !request.reviewing
             && !self.preparing_images
@@ -130,7 +129,13 @@ impl Waiting {
             };
         }
         if request.running && request.steer {
-            return Send::Steer;
+            if !self.pending_steers {
+                return Send::Steer;
+            }
+            if request.reviewing {
+                return Send::CancelReviewFirst;
+            }
+            return Send::InterruptSteers;
         }
         if !request.running {
             return if self.pending_steers {

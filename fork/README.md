@@ -610,12 +610,13 @@ Codex reads large PNG screenshots one row at a time for previews. For HEIF photo
 
 ## Take back or send queued messages
 
-While Codex works, **Tab** queues a follow-up for the end of the turn. **Enter** steers the current turn. The model reads the message after the next tool call. Pressing Enter again does not resend a pending steer.
+While Codex works, **Tab** queues a follow-up for the end of the turn. **Enter** sends a draft to the current turn, even while a command started with `!` runs alongside it. A pending steer is a message that the model has not read yet.
 
 | Key | Result |
 | --- | --- |
 | Esc with an empty composer and a queued follow-up | Codex restores the last follow-up for editing. Earlier entries stay queued and the turn continues. |
-| Enter with an empty composer | Codex steers with queued messages up to the first command. |
+| Enter with an empty composer and pending steers | Codex interrupts the turn and resubmits only unread steers. Earlier follow-ups stay queued. |
+| Enter with an empty composer and only queued follow-ups | Codex steers with queued messages up to the first command. Press Enter again while those steers are pending to interrupt and send them immediately. |
 | Enter with a draft | Codex steers with the draft and leaves earlier follow-ups queued. |
 | Up, with the cursor on the first line | Codex restores waiting messages before the draft and continues the turn. When Codex combines a slash command with other text, it treats the command as plain text. |
 | Ctrl+Enter with an empty composer | Codex interrupts the response and sends waiting messages together. Background terminals keep running. |
@@ -1238,7 +1239,8 @@ Fork Rust tests:
 | [Interrupted input](../codex-rs/input-dispatch/src/recovery/tests.rs) | Only a local interruption can release queued follow-ups. Commands and pending receipts stay separate. |
 | [Queue recovery](../codex-rs/tui/src/chatwidget/tests/local_update.rs) | Codex verifies delivery before retrying, preserves the original submission ID, and allows editing when it cannot confirm delivery. |
 | [Pane policy](../codex-rs/pane-policy/src/tests.rs) | The tests check shortcuts during editing and search text after a menu refresh. |
-| [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_restores_a_command_and_separate_draft_as_literal_text`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_sends_only_the_draft_and_keeps_queue_order`, `ag_send_now_preserves_unread_steers_and_queued_commands`, `ag_send_now_submits_an_idle_draft`, `ag_esc_edits_only_the_last_follow_up_without_interrupting`, `ag_queue_keys_wait_for_delivery_confirmation`, `ag_enter_with_a_draft_keeps_queued_follow_ups_separate`, `ag_enter_never_resends_pending_steers`, `ag_empty_enter_steers_text_and_image_in_order`, `ag_explicit_send_drains_an_idle_recovered_queue` |
+| [Queue shortcuts](../codex-rs/tui/src/chatwidget/tests/queue_keys.rs) | `ag_up_takes_back_waiting_messages_without_stopping_the_turn`, `ag_steers_stay_listed_unless_the_server_returns_them`, `ag_up_keeps_its_normal_behavior_when_it_cannot_take_back_messages`, `ag_up_restores_a_command_and_separate_draft_as_literal_text`, `ag_up_takes_back_a_shell_command_only_when_nothing_else_waits`, `ag_esc_sends_follow_ups_in_order_and_keeps_the_draft`, `ag_ctrl_c_restores_follow_ups_without_sending_them`, `ag_send_now_combines_messages_up_to_the_first_command`, `ag_send_now_sends_only_the_draft_and_keeps_queue_order`, `ag_send_now_preserves_unread_steers_and_queued_commands`, `ag_send_now_submits_an_idle_draft`, `ag_esc_edits_only_the_last_follow_up_without_interrupting`, `ag_queue_keys_wait_for_delivery_confirmation`, `ag_enter_with_a_draft_keeps_queued_follow_ups_separate`, `ag_empty_enter_retries_pending_steers_before_queued_messages`, `ag_acknowledged_steer_does_not_send_follow_ups_after_interrupt`, `ag_repeated_empty_enter_does_not_interrupt`, `ag_enter_steers_unsent_recovered_messages`, `ag_empty_enter_steers_text_and_image_in_order`, `ag_explicit_send_drains_an_idle_recovered_queue` |
+| [Shell commands during a turn](../codex-rs/tui/src/chatwidget/tests/ag_auxiliary_shell.rs) | `ag_enter_steers_during_an_auxiliary_shell_command_after_replay` |
 | [Queue shortcuts and transcript navigation](../codex-rs/tui/src/app/tests/queue_keys.rs) | `ag_queue_shortcuts_target_the_active_turn_after_resume`, `ag_empty_composer_handles_queue_keys_before_transcript_navigation` |
 | [Taking back a steer](../codex-rs/app-server/tests/suite/v2/turn_steer_withdraw.rs) | `ag_withdrawn_steer_never_reaches_the_model` |
 | [Temporary follow-ups](../codex-rs/tui/src/chatwidget/tests/composer_submission.rs) | `ag_live_temporary_follow_up_waits_in_the_terminal` |

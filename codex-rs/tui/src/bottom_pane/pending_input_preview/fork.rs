@@ -9,6 +9,7 @@ use codex_pane_policy::Shortcuts;
 pub(in crate::bottom_pane) struct QueueHints {
     pub(in crate::bottom_pane) empty_composer: std::cell::Cell<bool>,
     pub(in crate::bottom_pane) actions: QueueActions,
+    pub(in crate::bottom_pane) interrupt_steers: bool,
     pub(in crate::bottom_pane) take_back: Option<key_hint::ShortcutHint>,
     pub(in crate::bottom_pane) send_now: Option<key_hint::ShortcutHint>,
     /// The composer ignores both shortcuts while its server is unavailable.
@@ -25,6 +26,9 @@ impl QueueHints {
         &self,
         configured: Option<key_hint::ShortcutHint>,
     ) -> Option<key_hint::ShortcutHint> {
+        if self.interrupt_steers && self.empty_composer.get() && !self.restricted {
+            return Some(key_hint::plain(KeyCode::Enter).into());
+        }
         if self.shortcuts().send_now {
             self.send_now
         } else {

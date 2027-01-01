@@ -292,35 +292,87 @@ async fn ag_queue_keys_wait_for_delivery_confirmation() {
 #[tokio::test]
 async fn ag_enter_with_a_draft_keeps_queued_follow_ups_separate() {
     let (mut chat, _rx, mut ops) = running_chat().await;
-    send(&mut chat, "later", TAB);
-    send(&mut chat, "steer", ENTER);
-    assert_eq!(submitted_text(&mut ops), "steer");
-    assert_eq!(chat.queued_user_message_texts(), ["later"]);
+    send(&mut chat, "A", ENTER);
+    assert_eq!(submitted_text(&mut ops), "A");
+    send(&mut chat, "B", TAB);
+    send(&mut chat, "C", TAB);
+    send(&mut chat, "draft", ENTER);
+    assert_eq!(submitted_text(&mut ops), "draft");
+    assert_eq!(chat.queued_user_message_texts(), ["B", "C"]);
+    assert_eq!(chat.input_queue.pending_steers.len(), 2);
     assert_no_interrupt(&mut ops);
 }
 
 #[tokio::test]
-async fn ag_enter_never_resends_pending_steers() {
+async fn ag_empty_enter_retries_pending_steers_before_queued_messages() {
     let (mut chat, _rx, mut ops) = running_chat().await;
-    send(&mut chat, "correction", ENTER);
-    assert_eq!(submitted_text(&mut ops), "correction");
+    send(&mut chat, "A", ENTER);
+    assert_eq!(submitted_text(&mut ops), "A");
+    send(&mut chat, "B", TAB);
+    send(&mut chat, "C", TAB);
+    let hints = render_bottom_popup(&chat, 100);
+    assert!(hints.contains("enter to interrupt"));
+    assert!(!hints.contains("enter steer"));
+
     chat.handle_key_event(ENTER);
-    send(&mut chat, "next", TAB);
-    send(&mut chat, "/compact", TAB);
-    send(&mut chat, "later", TAB);
+    next_interrupt_op(&mut ops);
+    assert_eq!(chat.queued_user_message_texts(), ["B", "C"]);
+    assert_eq!(chat.input_queue.pending_steers.len(), 1);
+    assert_no_submit_op(&mut ops);
+
+    handle_turn_interrupted(&mut chat, "turn-1");
+    assert_eq!(submitted_text(&mut ops), "A");
+    assert_eq!(chat.queued_user_message_texts(), ["B", "C"]);
+
+    handle_turn_started(&mut chat, "turn-2");
     chat.handle_key_event(ENTER);
+    assert_eq!(submitted_text(&mut ops), "B\nC");
+    assert!(chat.queued_user_message_texts().is_empty());
+    assert_eq!(chat.input_queue.pending_steers.len(), 1);
+
     chat.handle_key_event(ENTER);
-    assert_eq!(chat.queued_user_message_texts(), ["/compact", "later"]);
-    assert_eq!(chat.input_queue.pending_steers.len(), 2);
-    let next = std::iter::from_fn(|| ops.try_recv().ok())
-        .find(|op| matches!(op, Op::Interrupt | Op::UserTurn { .. }));
-    let Some(Op::UserTurn { items, .. }) = next else {
-        panic!("expected a steer without an interrupt");
-    };
-    assert!(matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "next"));
-    while let Ok(op) = ops.try_recv() {
-        assert!(!matches!(op, Op::Interrupt | Op::UserTurn { .. }));
-    }
+    next_interrupt_op(&mut ops);
+    assert_no_submit_op(&mut ops);
+    handle_turn_interrupted(&mut chat, "turn-2");
+    assert_eq!(submitted_text(&mut ops), "B\nC");
+    assert!(chat.queued_user_message_texts().is_empty());
+    assert_no_interrupt(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_acknowledged_steer_does_not_send_follow_ups_after_interrupt() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "A", ENTER);
+    assert_eq!(submitted_text(&mut ops), "A");
+    send(&mut chat, "B", TAB);
+    send(&mut chat, "C", TAB);
+
+    chat.handle_key_event(ENTER);
+    next_interrupt_op(&mut ops);
+    complete_user_message(&mut chat, "item-A", "A");
+    handle_turn_interrupted(&mut chat, "turn-1");
+
+    assert_eq!(chat.queued_user_message_texts(), ["B", "C"]);
+    assert_no_submit_op(&mut ops);
+    assert_no_interrupt(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_repeated_empty_enter_does_not_interrupt() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "A", ENTER);
+    assert_eq!(submitted_text(&mut ops), "A");
+    send(&mut chat, "B", TAB);
+    send(&mut chat, "C", TAB);
+
+    let mut repeat = ENTER;
+    repeat.kind = KeyEventKind::Repeat;
+    chat.handle_key_event(repeat);
+
+    assert_eq!(chat.queued_user_message_texts(), ["B", "C"]);
+    assert_eq!(chat.input_queue.pending_steers.len(), 1);
+    assert_no_interrupt(&mut ops);
+    assert_no_submit_op(&mut ops);
 }
 
 #[tokio::test]
@@ -363,6 +415,18 @@ async fn ag_empty_enter_steers_text_and_image_in_order() {
     assert_eq!(text_elements.len(), 1);
     assert!(chat.queued_user_message_texts().is_empty());
     assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
+async fn ag_enter_steers_unsent_recovered_messages() {
+    let (mut chat, _rx, mut ops) = running_chat().await;
+    send(&mut chat, "later", TAB);
+    chat.input_queue.recovered_queue = true;
+    chat.refresh_pending_input_preview();
+    assert!(render_bottom_popup(&chat, 100).contains("enter steer"));
+    chat.handle_key_event(ENTER);
+    assert_eq!(submitted_text(&mut ops), "later");
+    assert_no_interrupt(&mut ops);
 }
 
 #[tokio::test]
