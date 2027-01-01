@@ -370,8 +370,6 @@ pub(crate) use self::step_activation::await_settings_host;
 use self::turn::AssistantMessageStreamParsers;
 use self::turn::PreparedToolRecommendations;
 use self::turn::RealtimeEventText;
-#[cfg(test)]
-use self::turn::collect_explicit_app_ids_from_skill_items;
 use self::turn::realtime_text_for_event;
 use self::turn_context::TurnContext;
 pub use self::turn_suspension::IdleUpdateBlocker;

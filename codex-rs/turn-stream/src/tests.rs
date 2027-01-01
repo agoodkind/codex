@@ -2,6 +2,7 @@ use super::Completion;
 use super::PendingQuestion;
 use super::Summaries;
 use super::Summary;
+use super::resume_after_replacement;
 
 #[test]
 fn ag_summary_completion_fills_each_missing_part_once_per_item() {
@@ -95,4 +96,11 @@ fn ag_interrupted_responses_cannot_pause_or_publish_reactions() {
     assert!(complete.can_publish_reaction(true, false));
     assert!(!complete.can_publish_reaction(false, false));
     assert!(!complete.can_publish_reaction(true, true));
+}
+
+#[test]
+fn replacement_resumes_sampling_only_for_a_running_turn() {
+    assert!(resume_after_replacement(true, false));
+    assert!(!resume_after_replacement(false, false));
+    assert!(!resume_after_replacement(true, true));
 }

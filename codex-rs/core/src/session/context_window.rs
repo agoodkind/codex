@@ -1,6 +1,7 @@
 use super::session::Session;
 use super::turn_context::TurnContext;
 use crate::config::Config;
+use codex_compaction_policy::PendingInputPolicy;
 use codex_features::Feature;
 use codex_protocol::ContextWindowId;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
@@ -43,32 +44,16 @@ pub(crate) struct ContextWindowTokenStatus {
     pending_input_policy: PendingInputPolicy,
 }
 
-#[derive(Debug)]
-enum PendingInputPolicy {
-    Ignore,
-    FullWindowOnly,
-    FullWindowAndScope { buffered_limit: i64 },
-}
-
 impl ContextWindowTokenStatus {
     pub(crate) fn input_reaches_limit(&self, tokens: i64, already_compacted: bool) -> bool {
-        let full_window_reached = self
-            .full_context_window_limit
-            .is_some_and(|limit| self.active_context_tokens.saturating_add(tokens) >= limit);
-        match self.pending_input_policy {
-            PendingInputPolicy::Ignore => false,
-            PendingInputPolicy::FullWindowOnly => full_window_reached,
-            PendingInputPolicy::FullWindowAndScope { buffered_limit } => {
-                // A second summary cannot make the pending text itself smaller.
-                let skip_scope = already_compacted
-                    && self
-                        .auto_compact_scope_limit
-                        .is_some_and(|limit| tokens >= limit);
-                full_window_reached
-                    || (!skip_scope
-                        && self.auto_compact_scope_tokens.saturating_add(tokens) >= buffered_limit)
-            }
-        }
+        self.pending_input_policy.reaches_limit(
+            self.active_context_tokens,
+            self.full_context_window_limit,
+            self.auto_compact_scope_tokens,
+            self.auto_compact_scope_limit,
+            tokens,
+            already_compacted,
+        )
     }
 }
 

@@ -101,7 +101,8 @@ impl Session {
             },
         )
         .map_err(invalid)?;
-        let catalog = candidate.models_manager(self);
+        let owner = candidate.provider_owner(self);
+        let catalog = owner.catalog;
         let mut model_info = if model_changed {
             Arc::new(
                 selected
@@ -166,7 +167,7 @@ impl Session {
         );
         replacement.provider = Arc::clone(&candidate.provider);
         replacement.models_manager = Arc::clone(catalog);
-        replacement.model_client = Arc::new(candidate.model_client(self).clone());
+        replacement.model_client = Arc::new(owner.client.clone());
         Ok((replacement, restart))
     }
 

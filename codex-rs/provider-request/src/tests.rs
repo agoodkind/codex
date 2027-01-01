@@ -83,3 +83,48 @@ fn ag_temporary_helpers_keep_context_without_counting_the_parent_model() {
     assert_eq!(helper.total_token_usage.total_tokens, 17);
     assert_eq!(helper.last_token_usage, info.last_token_usage);
 }
+
+#[test]
+fn request_filters_tools_without_top_level_instructions() {
+    let tools = std::sync::Arc::from(["function", "web_search"]);
+    assert_eq!(
+        &*visible_tools(std::sync::Arc::clone(&tools), false, |tool| *tool
+            == "web_search"),
+        &["web_search"],
+    );
+    let retained = visible_tools(std::sync::Arc::clone(&tools), true, |_| unreachable!());
+    assert!(std::sync::Arc::ptr_eq(&tools, &retained));
+}
+
+#[test]
+fn basic_guardian_keeps_the_schema_without_strict_validation() {
+    let guardian = OutputSchema::for_request(Some(&"schema"), true);
+    assert_eq!(guardian.schema, Some("schema"));
+    assert!(!guardian.strict);
+    let normal = OutputSchema::for_request(Some(&"schema"), false);
+    assert_eq!(normal.schema, Some("schema"));
+    assert!(normal.strict);
+}
+
+#[test]
+fn provider_update_selects_the_client_and_catalog_together() {
+    let updated = ProviderOwner::select(
+        Some(ProviderOwner {
+            client: "updated client",
+            catalog: "updated catalog",
+        }),
+        || unreachable!(),
+    );
+    assert_eq!(
+        (updated.client, updated.catalog),
+        ("updated client", "updated catalog")
+    );
+    let default = ProviderOwner::select(None, || ProviderOwner {
+        client: "default client",
+        catalog: "default catalog",
+    });
+    assert_eq!(
+        (default.client, default.catalog),
+        ("default client", "default catalog")
+    );
+}

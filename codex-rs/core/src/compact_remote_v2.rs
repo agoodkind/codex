@@ -113,14 +113,7 @@ enum CompactionRequestTransport<'a> {
     Background(Option<String>, Option<AuthOwner>),
 }
 
-/// The caller decides whether a declined prepared result needs a foreground request.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CompactionFallback {
-    Foreground,
-    /// Reserve the incoming text when checking the installed history.
-    BeforeInput(i64),
-    Skip,
-}
+pub(crate) use codex_compaction_policy::CompactionFallback;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_inline_remote_auto_compact_task(

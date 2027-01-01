@@ -12,10 +12,7 @@ use crate::client::SamplingOptions;
 use crate::client_common::Prompt;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingStream;
-use crate::compact::run_inline_auto_compact_task;
 use crate::compact_remote_v2::BackgroundCompactionCandidate;
-use crate::compact_remote_v2::CompactionFallback;
-use crate::compact_remote_v2::run_inline_remote_auto_compact_task as run_inline_remote_auto_compact_task_v2;
 use crate::connectors;
 use crate::context::ContextualUserFragment;
 use crate::context::UserVerificationNotice;
@@ -70,7 +67,6 @@ use crate::stream_events_utils::last_assistant_message_from_item;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::stream_events_utils::raw_assistant_output_text_from_item;
 use crate::stream_events_utils::record_completed_response_item_with_finalized_facts;
-use crate::tasks::emit_compact_metric;
 use crate::tools::ToolRouter;
 use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::parallel::ToolCallRuntime;
@@ -89,6 +85,7 @@ use codex_analytics::InvocationType;
 use codex_analytics::TurnResolvedConfigFact;
 use codex_analytics::build_track_events_context;
 use codex_async_utils::OrCancelExt;
+use codex_compaction_policy::CompactionFallback;
 use codex_connectors::AppToolPolicyEvaluator;
 use codex_core_plugins::RecommendedPluginCandidatesInput;
 use codex_extension_api::AgentMessageRenderer;
@@ -115,7 +112,6 @@ use codex_protocol::error::UsageLimitReachedError;
 use codex_protocol::items::PlanItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::build_hook_prompt_message;
-use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
@@ -136,11 +132,8 @@ use codex_protocol::protocol::SafetyBufferingEvent;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::WarningEvent;
 use codex_protocol::user_input::UserInput;
-use codex_skills::ToolMentionKind;
-use codex_skills::app_id_from_path;
 use codex_skills::build_skill_name_counts;
 use codex_skills::collect_explicit_skill_mentions;
-use codex_skills::tool_kind_for_path;
 use codex_skills_extension::HostSkillPrompts;
 use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::InjectedHostSkillPrompts;
@@ -148,7 +141,6 @@ use codex_skills_extension::validate_required_skills;
 use codex_thread_store::PersistContext;
 use codex_tools::DiscoverableTool;
 use codex_tools::ToolName;
-use codex_tools::ToolSpec;
 use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
 use codex_turn_stream::Completion;
 use codex_user_input::ResolvedUserInput;
@@ -159,8 +151,11 @@ use codex_utils_stream_parser::AssistantTextStreamParser;
 use codex_utils_stream_parser::ProposedPlanSegment;
 use codex_utils_stream_parser::extract_proposed_plan_text;
 use codex_utils_stream_parser::strip_citations;
+use compaction::run_auto_compact;
+use connector_policy::collect_explicit_app_ids_from_skill_items;
 use futures::prelude::*;
 use futures::stream::FuturesOrdered;
+pub(crate) use provider_request::build_prompt;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use tracing::error;
@@ -887,7 +882,10 @@ pub(crate) async fn run_turn(
         }
         .await;
         drop(input_watch);
-        if turn_context.generation.replaced.is_cancelled() && !cancellation_token.is_cancelled() {
+        if codex_turn_stream::resume_after_replacement(
+            turn_context.generation.replaced.is_cancelled(),
+            cancellation_token.is_cancelled(),
+        ) {
             continue;
         }
         match sampling_request_result {
@@ -1880,22 +1878,20 @@ async fn run_pre_sampling_compact(
     let candidate = super::async_compaction::take_ready(sess, turn_context).await;
     // A synchronous submit hook can still reject the input. Keep the recorded
     // usage decision in that case, including after a background summary.
-    let fallback = if pending_tokens > 0
-        && token_status.input_reaches_limit(pending_tokens, compacted)
-        && with_environment_hooks(
-            sess,
-            turn_context,
-            &turn_context.initial_environments.refresh_readiness(),
-        )
-        .execution_mode_for_event(HookEventName::UserPromptSubmit)
-            != Some(HookExecutionMode::Sync)
-    {
-        CompactionFallback::BeforeInput(pending_tokens)
-    } else if token_status.token_limit_reached {
-        CompactionFallback::Foreground
-    } else {
-        CompactionFallback::Skip
-    };
+    let fallback = codex_compaction_policy::before_sampling(
+        pending_tokens,
+        || token_status.input_reaches_limit(pending_tokens, compacted),
+        token_status.token_limit_reached,
+        || {
+            with_environment_hooks(
+                sess,
+                turn_context,
+                &turn_context.initial_environments.refresh_readiness(),
+            )
+            .execution_mode_for_event(HookEventName::UserPromptSubmit)
+                == Some(HookExecutionMode::Sync)
+        },
+    );
     if fallback != CompactionFallback::Skip || candidate.is_some() {
         // Pre-turn compaction runs before run_turn creates the normal sampling step.
         let step_context = sess
@@ -1916,16 +1912,11 @@ async fn run_pre_sampling_compact(
     Ok(())
 }
 
+mod compaction; // [ag]
+mod connector_policy; // [ag]
 mod model_switch; // [ag]
+mod provider_request; // [ag]
 mod stream; // [ag]
-
-/// Returns true only when both turns declare compaction compatibility hashes and they differ.
-/// A missing hash does not provide enough information to trigger compaction.
-fn comp_hash_changed(previous: Option<&str>, current: Option<&str>) -> bool {
-    previous
-        .zip(current)
-        .is_some_and(|(previous, current)| previous != current)
-}
 
 /// Runs pre-sampling compaction against the previous model when its compaction compatibility
 /// hash changed or when switching to a smaller context-window model.
@@ -1943,7 +1934,7 @@ async fn maybe_run_previous_model_inline_compact(
     let Some(previous_turn_settings) = sess.previous_turn_settings().await else {
         return Ok(false);
     };
-    let should_compact_for_comp_hash_change = comp_hash_changed(
+    let should_compact_for_comp_hash_change = codex_compaction_policy::comp_hash_changed(
         previous_turn_settings.comp_hash.as_deref(),
         turn_context.model_info().comp_hash.as_deref(),
     );
@@ -1977,24 +1968,19 @@ async fn maybe_run_previous_model_inline_compact(
             super::context_window::context_window_token_status(sess, turn_context)
                 .await
                 .active_context_tokens;
-        let previous_model_limit_reached =
-            match turn_context.config.model_auto_compact_token_limit_scope {
-                AutoCompactTokenLimitScope::Total => {
-                    let new_auto_compact_limit = turn_context
-                        .model_info()
-                        .auto_compact_token_limit()
-                        .unwrap_or(i64::MAX);
-                    active_context_tokens > new_auto_compact_limit
-                        || active_context_tokens >= new_context_window
-                }
-                AutoCompactTokenLimitScope::BodyAfterPrefix => {
-                    active_context_tokens >= new_context_window
-                }
-            };
-        if !previous_model_limit_reached
-            || previous_model_turn_context.model_info().slug == turn_context.model_info().slug
-            || old_context_window <= new_context_window
-        {
+        let total_limit = match turn_context.config.model_auto_compact_token_limit_scope {
+            AutoCompactTokenLimitScope::Total => {
+                turn_context.model_info().auto_compact_token_limit()
+            }
+            AutoCompactTokenLimitScope::BodyAfterPrefix => None,
+        };
+        if !codex_compaction_policy::requires_downshift(
+            previous_model_turn_context.model_info().slug != turn_context.model_info().slug,
+            old_context_window,
+            new_context_window,
+            active_context_tokens,
+            total_limit,
+        ) {
             return Ok(false);
         }
         CompactionReason::ModelDownshift
@@ -2019,204 +2005,6 @@ async fn maybe_run_previous_model_inline_compact(
         CompactionFallback::Foreground,
     )
     .await
-}
-
-/// The replacement context may use a different model than the compactor.
-#[allow(clippy::too_many_arguments)]
-#[instrument(
-    level = "trace",
-    skip_all,
-    fields(reason = ?reason, phase = ?phase)
-)]
-async fn run_auto_compact(
-    sess: &Arc<Session>,
-    step_context: Arc<StepContext>,
-    replacement_step_context: Arc<StepContext>,
-    client_session: &mut ModelClientSession,
-    reason: CompactionReason,
-    phase: CompactionPhase,
-    candidate: Option<Box<BackgroundCompactionCandidate>>,
-    fallback: CompactionFallback,
-) -> CodexResult<bool> {
-    let turn_context = &step_context.turn;
-    if !sess.inline_compaction_allowed(turn_context)? {
-        return Ok(false);
-    }
-    if matches!(phase, CompactionPhase::PreTurn)
-        && crate::guardian::is_basic_session_source(&turn_context.session_source)
-        && !crate::guardian::should_compact_guardian_input(sess)?
-    {
-        return Ok(false);
-    }
-    let world_state = Arc::new(
-        sess.build_world_state_for_step(&replacement_step_context, /*new_window*/ true)
-            .await?,
-    );
-    let _profile_guard = turn_context.turn_timing_state.begin_compaction();
-    let _compaction_span = trace_span!(
-        "codex.compaction",
-        codex.turn.phase = "compaction",
-        conversation.id = %sess.thread_id,
-        turn.id = %turn_context.sub_id,
-    );
-    // The previous model can summarize, but the incoming turn decides whether to reset.
-    if replacement_step_context
-        .turn
-        .config
-        .features
-        .enabled(Feature::TokenBudget)
-    {
-        // This reset has no provider send. Recheck after preparing its world state.
-        if !sess.inline_compaction_allowed(turn_context)? {
-            return Ok(false);
-        }
-        // Compaction is the reset request, so force a new context window
-        // instead of consuming a pending `new_context` tool request.
-        crate::compact_token_budget::run_inline_auto_compact_task(
-            Arc::clone(sess),
-            replacement_step_context,
-            world_state,
-        )
-        .await?;
-        return Ok(true);
-    }
-
-    match turn_context.provider.capabilities().remote_compaction {
-        RemoteCompactionSupport::V2 => {
-            let has_candidate = candidate.is_some();
-            if !has_candidate {
-                emit_compact_metric(
-                    &sess.services.session_telemetry,
-                    "remote_v2",
-                    /*manual*/ false,
-                );
-            }
-            let installed = run_inline_remote_auto_compact_task_v2(
-                Arc::clone(sess),
-                step_context,
-                replacement_step_context,
-                client_session,
-                world_state,
-                reason,
-                phase,
-                candidate,
-                fallback,
-            )
-            .await?;
-            if has_candidate && installed {
-                emit_compact_metric(
-                    &sess.services.session_telemetry,
-                    "remote_v2",
-                    /*manual*/ false,
-                );
-            }
-            Ok(installed)
-        }
-        RemoteCompactionSupport::Unsupported => {
-            emit_compact_metric(
-                &sess.services.session_telemetry,
-                "local",
-                /*manual*/ false,
-            );
-            run_inline_auto_compact_task(
-                Arc::clone(sess),
-                step_context,
-                replacement_step_context,
-                world_state,
-                reason,
-                phase,
-            )
-            .await
-        }
-    }
-}
-
-pub(super) fn collect_explicit_app_ids_from_skill_items(
-    skill_items: &[ResponseItem],
-    connectors: &[connectors::AppInfo],
-    skill_name_counts_lower: &HashMap<String, usize>,
-) -> HashSet<String> {
-    if skill_items.is_empty() || connectors.is_empty() {
-        return HashSet::new();
-    }
-
-    let skill_messages = skill_items
-        .iter()
-        .filter_map(|item| match item {
-            ResponseItem::Message { content, .. } => {
-                content.iter().find_map(|content_item| match content_item {
-                    ContentItem::InputText { text } => Some(text.clone()),
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
-        .collect::<Vec<String>>();
-    if skill_messages.is_empty() {
-        return HashSet::new();
-    }
-
-    let mentions = collect_tool_mentions_from_messages(&skill_messages);
-    let mention_names_lower = mentions
-        .plain_names
-        .iter()
-        .map(|name| name.to_ascii_lowercase())
-        .collect::<HashSet<String>>();
-    let mut connector_ids = mentions
-        .paths
-        .iter()
-        .filter(|path| tool_kind_for_path(path) == ToolMentionKind::App)
-        .filter_map(|path| app_id_from_path(path).map(str::to_string))
-        .collect::<HashSet<String>>();
-
-    let connector_slug_counts = build_connector_slug_counts(connectors);
-    for connector in connectors {
-        let slug = codex_connectors::metadata::connector_mention_slug(connector);
-        let connector_count = connector_slug_counts.get(&slug).copied().unwrap_or(0);
-        let skill_count = skill_name_counts_lower.get(&slug).copied().unwrap_or(0);
-        if connector_count == 1 && skill_count == 0 && mention_names_lower.contains(&slug) {
-            connector_ids.insert(connector.id.clone());
-        }
-    }
-
-    connector_ids
-}
-
-#[instrument(level = "trace", skip_all)]
-pub(crate) fn build_prompt(
-    input: Vec<ResponseItem>,
-    step_context: &StepContext,
-    top_level_instructions: Option<BaseInstructions>,
-) -> Prompt {
-    let turn_context = &step_context.turn;
-    Prompt {
-        input,
-        tools: if top_level_instructions.is_none() {
-            // Hosted tools still require top-level Responses configuration.
-            step_context
-                .tool_router
-                .model_visible_specs()
-                .iter()
-                .filter(|tool| matches!(tool, ToolSpec::WebSearch { .. }))
-                .cloned()
-                .collect()
-        } else {
-            step_context.tool_router.model_visible_specs()
-        },
-        parallel_tool_calls: true,
-        base_instructions: top_level_instructions.unwrap_or_else(|| BaseInstructions {
-            text: String::new(),
-            provenance: None,
-        }),
-        output_schema: turn_context.final_output_json_schema.clone(),
-        output_schema_strict: !crate::guardian::is_basic_session_source(
-            &turn_context.session_source,
-        ),
-        prompt_cache_ttl: turn_context.prompt_cache_ttl,
-        cyber_access_program: turn_context.cyber_access_program,
-        saved_program: turn_context.extension_data.get(),
-        retry_route: turn_context.extension_data.get(),
-    }
 }
 
 /// Keep each attempt's tool attribution tied to the history that produced it.
@@ -2441,7 +2229,10 @@ async fn run_sampling_request(
             lineage.mark_unknown();
             previous = None;
         }
-        if turn_context.generation.replaced.is_cancelled() && !cancellation_token.is_cancelled() {
+        if codex_turn_stream::resume_after_replacement(
+            turn_context.generation.replaced.is_cancelled(),
+            cancellation_token.is_cancelled(),
+        ) {
             return Ok(None);
         }
         if SamplingInterrupt::enabled(&turn_context) && tool_cancellation.is_cancelled() {

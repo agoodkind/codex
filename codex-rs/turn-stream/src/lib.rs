@@ -137,3 +137,8 @@ impl Completion {
         self == Self::Complete && response_completed && !mailbox_preempted
     }
 }
+
+/// A replaced response can resume only while its enclosing turn still runs.
+pub fn resume_after_replacement(response_replaced: bool, turn_cancelled: bool) -> bool {
+    response_replaced && !turn_cancelled
+}

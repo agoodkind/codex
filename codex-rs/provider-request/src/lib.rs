@@ -88,3 +88,46 @@ pub fn fork_usage(mut info: TokenUsageInfo, ephemeral: bool) -> TokenUsageInfo {
     }
     info
 }
+
+pub fn visible_tools<T: Clone>(
+    tools: std::sync::Arc<[T]>,
+    has_top_level_instructions: bool,
+    mut is_web_search: impl FnMut(&T) -> bool,
+) -> std::sync::Arc<[T]> {
+    if has_top_level_instructions {
+        return tools;
+    }
+
+    // Hosted tools still require top-level Responses configuration.
+    tools
+        .iter()
+        .filter(|tool| is_web_search(tool))
+        .cloned()
+        .collect()
+}
+
+pub struct OutputSchema<T> {
+    pub schema: Option<T>,
+    pub strict: bool,
+}
+
+impl<T: Clone> OutputSchema<T> {
+    pub fn for_request(schema: Option<&T>, basic_guardian: bool) -> Self {
+        Self {
+            schema: schema.cloned(),
+            strict: !basic_guardian,
+        }
+    }
+}
+
+/// A client and its model catalog belong to a single provider selection.
+pub struct ProviderOwner<Client, Catalog> {
+    pub client: Client,
+    pub catalog: Catalog,
+}
+
+impl<Client, Catalog> ProviderOwner<Client, Catalog> {
+    pub fn select(updated: Option<Self>, default: impl FnOnce() -> Self) -> Self {
+        updated.unwrap_or_else(default)
+    }
+}
