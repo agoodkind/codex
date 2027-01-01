@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { checkRemoteTurn, commandProcess } from "./remote-outcome.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -187,15 +188,7 @@ async function turn(prompt) {
   });
   await observer.finish(turn.id);
   const latest = (await observer.turns(threadId)).at(-1);
-  assert.equal(latest.id, turn.id);
-  assert.equal(latest.status, "completed");
-  assert.deepEqual(
-    latest.items
-      .filter((item) => item.type === "agentMessage")
-      .map((item) => item.text),
-    ["done-" + prompt],
-  );
-  assert.equal(requests.get(prompt), 2);
+  checkRemoteTurn(latest, turn.id, prompt, requests.get(prompt));
 }
 
 async function check(index) {
@@ -209,9 +202,7 @@ async function check(index) {
     .readFileSync(path.join(cwd, "launches"), "utf8")
     .trim()
     .split("\n");
-  assert.equal(launches.length, index, "Repeated remote command");
-  const [commandPid, parent] = launches.at(-1).split(" ").map(Number);
-  assert.equal(parent, server.pid, "The command must run under exec-server");
+  const commandPid = commandProcess(launches, index, server.pid);
   const state = {
     executor: inspect(server.pid),
     command: inspect(commandPid),

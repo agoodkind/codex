@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createModel, question, answer } from "./model.mjs";
+import { createModel } from "./model.mjs";
+import { question, answer } from "./conversation.mjs";
+import { updateScenario } from "./scenario.mjs";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
@@ -11,41 +13,8 @@ import { pendingApprovals } from "./decisions.mjs";
 import pty from "node-pty";
 import xterm from "@xterm/headless";
 
-const args = process.argv.slice(2);
-const editors = args.includes("--editors");
-if (editors) args.splice(args.indexOf("--editors"), 1);
-const messaging = args.includes("--messaging");
-if (messaging) args.splice(args.indexOf("--messaging"), 1);
-const daemonOnly = args.includes("--daemon-only");
-if (daemonOnly) args.splice(args.indexOf("--daemon-only"), 1);
-const legacy = args.includes("--legacy");
-if (legacy) args.splice(args.indexOf("--legacy"), 1);
-const decisions = args.includes("--decisions");
-if (decisions) args.splice(args.indexOf("--decisions"), 1);
-assert(
-  args.length <= 1 &&
-    ["--smoke", "--foreground", "--background", undefined].includes(args[0]),
-  "Use [--legacy] [--decisions] [--messaging|--editors] [--daemon-only] [--smoke|--foreground|--background]",
-);
-const smoke = args[0] === "--smoke";
-assert(
-  !legacy || (daemonOnly && args[0] === "--foreground" && !decisions),
-  "Use --legacy with --foreground --daemon-only to test a previous release.",
-);
-assert(
-  !messaging || (!legacy && !decisions && (!args.length || smoke)),
-  "Use --messaging alone or with --smoke or --daemon-only.",
-);
-assert(
-  !editors || (!messaging && !legacy && !decisions && (!args.length || smoke)),
-);
-const modes = editors
-  ? ["split", "plan", "background"]
-  : messaging
-    ? ["messaging"]
-    : args.length && !smoke
-      ? [args[0].slice(2)]
-      : ["foreground", "background"];
+const { editors, messaging, daemonOnly, legacy, decisions, smoke, modes } =
+  updateScenario(process.argv.slice(2));
 const key = randomBytes(8).toString("hex");
 const names = ["1", "2"].map((size) => "codex-" + key + "-" + size);
 const runtime = managedTest(
@@ -301,7 +270,13 @@ async function startDestination(phase, name) {
   return { target, first };
 }
 
-async function selectChat({ client, panel }, prompt, query, name, browse = false) {
+async function selectChat(
+  { client, panel },
+  prompt,
+  query,
+  name,
+  browse = false,
+) {
   client.write(prompt + " @" + (browse ? "" : query));
   // Older releases open All Results and put Chats last.
   const tabs = await until(
@@ -355,14 +330,22 @@ async function checkChatTools(threadId) {
   });
   const tuiTools = tuiData.find((server) => server.name === "codex_tui");
   if (tuiTools) {
-    assert(!tuiTools.tools.read_thread && !tuiTools.tools.send_message_to_thread);
+    assert(
+      !tuiTools.tools.read_thread && !tuiTools.tools.send_message_to_thread,
+    );
   }
 }
 
 async function checkMention(phase, recovering) {
   const { client, panel } = mentions;
   const prompt = "probe-mention-" + phase;
-  await selectChat(mentions, prompt, "resume-engi", destinationName, !recovering);
+  await selectChat(
+    mentions,
+    prompt,
+    "resume-engi",
+    destinationName,
+    !recovering,
+  );
   await checkChatTools(mentions.thread);
   if (recovering) {
     const turn = (await observer.turns(mentions.thread)).at(-1);
@@ -474,7 +457,9 @@ async function ptySide(phase) {
   assert.equal(panel().split("reply-" + prompt).length, 2);
   await until(
     "idle side chat",
-    () => !panel().includes("esc to interrupt") && panel().includes("to stop & leave"),
+    () =>
+      !panel().includes("esc to interrupt") &&
+      panel().includes("to stop & leave"),
   );
   client.write("\x03");
   await until("back to parent", () => panel().includes(thread));

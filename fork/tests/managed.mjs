@@ -7,6 +7,12 @@ import { EventEmitter, once } from "node:events";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createInterface } from "node:readline";
+import {
+  identity,
+  checkIdentity,
+  checkVersions,
+  cutoverDuration,
+} from "./installation.mjs";
 import WebSocket from "ws";
 const runFile = promisify(execFile);
 
@@ -160,7 +166,10 @@ export function managedTest(smoke, singleUpdate = false, legacy = false) {
   }
   function inspectDaemon() {
     const server = inspect(pid());
-    assert.equal(server.bin, legacySelection() ? fs.realpathSync(managed) : cli);
+    assert.equal(
+      server.bin,
+      legacySelection() ? fs.realpathSync(managed) : cli,
+    );
     return server;
   }
   async function verifyInstallation(build) {
@@ -173,22 +182,11 @@ export function managedTest(smoke, singleUpdate = false, legacy = false) {
       assert.equal(fs.realpathSync(cli), cli);
       const installed = fs.statSync(cli, { bigint: true });
       const selected = fs.statSync(managed, { bigint: true });
-      assert.equal(installed.dev, selected.dev);
-      assert.equal(
-        installed.ino,
-        selected.ino,
-        "CLI and daemon must share one file",
-      );
+      checkIdentity(installed, selected);
     }
     execFileSync("/usr/bin/cmp", ["-s", build.bin, server.bin], opts);
     const status = await daemonRun({ bin: server.bin }, "version");
-    assert.equal(status.status, "running");
-    assert.equal(status.managedCodexVersion, build.ver);
-    if (!legacySelection()) {
-      assert.equal(status.cliVersion, build.ver);
-      assert.equal(status.appServerVersion, build.ver);
-    }
-    assert(!status.handoff);
+    checkVersions(status, build.ver, legacySelection());
     trace("verified installation", { server, version: build.ver });
     return server;
   }
@@ -217,11 +215,6 @@ export function managedTest(smoke, singleUpdate = false, legacy = false) {
   }
 
   const watchers = new Set();
-  function identity(row) {
-    const [pid, start, bin] = row.split("\t");
-    assert(start && bin, "Missing process identity");
-    return { pid: Number(pid), start, bin };
-  }
   function inspect(pid) {
     return identity(
       execFileSync(observe, ["process", String(pid)], opts).trim(),
@@ -263,15 +256,7 @@ export function managedTest(smoke, singleUpdate = false, legacy = false) {
     const exitMs = await exited();
     const result = read(path.join(daemon, "daemon.handoff.last.json"));
     const replacement = await verifyInstallation(next);
-    assert.equal(result.sourcePid, previous.pid);
-    assert.equal(result.successorPid, replacement.pid);
-    assert.equal(result.outcome, "completed");
-    assert.notEqual(previous.pid, replacement.pid);
-    assert(
-      Number.isSafeInteger(result.cutoverStartedMs),
-      "Missing verified cutover time",
-    );
-    const elapsedMs = exitMs - result.cutoverStartedMs;
+    const elapsedMs = cutoverDuration(result, previous, replacement, exitMs);
     trace("daemon promoted", {
       previous,
       replacement,

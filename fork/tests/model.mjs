@@ -3,8 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import { zstdDecompressSync } from "node:zlib";
 
-export const question = "Choose the destination";
-export const answer = "Custom destination";
+import { lastOutput, respondToPrompt } from "./conversation.mjs";
 
 export function createModel({
   names,
@@ -23,18 +22,6 @@ export function createModel({
   let generation;
   let verified;
   const disconnected = new Set();
-
-  function lastOutput(input, callId) {
-    const outputs = input.filter(
-      (item) => item.type === "function_call_output" && item.call_id === callId,
-    );
-    assert.equal(
-      outputs.length,
-      1,
-      "Missing or repeated outcome for " + callId,
-    );
-    return JSON.stringify(outputs[0].output);
-  }
 
   function commandStep(prompt, index, input, call, reply, send, res) {
     const marker = "receipt-" + generation;
@@ -224,9 +211,13 @@ export function createModel({
         } else {
           assert.equal(index, 2, "Repeated recipient recovery");
           assert(
-            JSON.stringify(payload.input).includes("Continue the unfinished work"),
+            JSON.stringify(payload.input).includes(
+              "Continue the unfinished work",
+            ),
           );
-          reply("The command stopped during the update. I did not run it again.");
+          reply(
+            "The command stopped during the update. I did not run it again.",
+          );
         }
       } else if (
         prompt === "probe-parent" ||
@@ -381,45 +372,15 @@ export function createModel({
           trace("recovery verified receipt", { prompt });
           reply();
         }
-      } else if (prompt === "probe-plan") {
-        assert.equal(index, 0, "The update submitted a plan decision");
-        reply("<proposed_plan>\nKeep both drafts.\n</proposed_plan>");
-      } else if (prompt === "probe-question") {
-        if (!index)
-          call("request_user_input", {
-            questions: [
-              {
-                id: "city",
-                header: "City",
-                question,
-                options: [
-                  { label: "Boston", description: "Massachusetts" },
-                  { label: "Dallas", description: "Texas" },
-                ],
-              },
-            ],
-          });
-        else {
-          assert(answerAllowed, "The terminal submitted the unfinished form");
-          assert.equal(index, 1, "Repeated question response");
-          assert(
-            JSON.stringify(
-              payload.input.filter((x) => x.type === "function_call_output"),
-            ).includes(answer),
-            "Missing typed answer",
-          );
-          reply();
-        }
       } else {
-        assert.equal(index, 0, "Replayed a side conversation");
-        if (prompt.startsWith("probe-side-pty"))
-          assert(JSON.stringify(payload.input).includes("<side_conversation>"));
-        else
-          assert(
-            JSON.stringify(payload.input).includes("side-marker-" + prompt),
-            "Missing injected side chat context",
-          );
-        reply();
+        respondToPrompt({
+          prompt,
+          index,
+          input: payload.input,
+          answerAllowed,
+          call,
+          reply,
+        });
       }
       send({
         type: "response.completed",
