@@ -38,6 +38,9 @@ impl ChatWidget {
         turn: &Turn,
         replay_kind: Option<ReplayKind>,
     ) {
+        if self.recovery_source(&turn.id) {
+            return;
+        }
         if reason == TurnAbortReason::DaemonUpdate
             && let Some(cell) = self.update_interruption_cell(turn)
         {

@@ -450,6 +450,7 @@ impl ChatWidget {
     /// avoid triggering side effects. Event ids are passed as `None` to
     /// distinguish replayed events from live ones.
     pub(crate) fn replay_thread_turns(&mut self, turns: Vec<Turn>, replay_kind: ReplayKind) {
+        self.remember_daemon_recovery(&turns); // [ag]
         self.replay_turns(turns, replay_kind, /*recovery*/ None);
     }
 

@@ -615,6 +615,10 @@ impl ChatWidget {
         notification: TurnCompletedNotification,
         replay_kind: Option<ReplayKind>,
     ) {
+        // [ag] A delayed interruption belongs to the previous turn.
+        if self.recovery_source(&notification.turn.id) && self.running_recovery() {
+            return;
+        }
         if replay_kind.is_none()
             && notification.turn.status != TurnStatus::InProgress
             && self.turn_lifecycle.admitted_turn_id.as_deref()

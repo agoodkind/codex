@@ -1,6 +1,8 @@
 //! App-server event stream handling for the TUI app.
 //! Hidden structured threads reject requests instead of entering interactive routing.
 
+mod daemon_recovery; // [ag] Check delayed idle notifications before routing them.
+
 use super::App;
 use super::ThreadBufferedEvent;
 use super::app_server_event_targets::ServerNotificationThreadTarget;
@@ -182,6 +184,12 @@ impl App {
         if let AppServerEvent::ServerNotification(notification) = &event {
             if let ServerNotification::DaemonUpdateStatusChanged(status) = notification.as_ref() {
                 self.set_daemon_updating(owner, status.updating);
+                return;
+            }
+            if self
+                .stale_recovery_event(app_server_client, notification)
+                .await
+            {
                 return;
             }
             if self.handle_thread_server_event(owner, notification)

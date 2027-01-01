@@ -851,6 +851,8 @@ Local chat tools work as soon as the daemon restores a chat. If an update interr
 
 Codex preserves the reasoning effort for each Delegation configuration across restarts, even after a switch to Default. If Codex cannot save input for a restart, the terminal keeps the draft open and shows a warning with its running version.
 
+When the daemon resumes an interrupted turn, Codex keeps the update notice above the composer until that turn ends. Codex checks the daemon’s current status before a delayed idle notification can clear the running indicator.
+
 When only the daemon updates, the terminal identifies the daemon in the update message. Once the replacement CLI accepts input, the terminal shows a green confirmation above the input box for one minute, such as **✓ Codex updated to version 0.180.0+ag.86 (took 5 seconds).** Codex counts the time the daemon paused the conversation and the time the terminal could not accept input during restart. It counts overlapping time once and excludes the countdown and any usable time between pauses. Older versions may omit timing or version information. Reopening a chat does not repeat the confirmation.
 
 Saved non-ephemeral side chats also record recovery metadata and resume automatically. When Codex recovers a saved turn, it asks the model to check which operations finished before it tries again. If repeating an uncertain action could cause harm or duplicate an external action, the model must ask first. An unanswered request does not grant permission.
@@ -1156,7 +1158,7 @@ Fork Rust tests:
 | [Turn evidence](../codex-rs/turn-evidence/src/tests.rs) | The tests check credential redaction, output limits and the order of pending requests, running terminals and recent messages. |
 | [Unattended chat lock scan](../codex-rs/app-server-daemon/src/update_loop/offline_tests.rs) | `ag_offline_recovery_lists_chat_locks_without_reading_rollouts` |
 | [Unverified reconnect requests](../codex-rs/app-server/tests/suite/v2/offline_recovery.rs) | `ag_offline_recovery_ignores_a_hint_without_a_verified_update` |
-| [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_update_interruption_counts_only_time_spent_waiting`, `ag_update_interruption_replays_the_recorded_version`, `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_history_reload_and_overlapping_pages_do_not_repeat_update_notices`, `ag_restart_defers_only_the_reconnecting_turn_until_completion`, `ag_daemon_reconnect_keeps_the_open_chat_until_replay` |
+| [Interruption duration](../codex-rs/tui/src/app/update_interruption_tests.rs) | `ag_recovery_notice_tracks_the_running_continuation`, `ag_update_interruption_counts_only_time_spent_waiting`, `ag_update_interruption_replays_the_recorded_version`, `ag_update_interruption_shows_elapsed_time_once_across_live_and_replay`, `ag_history_reload_and_overlapping_pages_do_not_repeat_update_notices`, `ag_restart_defers_only_the_reconnecting_turn_until_completion`, `ag_daemon_reconnect_keeps_the_open_chat_until_replay` |
 | [Terminal reconnection](../codex-rs/app-server/src/mcp_refresh/tests/fork.rs) | `ag_only_the_original_terminal_can_reconnect_its_task_tools` |
 | [Task tools after a CLI restart](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers` |
 | [Daemon tool selection](../codex-rs/mcp-routing/src/chat/tests.rs) | `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
