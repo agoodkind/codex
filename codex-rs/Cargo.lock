@@ -2358,6 +2358,7 @@ dependencies = [
  "codex-build-info",
  "codex-config",
  "codex-daemon-cutover",
+ "codex-daemon-lifecycle",
  "codex-daemon-updates",
  "codex-exec-server",
  "codex-features",

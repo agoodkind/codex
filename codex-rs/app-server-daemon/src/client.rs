@@ -79,7 +79,10 @@ async fn probe_inner(socket_path: &Path) -> Result<ProbeInfo> {
     websocket.close(None).await.ok();
 
     Ok(ProbeInfo {
-        app_server_version: parse_version_from_user_agent(&initialize_response.user_agent)?,
+        app_server_version: codex_daemon_lifecycle::readiness::version_from_user_agent(
+            &initialize_response.user_agent,
+        )?
+        .to_owned(),
     })
 }
 
@@ -194,23 +197,8 @@ where
     }
 }
 
-fn parse_version_from_user_agent(user_agent: &str) -> Result<String> {
-    let (_originator, rest) = user_agent
-        .split_once('/')
-        .ok_or_else(|| anyhow!("app-server user-agent omitted version separator"))?;
-    let version = rest
-        .split_whitespace()
-        .next()
-        .filter(|version| !version.is_empty())
-        .ok_or_else(|| anyhow!("app-server user-agent omitted version"))?;
-    Ok(version.to_string())
-}
-
 #[cfg(all(test, unix))]
 mod tests {
-    use pretty_assertions::assert_eq;
-
-    use super::parse_version_from_user_agent;
 
     async fn control_socket(
         home: &std::path::Path,
@@ -235,20 +223,4 @@ mod tests {
     }
 
     mod fork; // [ag]
-
-    #[test]
-    fn parses_version_from_codex_user_agent() {
-        assert_eq!(
-            parse_version_from_user_agent(
-                "codex_app_server_daemon/1.2.3 (Linux 6.8.0; x86_64) codex_cli_rs/1.2.3",
-            )
-            .expect("version"),
-            "1.2.3"
-        );
-    }
-
-    #[test]
-    fn rejects_user_agent_without_version() {
-        assert!(parse_version_from_user_agent("codex_app_server_daemon").is_err());
-    }
 }

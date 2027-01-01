@@ -23,6 +23,10 @@ impl StartupAccount {
     pub(crate) fn use_local_catalog(&self) -> bool {
         self.local_owner().is_some() && !self.verified.load(Ordering::Relaxed)
     }
+    fn allows_saved_input(&self, message_id: Option<&str>, current: impl FnOnce() -> u64) -> bool {
+        let saved = message_id.is_some_and(|id| id.starts_with("offline-"));
+        !saved || (self.verified.load(Ordering::Relaxed) && self.local_owner() == Some(current()))
+    }
 }
 
 impl AccountRequestProcessor {
@@ -37,16 +41,12 @@ impl AccountRequestProcessor {
             ClientRequest::TurnSteer { params, .. } => params.client_user_message_id.as_deref(),
             _ => None,
         };
-        if message.is_some_and(|id| id.starts_with("offline-"))
-            && (!startup.verified.load(Ordering::Relaxed)
-                || startup.local_owner()
-                    != Some(
-                        self.auth_manager
-                            .auth_change_state_receiver()
-                            .borrow()
-                            .owner_generation,
-                    ))
-        {
+        if !startup.allows_saved_input(message, || {
+            self.auth_manager
+                .auth_change_state_receiver()
+                .borrow()
+                .owner_generation
+        }) {
             return Err(invalid_request(
                 "Reopen the chat with its original account and workspace before sending.",
             ));

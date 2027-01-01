@@ -8,9 +8,9 @@ pub(super) use daemon_snapshot::TemporaryRestart;
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
+mod history_pagination; // [ag]
 // [ag] Apply local history checks before opening or saving offline chats.
-mod history_pagination;
-mod offline_history; // [ag]
+mod offline_history;
 use history_pagination::THREAD_TURNS_MAX_LIMIT;
 use history_pagination::paginate_thread_turns;
 use history_pagination::thread_backwards_cursor_for_sort_key;
@@ -4863,9 +4863,9 @@ impl ThreadRequestProcessor {
                 let extensions = existing_thread.thread_extension_data();
                 if !codex_turn_recovery::can_reattach(
                     params.path.is_some(),
-                    extensions
-                        .get::<TemporaryRestart>()
-                        .and_then(|lease| lease.active_ticket()),
+                    extensions.get::<TemporaryRestart>().and_then(|lease| {
+                        lease.active_ticket(tokio::time::Instant::now().into_std())
+                    }),
                     ticket,
                 ) {
                     return Err(invalid_request(
@@ -5547,7 +5547,7 @@ impl ThreadRequestProcessor {
 
     async fn thread_fork_inner(
         &self,
-        admission: &crate::turn_admission::TurnAdmission,
+        _admission: &crate::turn_admission::TurnAdmission,
         request_id: ConnectionRequestId,
         params: ThreadForkParams,
         app_server_client_name: Option<String>,

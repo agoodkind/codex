@@ -248,16 +248,26 @@ impl PidBackend {
                         PidFileState::Starting | PidFileState::Running(_) => break,
                     }
                 }
-                if tokio::time::Instant::now() >= deadline {
-                    break;
-                }
-                if !forced && started_at.elapsed() >= force_after {
-                    crate::diagnostics::event("shutdown_forced", serde_json::json!({ "pid": pid }));
-                    #[cfg(unix)]
-                    self.force_terminate_process(pid)?;
-                    #[cfg(windows)]
-                    process.terminate()?;
-                    forced = true;
+                use codex_daemon_lifecycle::shutdown::ShutdownPoll;
+                match ShutdownPoll::check(
+                    tokio::time::Instant::now() >= deadline,
+                    forced,
+                    || started_at.elapsed(),
+                    force_after,
+                ) {
+                    ShutdownPoll::Deadline => break,
+                    ShutdownPoll::Force => {
+                        crate::diagnostics::event(
+                            "shutdown_forced",
+                            serde_json::json!({ "pid": pid }),
+                        );
+                        #[cfg(unix)]
+                        self.force_terminate_process(pid)?;
+                        #[cfg(windows)]
+                        process.terminate()?;
+                        forced = true;
+                    }
+                    ShutdownPoll::Wait => {}
                 }
                 sleep(STOP_POLL_INTERVAL).await;
             }

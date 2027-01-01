@@ -1,5 +1,9 @@
 //! [ag] Decide which server owns the public socket and how an update ends.
 
+pub mod readiness; // [ag]
+pub mod shutdown;
+pub mod updater; // [ag] // [ag]
+
 #[cfg(test)]
 mod tests;
 
@@ -94,4 +98,8 @@ impl Completion {
         }
         Self::Resume
     }
+}
+
+pub fn same_process_observation<T: Eq>(before: &(bool, T), after: &(bool, T)) -> bool {
+    before == after
 }

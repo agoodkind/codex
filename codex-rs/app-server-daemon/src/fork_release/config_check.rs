@@ -18,9 +18,8 @@ use std::time::SystemTime;
 const RECORD: &str = "rejected-configuration.json";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
-// Managed settings can change without changing the user's file.
-const RECHECK: Duration = Duration::from_secs(60 * 60);
-const MAX_REASON: usize = 600;
+mod rejection; // [ag]
+use rejection::reason;
 
 /// The release started but refused the configuration. The package itself is valid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,11 +66,15 @@ pub fn recorded_rejection(
     };
     let record: Record =
         serde_json::from_slice(&bytes).context("Invalid configuration check record")?;
-    let recent = now
-        .duration_since(record.checked)
-        .is_ok_and(|age| age < RECHECK);
-    let same = record.rejected.version == version && record.config == stamp(home);
-    Ok((recent && same).then_some(record.rejected))
+    Ok(rejection::valid(
+        now,
+        record.checked,
+        &record.rejected.version,
+        version,
+        record.config,
+        || stamp(home),
+    )
+    .then_some(record.rejected))
 }
 
 pub fn record_rejection(
@@ -130,28 +133,6 @@ pub fn check_config(cli: &Path, version: &str, home: &Path, cwd: &Path) -> Resul
         reason: reason(&output),
     }
     .into())
-}
-
-// TOML parse errors quote the source line, which can contain a credential.
-fn reason(output: &str) -> String {
-    let error = output
-        .rfind("Error: ")
-        .map_or(output, |start| &output[start + "Error: ".len()..]);
-    let text = error
-        .lines()
-        .map(str::trim)
-        .filter(|line| {
-            !line.is_empty()
-                && *line != "Caused by:"
-                && *line != "failed to load bootstrap configuration"
-                && !line
-                    .trim_start_matches(|digit: char| digit.is_ascii_digit())
-                    .trim_start()
-                    .starts_with('|')
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    text.chars().take(MAX_REASON).collect()
 }
 
 #[cfg(all(test, unix))]

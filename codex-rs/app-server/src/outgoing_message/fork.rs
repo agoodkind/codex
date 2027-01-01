@@ -2,20 +2,11 @@
 
 use super::*;
 
-// [ag] The bridge attaches listeners before the successor can continue the turn.
-// Only the router can announce completion of this internal resume.
 pub(crate) fn is_bridge_resume(request_id: &RequestId) -> bool {
-    let RequestId::String(id) = request_id else {
-        return false;
-    };
-    let Some(raw) = id.strip_prefix("resume:") else {
-        return false;
-    };
-    uuid::Uuid::parse_str(raw).is_ok_and(|id| {
-        id.get_version_num() == 7
-            && id.get_variant() == uuid::Variant::RFC4122
-            && id.to_string() == raw
-    })
+    match request_id {
+        RequestId::String(id) => codex_handoff_policy::is_bridge_resume(id),
+        _ => false,
+    }
 }
 
 impl ThreadScopedOutgoingMessageSender {

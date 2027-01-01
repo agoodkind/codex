@@ -67,3 +67,18 @@ impl RestartSnapshot {
         forced || self != Self::Pending
     }
 }
+
+pub fn is_bridge_resume(id: &str) -> bool {
+    let Some(raw) = id.strip_prefix("resume:") else {
+        return false;
+    };
+    uuid::Uuid::parse_str(raw).is_ok_and(|id| {
+        id.get_version_num() == 7
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == raw
+    })
+}
+
+pub fn suppress_thread_closed(thread_closed: bool, retiring: impl FnOnce() -> bool) -> bool {
+    thread_closed && retiring()
+}

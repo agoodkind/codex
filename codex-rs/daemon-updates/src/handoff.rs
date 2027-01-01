@@ -4,6 +4,7 @@ use crate::FORK_TARGET;
 use codex_build_info::release_version;
 use std::path::Path;
 
+pub mod diagnostics; // [ag]
 pub mod install;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

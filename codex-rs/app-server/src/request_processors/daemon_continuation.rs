@@ -327,7 +327,7 @@ impl ThreadRequestProcessor {
         let processor = self.clone();
         let responses = thread_state.lock().await.response_tasks.clone();
         responses.spawn(async move {
-            let mut notes = Vec::new();
+            let mut notes = codex_turn_recovery::approval_notes::ApprovalNotes::default();
             for (approval, request_id, rx, permission_guard) in pending_rx {
                 let parsed_response = match rx.await {
                     Ok(Ok(value)) => serde_json::from_value::<
@@ -344,25 +344,13 @@ impl ThreadRequestProcessor {
                     crate::daemon_threads::approvals::RestoredApprovalDecision::Approved => {
                         match daemon_threads.execute_approved_tool(&approval).await {
                             Ok(output) => {
-                                let status = if output.success { "succeeded" } else { "failed" };
-                                notes.push(format!(
-                                    "The user approved interrupted codex_threads::{} (call_id: {}) after the server restarted. Codex executed it once and it {status} with result: {}. Do not repeat this tool call for the same request.",
-                                    approval.tool_name, approval.call_id, output.text
-                                ));
+                                notes.executed(&approval.tool_name, &approval.call_id, output.success, &output.text);
                             }
-                            Err(err) => {
-                                notes.push(format!(
-                                    "The user approved interrupted codex_threads::{} (call_id: {}) after the server restarted, but execution failed: {err}.",
-                                    approval.tool_name, approval.call_id
-                                ));
-                            }
+                            Err(err) => notes.failed(&approval.tool_name, &approval.call_id, &err),
                         }
                     }
                     crate::daemon_threads::approvals::RestoredApprovalDecision::Declined => {
-                        notes.push(format!(
-                            "The user declined interrupted codex_threads::{} (call_id: {}) after the server restarted. Do not execute or repeat this action.",
-                            approval.tool_name, approval.call_id
-                        ));
+                        notes.declined(&approval.tool_name, &approval.call_id);
                     }
                     crate::daemon_threads::approvals::RestoredApprovalDecision::Cancelled => {
                         let event = interruption_event(&saved, interrupted_at_ms);
@@ -373,7 +361,7 @@ impl ThreadRequestProcessor {
                     }
                 }
             }
-            let summary = (!notes.is_empty()).then(|| notes.join("\n"));
+            let summary = notes.finish();
             processor
                 .finish_daemon_turn_continuation(
                     thread_handle.as_ref(),

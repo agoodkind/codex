@@ -1,6 +1,7 @@
 //! [ag] Consume private restart settings before configuration loading.
 
 use super::*;
+mod hints; // [ag]
 use codex_turn_recovery::ResumeSource;
 
 impl ThreadResumeTarget {
@@ -26,27 +27,11 @@ impl ThreadRequestProcessor {
         target: &ThreadResumeTarget,
         params: &mut ThreadResumeParams,
     ) -> Result<Option<uuid::Uuid>, JSONRPCErrorError> {
-        let ticket = params
-            .config
-            .as_mut()
-            .and_then(|config| config.remove("__codex_temporary_restart"))
-            .map(|value| {
-                serde_json::from_value::<uuid::Uuid>(value)
-                    .map_err(|_| invalid_request("Invalid temporary chat restart"))
-            })
-            .transpose()?;
+        let ticket = hints::take_temporary_restart(params)?;
         if matches!(target, ThreadResumeTarget::Client(_)) {
             self.pending_recovery.wait(&params.thread_id).await;
-            if let Some(hint) = params
-                .config
-                .as_mut()
-                .and_then(|config| config.remove("__codex_recover_turn"))
-                && let Some(turn) = hint.as_str()
-                && params.history.is_none()
-                && params.path.is_none()
-                && ticket.is_none()
-            {
-                self.recover_from_history(&params.thread_id, Some(turn))
+            if let Some(turn) = hints::take_interrupted_turn(params, ticket.is_some()) {
+                self.recover_from_history(&params.thread_id, Some(&turn))
                     .await;
             }
         }

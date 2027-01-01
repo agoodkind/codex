@@ -5,9 +5,6 @@ use super::read_metadata;
 use super::request;
 use anyhow::Context;
 use anyhow::Result;
-use anyhow::ensure;
-use serde::Deserialize;
-use serde::Serialize;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -18,6 +15,8 @@ use std::time::SystemTime;
 pub use codex_daemon_updates::check::INTERVAL;
 use codex_daemon_updates::check::metadata;
 use codex_daemon_updates::check::metadata::Cache;
+use codex_daemon_updates::check::metadata::MetadataRecord;
+use codex_daemon_updates::check::metadata::MetadataSource;
 
 pub fn package_root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
@@ -25,20 +24,13 @@ pub fn package_root() -> Result<PathBuf> {
         .join(".codex/packages/agoodkind"))
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Record {
-    attempted: Option<SystemTime>,
-    succeeded: Option<SystemTime>,
-    retry_at: Option<SystemTime>,
-    status: Option<u16>,
-    #[serde(default)]
-    transient: bool,
-    failure: Option<String>,
-    etag: Option<String>,
-    body: Option<String>,
+trait MetadataStore: Sized {
+    fn load(path: &Path) -> Result<Self>;
+    fn save(&self, path: &Path) -> Result<()>;
+    fn cached(&self, now: SystemTime, manual: bool) -> Result<Option<Vec<u8>>>;
 }
 
-impl Record {
+impl MetadataStore for MetadataRecord {
     fn load(path: &Path) -> Result<Self> {
         match fs::read(path) {
             Ok(bytes) => {
@@ -104,41 +96,28 @@ enum Response {
 
 pub fn metadata(url: &str, manual: bool) -> Result<Vec<u8>> {
     let root = package_root()?.join("checks");
-    let source = if url == super::UPSTREAM {
-        "upstream"
-    } else if url.ends_with("/manifest.json") {
-        "manifest"
-    } else if url.ends_with("/status.json") {
-        "integration"
-    } else {
-        "publication"
-    };
-    shared(&root, source, url, manual, SystemTime::now, |etag| {
-        let response = request(url, METADATA_TIMEOUT, etag)?;
-        if response.status() == ureq::http::StatusCode::NOT_MODIFIED {
-            return Ok(Response::Unchanged);
-        }
-        let etag = response
-            .headers()
-            .get(ureq::http::header::ETAG)
-            .map(|value| value.to_str().map(str::to_owned))
-            .transpose()?;
-        let body = String::from_utf8(read_metadata(url, response)?)?;
-        if url.ends_with("/manifest.json") {
-            let manifest: super::Manifest =
-                serde_json::from_str(&body).context("Invalid fork manifest")?;
-            manifest.validate()?;
-        } else if url == super::UPSTREAM {
-            super::stable(
-                body.strip_prefix(super::TAG_PREFIX)
-                    .context("Invalid OpenAI release redirect")?,
-            )?;
-        } else if url.ends_with("/status.json") {
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&body)
-                .context("Invalid integration status")?;
-        }
-        Ok(Response::Fresh { body, etag })
-    })
+    let source = MetadataSource::classify(url, super::UPSTREAM);
+    shared(
+        &root,
+        source.label(),
+        url,
+        manual,
+        SystemTime::now,
+        |etag| {
+            let response = request(url, METADATA_TIMEOUT, etag)?;
+            if response.status() == ureq::http::StatusCode::NOT_MODIFIED {
+                return Ok(Response::Unchanged);
+            }
+            let etag = response
+                .headers()
+                .get(ureq::http::header::ETAG)
+                .map(|value| value.to_str().map(str::to_owned))
+                .transpose()?;
+            let body = String::from_utf8(read_metadata(url, response)?)?;
+            source.validate(&body, super::TAG_PREFIX)?;
+            Ok(Response::Fresh { body, etag })
+        },
+    )
 }
 
 fn shared(
@@ -153,7 +132,7 @@ fn shared(
     let key = blake3::hash(url.as_bytes()).to_hex();
     let path = root.join(format!("{key}.json"));
     // Readers can reuse an atomic success while another source refreshes.
-    let previous = Record::load(&path)?;
+    let previous = MetadataRecord::load(&path)?;
     if previous.failure.is_none()
         && let Some(body) = previous.cached(clock(), manual)?
     {
@@ -162,25 +141,18 @@ fn shared(
     let lock = open_lock_file(&root.join("metadata.lock"))?;
     lock.lock()?;
     // Read after locking. A competing process may have completed the request.
-    let mut record = Record::load(&path)?;
+    let mut record = MetadataRecord::load(&path)?;
     let now = clock();
     if let Some(body) = record.cached(now, manual)? {
         return Ok(body);
     }
     let recovering = record.failure.is_some();
-    record.attempted = Some(now);
-    record.retry_at = None;
-    record.status = None;
-    record.transient = false;
-    record.failure = Some("The previous release check did not finish".to_owned());
+    record.begin(now);
     record.save(&path)?;
     tracing::debug!(source, manual, "Checking GitHub release metadata");
     let result = fetch(record.etag.as_deref()).and_then(|response| {
         match response {
-            Response::Unchanged => ensure!(
-                record.body.is_some() && record.etag.is_some(),
-                "GitHub reported unchanged metadata without a previous response"
-            ),
+            Response::Unchanged => record.confirm_unchanged()?,
             Response::Fresh { body, etag } => {
                 record.body = Some(body);
                 record.etag = etag;

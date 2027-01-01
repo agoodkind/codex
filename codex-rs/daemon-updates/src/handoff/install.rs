@@ -156,3 +156,21 @@ pub fn revalidate_settings<T: Eq>(expected: &T, loaded: T) -> Result<()> {
     );
     Ok(())
 }
+
+pub fn visible_replacement<'a>(
+    visible: bool,
+    selected: &str,
+    original: &str,
+    release: &'a str,
+    platform: &str,
+) -> Result<Option<&'a str>> {
+    let suffix = format!("-{platform}");
+    if !visible || original.strip_suffix(&suffix) != Some(selected) {
+        return Ok(None);
+    }
+    let version = release
+        .strip_suffix(&suffix)
+        .context("Invalid daemon handoff target")?;
+    release_version(version).context("Invalid daemon handoff version")?;
+    Ok(Some(version))
+}

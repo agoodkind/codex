@@ -17,6 +17,8 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
 use std::collections::HashSet;
 use std::time::Duration;
 
+pub mod approval_notes; // [ag]
+pub mod snapshot; // [ag]
 mod writer;
 pub use writer::Predecessor;
 pub use writer::Saved;

@@ -2,6 +2,10 @@
 //! installer locks and valid history; inspect idle packages before a single best-effort retirement.
 
 use std::io::Write;
+
+mod policy; // [ag]
+use policy::Manifest;
+use policy::preserve_release;
 use std::path::Path;
 
 use anyhow::Context;
@@ -13,13 +17,6 @@ use crate::Daemon;
 use crate::backend;
 use crate::managed_install;
 use crate::settings::DaemonSettings;
-
-#[derive(serde::Deserialize)]
-struct Manifest {
-    version: semver::Version,
-    target: String,
-    entrypoint: String,
-}
 
 #[cfg(unix)]
 fn selection_identity(current: &Path) -> Result<String> {
@@ -195,9 +192,7 @@ pub(crate) async fn prune(daemon: &Daemon, root: &Path, settings: &DaemonSetting
     'releases: for entry in std::fs::read_dir(&releases)? {
         let entry = entry?;
         let path = entry.path();
-        if path == selected
-            || entry.file_name() == previous
-            || caller.starts_with(&path)
+        if preserve_release(&path, &selected, &entry.file_name(), previous, &caller)
             || !owned_mount(&path).is_ok_and(|id| id == mount)
         {
             continue;
@@ -208,17 +203,8 @@ pub(crate) async fn prune(daemon: &Daemon, root: &Path, settings: &DaemonSetting
         else {
             continue;
         };
-        // Accept only managed release names, never arbitrary or legacy folders.
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let local = name
-            .strip_prefix("local-")
-            .and_then(|s| s.strip_suffix(&format!("-{}", manifest.target)));
-        if !(name == format!("{}-{}", manifest.version, manifest.target)
-            || local.is_some_and(|digest| blake3::Hash::from_hex(digest).is_ok()))
-            || !matches!(manifest.entrypoint.as_str(), "bin/codex" | "bin/codex.exe")
-        {
+        let name = entry.file_name();
+        if !manifest.accepts_release(&name) {
             continue;
         }
         let Ok(executable) = path.join(manifest.entrypoint).canonicalize() else {

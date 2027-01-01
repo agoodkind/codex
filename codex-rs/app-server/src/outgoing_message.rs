@@ -1110,12 +1110,14 @@ impl OutgoingMessageSender {
         notification: ServerNotification,
     ) {
         // [ag] Releasing the old server's copy does not close the conversation.
-        if matches!(notification, ServerNotification::ThreadClosed(_))
-            && self
-                .retiring
-                .get()
-                .is_some_and(|retiring| retiring.load(Ordering::Acquire))
-        {
+        if codex_handoff_policy::suppress_thread_closed(
+            matches!(notification, ServerNotification::ThreadClosed(_)),
+            || {
+                self.retiring
+                    .get()
+                    .is_some_and(|retiring| retiring.load(Ordering::Acquire))
+            },
+        ) {
             return;
         }
         tracing::trace!(
