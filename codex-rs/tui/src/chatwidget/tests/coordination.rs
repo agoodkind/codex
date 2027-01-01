@@ -57,6 +57,69 @@ async fn ag_delegation_model_command_opens_teams_without_changing_access() {
 }
 
 #[tokio::test]
+async fn ag_shift_tab_skips_delegation_without_a_team_and_preserves_the_draft() {
+    use codex_settings::subagent::{self, TeamList};
+    let (mut chat, _, _ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.insert_str("Keep this draft");
+    chat.handle_key_event(KeyCode::BackTab.into());
+    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+    let list = |destination| {
+        subagent::list(
+            &Default::default(),
+            None,
+            destination,
+            &Default::default(),
+            0,
+        )
+    };
+    let mut picker = list(TeamList::Chat(chat.coordination_choice()));
+    chat.prepare_delegation_entry(&mut picker);
+    chat.show_team_list(picker);
+    for width in [52, 106] {
+        let popup = render_bottom_popup(&chat, width);
+        let footer = popup.lines().rfind(|line| !line.trim().is_empty()).unwrap();
+        assert!(footer.contains("shift+tab to Default"), "{popup}");
+    }
+    chat.handle_key_event(KeyCode::BackTab.into());
+    assert!(chat.no_modal_or_popup_active());
+    assert_eq!(chat.active_mode_kind(), ModeKind::Default);
+    assert_eq!(chat.composer_draft_snapshot().text, "Keep this draft");
+
+    chat.handle_key_event(KeyCode::BackTab.into());
+    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+    chat.show_team_list(list(TeamList::Settings));
+    assert!(!render_bottom_popup(&chat, 52).contains("shift+tab"));
+    chat.handle_key_event(KeyCode::BackTab.into());
+    assert!(!chat.no_modal_or_popup_active());
+    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+}
+
+#[tokio::test]
+async fn ag_resumed_chat_keeps_the_draft_until_a_missing_team_is_replaced() {
+    use codex_settings::subagent::Action;
+    let (mut chat, mut events, mut ops) = make_chatwidget_manual(None).await;
+    let mut session = super::app_server::configured_thread_session(ThreadId::new());
+    let mut mode = chat.current_collaboration_mode().clone();
+    mode.mode = CoordinationLevel::Delegate
+        .suggested()
+        .mode()
+        .with_pair(Some([7; 16]));
+    session.collaboration_mode = Some(Box::new(mode));
+    chat.handle_thread_session(session);
+    chat.insert_str("resume");
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert_eq!(chat.composer_draft_snapshot().text, "resume");
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event, AppEvent::ForkSetting(codex_settings::Event::Delegation(action))
+            if matches!(*action, Action::List(Some(mode)) if mode.pair_key() == Some([7; 16]))
+        ))
+    );
+    assert_no_submit_op(&mut ops);
+}
+
+#[tokio::test]
 async fn ag_delegation_access_preserves_the_coordinator() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(Some("main")).await;
     let mut pair = chat.effective_collaboration_mode();

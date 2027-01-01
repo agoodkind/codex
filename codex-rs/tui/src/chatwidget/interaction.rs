@@ -249,6 +249,10 @@ impl ChatWidget {
         if self.handle_quick_dial_menu(key_event) {
             return KeyEventAction::None;
         }
+        // [ag] Keep mode cycling available while Delegation waits for a team.
+        if self.skip_delegation_picker(key_event) {
+            return KeyEventAction::None;
+        }
         if self.handle_startup_submission_key(key_event) {
             return KeyEventAction::None;
         }

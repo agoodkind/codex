@@ -164,6 +164,9 @@ impl App {
             _ => unreachable!("preference screens have their own menus"),
         };
         let mut view = ui::list(&config, current, list.clone(), &labels, selected);
+        if matches!(list, TeamList::Chat(_)) {
+            self.chat_widget.prepare_delegation_entry(&mut view);
+        }
         if let Some(error) = error.or(provider_error) {
             show_menu_error(&mut view, Some(error));
             if let TeamList::Chat(_) = list
@@ -187,8 +190,7 @@ impl App {
                 );
             }
         }
-        self.chat_widget
-            .show_selection_view(fork::delegation_view(view));
+        self.chat_widget.show_team_list(view);
     }
 
     pub(super) async fn delegation_action(
@@ -422,7 +424,7 @@ impl App {
                 config.teams.contains(&team),
                 "The saved team changed. Select the team again."
             );
-            let (effort, models) = self.validate_team_models(server, &team).await?;
+            let (effort, models) = Self::validate_team_models(server, &team).await?;
             for (provider, models) in models {
                 catalog.catalogs.insert(Some(provider), models, None);
             }
@@ -486,7 +488,6 @@ impl App {
     }
 
     async fn validate_team_models(
-        &self,
         server: &AppServerSession,
         team: &Team,
     ) -> Result<(Option<ReasoningEffort>, BTreeMap<String, Vec<ModelPreset>>)> {
@@ -505,23 +506,14 @@ impl App {
             let models = match catalogs.entry(target.provider.clone()) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    if !server.uses_remote_workspace()
-                        && let Some(info) = self
-                            .chat_widget
-                            .config_ref()
-                            .model_providers
-                            .get(&target.provider)
-                    {
-                        info.api_key().map_err(|_| {
-                            eyre!("{} needs credentials. Edit this team.", target.provider)
-                        })?;
-                    }
+                    // The app server checks credentials when it lists models. A local daemon
+                    // can have a provider key that the attached terminal does not have.
                     let models = server
                         .list_provider_models(target.provider.clone())
                         .await
                         .map_err(|_| {
                             eyre!(
-                                "Cannot list models for {}. Check the account or edit this team.",
+                                "Codex could not load models for {}. Check the provider account or choose another team.",
                                 target.provider
                             )
                         })?;
