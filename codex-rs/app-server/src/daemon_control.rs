@@ -101,7 +101,7 @@ impl Endpoint {
         &self,
         requested: RemoteControlStartupMode,
     ) -> RemoteControlStartupMode {
-        if self.role == Role::Standby {
+        if !self.role.starts_remote_control() {
             RemoteControlStartupMode::DisabledEphemeral
         } else {
             requested
@@ -109,7 +109,7 @@ impl Endpoint {
     }
 
     pub(super) fn attach(self, runtime: Runtime<'_>) -> Updates<'_> {
-        if self.role != Role::Unmanaged {
+        if self.role.manages_updates() {
             runtime.outgoing.set_retiring(false);
         }
         Updates {
@@ -141,7 +141,7 @@ pub(super) struct Updates<'a> {
 
 impl Updates<'_> {
     pub(super) fn owns_snapshot(&self) -> bool {
-        self.endpoint.role == Role::Public
+        self.endpoint.role.owns_public_socket()
     }
 
     pub(super) fn paused(&self) -> bool {
@@ -257,7 +257,7 @@ impl Updates<'_> {
         confirm: oneshot::Receiver<()>,
         tasks: &mut JoinSet<()>,
     ) {
-        if self.endpoint.role == Role::Public && version == "environment/v1" {
+        if self.endpoint.role.owns_public_socket() && version == "environment/v1" {
             tasks.spawn(handoff::mirror_environment(
                 self.endpoint.private_socket.clone(),
                 started,
@@ -272,7 +272,7 @@ impl Updates<'_> {
         command: String,
         reply: oneshot::Sender<String>,
         tasks: &mut JoinSet<()>,
-        snapshot_finished: &mut bool,
+        snapshot: &mut codex_handoff_policy::RestartSnapshot,
     ) {
         let processor = self.runtime.processor;
         match self.endpoint.role.command(&command) {
@@ -317,7 +317,7 @@ impl Updates<'_> {
             });
         }
         self.endpoint.role = Role::Public;
-        *snapshot_finished = false;
+        *snapshot = codex_handoff_policy::RestartSnapshot::Pending;
         self.runtime.initial_listener.cancel();
         if self.runtime.startup_mode == RemoteControlStartupMode::EnabledEphemeral
             && let Err(error) = self.runtime.remote.enable_ephemeral()

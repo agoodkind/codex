@@ -42,3 +42,28 @@ pub fn history_thread(
     }
     Ok(Some(thread))
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RestartSnapshot {
+    Private,
+    Pending,
+    Saved,
+}
+
+impl RestartSnapshot {
+    pub fn at_startup(public_owner: bool) -> Self {
+        if public_owner {
+            Self::Pending
+        } else {
+            Self::Private
+        }
+    }
+
+    pub fn should_save(self, stopping: bool, active_admissions: usize) -> bool {
+        self == Self::Pending && stopping && active_admissions == 0
+    }
+
+    pub fn may_exit(self, forced: bool) -> bool {
+        forced || self != Self::Pending
+    }
+}

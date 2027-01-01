@@ -27,3 +27,14 @@ fn ag_handoff_requires_a_canonical_untransferred_history_id() -> Result<(), uuid
     assert!(history_thread("invalid", &transferred).is_err());
     Ok(())
 }
+
+#[test]
+fn ag_public_snapshot_waits_for_admissions_unless_shutdown_is_forced() {
+    let public = RestartSnapshot::at_startup(true);
+    assert!(!public.should_save(true, 1));
+    assert!(public.should_save(true, 0));
+    assert!(!public.may_exit(false));
+    assert!(public.may_exit(true));
+    assert!(RestartSnapshot::Saved.may_exit(false));
+    assert!(RestartSnapshot::at_startup(false).may_exit(false));
+}

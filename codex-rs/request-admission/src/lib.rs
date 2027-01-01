@@ -9,6 +9,8 @@ pub enum Request<'a> {
     ChangeSettings,
     StartTurn(&'a str),
     Steer(&'a str),
+    Write,
+    TurnWork,
     Other,
 }
 
@@ -33,14 +35,14 @@ pub struct Admission<'a> {
 }
 
 impl<'a> Request<'a> {
-    /// Let the server apply its ordinary checks when the fork does not override admission.
+    /// Select the gate and whether the request rechecks it after serialization.
     pub fn classify(self, rolling: impl Fn() -> bool) -> Option<Admission<'a>> {
         let gate = match self {
             Self::NewChat => Gate::DuringUpdate,
             Self::Resume(id) => Gate::Resume(id),
             Self::Detach(id) | Self::Queue(id) if rolling() => Gate::Continue(id),
-            Self::ChangeSettings => Gate::Global,
-            Self::Queue(_) | Self::Steer(_) | Self::StartTurn(_) => {
+            Self::ChangeSettings | Self::Write => Gate::Global,
+            Self::Queue(_) | Self::Steer(_) | Self::StartTurn(_) | Self::TurnWork => {
                 return Some(Admission {
                     gate: self.execution_gate(),
                     recheck: true,

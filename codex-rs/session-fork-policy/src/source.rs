@@ -67,3 +67,54 @@ impl ParentModel {
         }
     }
 }
+
+pub enum History<T> {
+    Live(T),
+    Prepared(T),
+    Stored,
+}
+
+impl<T> History<T> {
+    pub fn select(live: Option<T>, prepared: impl FnOnce() -> Option<T>) -> Self {
+        if let Some(live) = live {
+            return Self::Live(live);
+        }
+        match prepared() {
+            Some(prepared) => Self::Prepared(prepared),
+            None => Self::Stored,
+        }
+    }
+}
+
+pub fn working_directory<T>(live: Option<T>, saved: impl FnOnce() -> Option<T>) -> Option<T> {
+    live.or_else(saved)
+}
+
+pub struct Preview<'a> {
+    pub saved: Option<&'a str>,
+    pub has_cutoff: bool,
+    pub paginated: bool,
+    pub ephemeral: bool,
+}
+
+impl Preview<'_> {
+    pub fn inherit(
+        self,
+        prepared: impl FnOnce() -> Option<String>,
+        history: impl FnOnce() -> String,
+    ) -> String {
+        if self.paginated
+            && !self.has_cutoff
+            && let Some(preview) = self.saved.filter(|preview| !preview.is_empty())
+        {
+            return preview.to_owned();
+        }
+        if let Some(preview) = prepared() {
+            return preview;
+        }
+        if self.paginated || self.ephemeral {
+            return history();
+        }
+        String::new()
+    }
+}

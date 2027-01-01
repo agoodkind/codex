@@ -100,7 +100,6 @@ use codex_home::CodexHomeUserInstructionsProvider;
 use codex_login::AuthManager;
 use codex_mcp::ParentMcpBindings;
 use codex_models_manager::manager::ModelCatalogSettings;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::ThreadId;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::protocol::SessionSource;
@@ -125,7 +124,8 @@ use crate::models_refresh_worker::ModelsRefreshWorker;
 use crate::turn_admission::TurnAdmission;
 use crate::turn_admission::TurnPermit;
 
-mod admission; // [ag] Admit requests at their writer during a daemon handoff.
+mod admission;
+mod execution_environment; // [ag] // [ag] Admit requests at their writer during a daemon handoff.
 mod recovery; // [ag] Restore pending work after an update.
 
 const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
@@ -1128,34 +1128,8 @@ impl MessageProcessor {
             &codex_request,
         );
 
-        let (turn_admission, recheck_turn_admission) = match &codex_request {
-            request
-                if let Some((permit, recheck)) = self.fork_admission(request, owner_permit)? =>
-            {
-                (Some(permit), recheck)
-            }
-            ClientRequest::ThreadStart { .. }
-            | ClientRequest::ThreadFork { .. }
-            | ClientRequest::ThreadResume { .. }
-            | ClientRequest::ThreadRevert { .. }
-            | ClientRequest::ThreadSettingsUpdate { .. }
-            | ClientRequest::ThreadEnvironmentAttach { .. }
-            | ClientRequest::TurnSettingsUpdate { .. }
-            | ClientRequest::ThreadDelete { .. }
-            | ClientRequest::ThreadArchive { .. } => (Some(self.turn_admission.admit()?), false),
-            ClientRequest::ThreadSample { .. }
-            | ClientRequest::ThreadGuardianReview { .. }
-            | ClientRequest::TurnStart { .. }
-            | ClientRequest::TurnSteer { .. }
-            | ClientRequest::ReviewStart { .. }
-            | ClientRequest::ThreadCompactStart { .. }
-            | ClientRequest::ThreadShellCommand { .. }
-            | ClientRequest::ThreadQueueStart { .. }
-            | ClientRequest::ThreadRealtimeStart { .. } => {
-                (Some(self.turn_admission.admit()?), true)
-            }
-            _ => (None, false),
-        };
+        let (turn_admission, recheck_turn_admission) =
+            self.request_admission(&codex_request, owner_permit)?;
 
         let event_stream_ready = match &codex_request {
             ClientRequest::McpServerEventStreamStart { params, .. } => Some(
@@ -1207,8 +1181,8 @@ impl MessageProcessor {
                     return;
                 }
                 let processor_for_request = Arc::clone(&processor);
-                let originator = AuthStorageOriginator::from_client_name(
-                    session.app_server_client_name().unwrap_or("none"),
+                let environment = execution_environment::RequestEnvironment::for_client(
+                    session.app_server_client_name(),
                 );
                 // Keep queued requests small to avoid large stack temporaries during construction.
                 // [ag] A request uses the exports in effect when it starts running.
@@ -1220,9 +1194,7 @@ impl MessageProcessor {
                     event_stream_ready,
                     search_cancel_target,
                 );
-                let result =
-                    codex_protocol::launch_environment::scope(originator.scope(Box::pin(request)))
-                        .await;
+                let result = environment.run(Box::pin(request)).await;
                 if let Err(error) = result {
                     processor.outgoing.send_error(error_request_id, error).await;
                 }

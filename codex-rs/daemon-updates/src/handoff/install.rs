@@ -115,3 +115,44 @@ impl Installation<'_> {
         Ok(DaemonInstallAction::Restart)
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SharedInstall {
+    Manual,
+    Scheduled,
+    WaitForManual,
+}
+
+impl SharedInstall {
+    pub fn request(manual: bool, automatic: bool) -> Self {
+        match (manual, automatic) {
+            (true, _) => Self::Manual,
+            (false, true) => Self::Scheduled,
+            (false, false) => Self::WaitForManual,
+        }
+    }
+
+    pub fn requires_running_daemon_or_updater(self) -> bool {
+        self != Self::WaitForManual
+    }
+}
+
+pub fn revalidate_selection(
+    expected: (&Path, &Path),
+    current: (&Path, &Path),
+    stable: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    anyhow::ensure!(
+        expected == current && stable()?,
+        "The daemon package changed during the update"
+    );
+    Ok(())
+}
+
+pub fn revalidate_settings<T: Eq>(expected: &T, loaded: T) -> Result<()> {
+    anyhow::ensure!(
+        expected == &loaded,
+        "Daemon settings changed during the handoff"
+    );
+    Ok(())
+}

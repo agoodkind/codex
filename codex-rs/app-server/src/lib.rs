@@ -1163,7 +1163,8 @@ pub async fn run_main_with_transport_options(
                 let _ = tokio_util::task::AbortOnDropHandle::new(task).await;
             });
             // [ag] A private server must not overwrite the managed restart snapshot.
-            let mut snapshot_finished = !updates.owns_snapshot();
+            let mut snapshot_state =
+                codex_handoff_policy::RestartSnapshot::at_startup(updates.owns_snapshot());
             let mut clients_disconnected = false;
             let mut shutdown_state = ShutdownState::default();
             let mut shutdown_signal_future = Box::pin(shutdown_signal());
@@ -1180,7 +1181,7 @@ pub async fn run_main_with_transport_options(
                     if let Some(task) = &recovery_task {
                         task.abort();
                     }
-                    let finished = snapshot_finished || shutdown_state.forced();
+                    let finished = snapshot_state.may_exit(shutdown_state.forced());
                     if finished {
                         codex_rmcp_client::trace_mcp_oauth_shutdown(if shutdown_state.forced() {
                             "forced_shutdown_requested"
@@ -1208,8 +1209,8 @@ pub async fn run_main_with_transport_options(
                     confirmed = updates.confirmed() => {
                         updates.finish(confirmed, &mut shutdown_state, connections.len(), &mut thread_listener_tasks);
                     }
-                    _ = &mut snapshot, if shutdown_state.requested() && active_admissions == 0 && !snapshot_finished => {
-                        snapshot_finished = true;
+                    _ = &mut snapshot, if snapshot_state.should_save(shutdown_state.requested(), active_admissions) => {
+                        snapshot_state = codex_handoff_policy::RestartSnapshot::Saved;
                     }
                     shutdown_signal_result = &mut shutdown_signal_future, if graceful_signal_restart_enabled && !shutdown_state.forced() => {
                         shutdown_signal_future.set(shutdown_signal());
@@ -1257,7 +1258,7 @@ pub async fn run_main_with_transport_options(
                             #[cfg(not(unix))]
                             TransportEvent::Handoff { .. } => {}
                             TransportEvent::Successor { command, reply } => {
-                                updates.successor(command, reply, &mut thread_listener_tasks, &mut snapshot_finished).await;
+                                updates.successor(command, reply, &mut thread_listener_tasks, &mut snapshot_state).await;
                             }
                             TransportEvent::DaemonUpdate { ready, acknowledged } => {
                                 updates.start(ready, acknowledged, &connections, &running_turn_count_rx, shutdown_state.requested());

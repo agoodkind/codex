@@ -13,6 +13,7 @@ pub mod check;
 mod executable;
 pub use executable::executable_version;
 pub mod handoff;
+pub mod verification; // [ag]
 
 #[cfg(test)]
 mod tests;
