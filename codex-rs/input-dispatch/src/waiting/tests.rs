@@ -21,6 +21,13 @@ fn ag_submit_preserves_drafts_before_checking_queued_messages() {
     assert_eq!(waiting.send_now(SendRequest::default()), Send::Drain);
     assert_eq!(
         waiting.send_now(SendRequest {
+            steer: true,
+            ..Default::default()
+        }),
+        Send::Drain
+    );
+    assert_eq!(
+        waiting.send_now(SendRequest {
             cloud: true,
             ..Default::default()
         }),
@@ -49,6 +56,18 @@ fn ag_steers_require_delivery_confirmation_before_an_interrupt() {
         ..Default::default()
     };
     assert_eq!(waiting.send_now(running()), Send::Interrupt);
+    let steer = || SendRequest {
+        steer: true,
+        ..running()
+    };
+    assert_eq!(waiting.send_now(steer()), Send::Steer);
+    assert_eq!(
+        waiting.send_now(SendRequest {
+            unconfirmed: true,
+            ..steer()
+        }),
+        Send::WaitForReceipt
+    );
     assert_eq!(
         waiting.send_now(SendRequest {
             reviewing: true,

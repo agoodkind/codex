@@ -10,13 +10,22 @@ use pretty_assertions::assert_eq;
 static TERMINAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
-fn ag_empty_enter_interrupts_the_active_turn_after_resume() -> Result<()> {
+fn ag_queue_shortcuts_target_the_active_turn_after_resume() -> Result<()> {
     #[cfg(target_os = "macos")]
     let _terminal = TERMINAL.lock().expect("queue test terminal");
     session_lifecycle_requests::run_embedded_tui_scenario("queue-resume", resume_scenario)
 }
 
 async fn resume_scenario() -> Result<()> {
+    for draft in ["", "draft"] {
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL] {
+            boxed_future!(resume_key(draft, modifiers)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn resume_key(draft: &str, modifiers: KeyModifiers) -> Result<()> {
     let (mut app, _events, mut ops) = boxed_future!(make_test_app_with_channels()).await;
     let id = ThreadId::new();
     attach_thread(&mut app, id);
@@ -32,26 +41,38 @@ async fn resume_scenario() -> Result<()> {
         Vec::new(),
     ));
     app.chat_widget.set_queue_autosend_suppressed(false);
+    app.chat_widget.apply_external_edit(draft.into());
     let mut server =
         boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     boxed_future!(app.handle_tui_event(
         &mut tui,
         &mut server,
-        TuiEvent::Key(KeyCode::Enter.into())
+        TuiEvent::Key(KeyEvent::new(KeyCode::Enter, modifiers))
     ))
     .await?;
-    assert!(std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::Interrupt)));
-    assert!(app.chat_widget.has_queued_follow_up_messages());
-    app.chat_widget.handle_server_notification(
-        turn_completed_notification(id, "resumed", TurnStatus::Interrupted),
-        None,
-    );
+    let interrupt = modifiers == KeyModifiers::CONTROL;
+    if interrupt {
+        assert!(std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::Interrupt)));
+        assert!(app.chat_widget.has_queued_follow_up_messages());
+        app.chat_widget.handle_server_notification(
+            turn_completed_notification(id, "resumed", TurnStatus::Interrupted),
+            None,
+        );
+    }
     let Op::UserTurn { items, .. } = next_user_turn_op(&mut ops) else {
         panic!("expected a user turn");
     };
-    assert!(matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "follow-up"));
-    assert!(!app.chat_widget.has_queued_follow_up_messages());
+    let expected = match (interrupt, draft.is_empty()) {
+        (_, true) => "follow-up",
+        (true, false) => "follow-up\ndraft",
+        (false, false) => "draft",
+    };
+    assert!(matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == expected));
+    assert_eq!(
+        app.chat_widget.has_queued_follow_up_messages(),
+        !interrupt && !draft.is_empty()
+    );
     server.shutdown().await?;
     Ok(())
 }

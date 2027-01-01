@@ -934,7 +934,7 @@ impl App {
             return KeyAction::Handled;
         }
 
-        if self.chat_widget.empty_queue_key(key_event) {
+        if self.chat_widget.queue_submission_key(key_event) {
             return KeyAction::Queue {
                 key: key_event,
                 activation: activation_key,

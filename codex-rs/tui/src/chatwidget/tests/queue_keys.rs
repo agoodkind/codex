@@ -259,6 +259,7 @@ async fn ag_queue_keys_wait_for_delivery_confirmation() {
         .delivery = MessageDelivery::Unconfirmed(Some("waiting".into()));
     chat.handle_key_event(ESC);
     chat.handle_key_event(ENTER);
+    chat.handle_key_event(SEND_NOW);
     assert_eq!(chat.queued_user_message_texts(), ["pending"]);
     assert!(chat.composer_is_empty());
     assert_no_interrupt(&mut ops);
@@ -275,21 +276,31 @@ async fn ag_enter_with_a_draft_keeps_queued_follow_ups_separate() {
 }
 
 #[tokio::test]
-async fn ag_second_enter_sends_a_waiting_steer_once() {
+async fn ag_enter_never_resends_pending_steers() {
     let (mut chat, _rx, mut ops) = running_chat().await;
     send(&mut chat, "correction", ENTER);
     assert_eq!(submitted_text(&mut ops), "correction");
     chat.handle_key_event(ENTER);
-    next_interrupt_op(&mut ops);
+    send(&mut chat, "next", TAB);
+    send(&mut chat, "/compact", TAB);
+    send(&mut chat, "later", TAB);
     chat.handle_key_event(ENTER);
-    assert_no_interrupt(&mut ops);
-    handle_turn_interrupted(&mut chat, "turn-1");
-    assert_eq!(submitted_text(&mut ops), "correction");
-    assert_no_submit_op(&mut ops);
+    chat.handle_key_event(ENTER);
+    assert_eq!(chat.queued_user_message_texts(), ["/compact", "later"]);
+    assert_eq!(chat.input_queue.pending_steers.len(), 2);
+    let next = std::iter::from_fn(|| ops.try_recv().ok())
+        .find(|op| matches!(op, Op::Interrupt | Op::UserTurn { .. }));
+    let Some(Op::UserTurn { items, .. }) = next else {
+        panic!("expected a steer without an interrupt");
+    };
+    assert!(matches!(items.as_slice(), [UserInput::Text { text, .. }] if text == "next"));
+    while let Ok(op) = ops.try_recv() {
+        assert!(!matches!(op, Op::Interrupt | Op::UserTurn { .. }));
+    }
 }
 
 #[tokio::test]
-async fn ag_empty_enter_sends_text_and_image_in_order_after_interrupt() {
+async fn ag_empty_enter_steers_text_and_image_in_order() {
     let (mut chat, _rx, mut ops) = running_chat().await;
     send(&mut chat, "first\nline", TAB);
     let image = PathBuf::from("/tmp/queued.png");
@@ -305,8 +316,7 @@ async fn ag_empty_enter_sends_text_and_image_in_order_after_interrupt() {
     chat.handle_key_event(TAB);
     send(&mut chat, "last", TAB);
     chat.handle_key_event(ENTER);
-    next_interrupt_op(&mut ops);
-    handle_turn_interrupted(&mut chat, "turn-1");
+    assert_eq!(chat.input_queue.pending_steers.len(), 1);
     let Op::UserTurn { items, .. } = next_submit_op(&mut ops) else {
         panic!("expected a user turn");
     };

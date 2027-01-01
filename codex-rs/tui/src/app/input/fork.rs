@@ -9,11 +9,11 @@ impl App {
         key: KeyEvent,
         activation_key: Option<crate::key_hint::KeyBinding>,
     ) -> bool {
-        if !self.chat_widget.empty_queue_key(key) {
+        if !self.chat_widget.queue_submission_key(key) {
             return false;
         }
         self.reset_backtrack_state();
-        if key.code == KeyCode::Enter
+        if key.code != KeyCode::Esc
             && !self.chat_widget.is_user_turn_pending_or_running()
             && let Some(thread_id) = self.chat_widget.thread_id()
             && let Some(turn_id) = self.active_turn_id_for_thread(thread_id).await

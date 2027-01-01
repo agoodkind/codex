@@ -54,10 +54,25 @@ fn can_combine(message: &QueuedUserMessage) -> bool {
 }
 
 impl ChatWidget {
-    /// Wait for this turn's interruption before sending the queue.
+    /// Remember the active turn before handling a shortcut in a resumed chat.
     pub(crate) fn note_active_queue_turn(&mut self, turn_id: String) {
         self.turn_lifecycle.admitted_turn_id = Some(turn_id);
         self.update_task_running_state();
+    }
+
+    pub(crate) fn queue_submission_key(&self, key: KeyEvent) -> bool {
+        self.empty_queue_key(key)
+            || (!self.blocks_direct_input
+                && self.dot_room.is_none()
+                && !self.thread_stream_disconnected
+                && self.thread_params_mode != crate::ThreadParamsMode::Cloud
+                && !self.shortcut_overlay_visible()
+                && !self.is_user_turn_pending_or_running()
+                && (self.has_queued_follow_up_messages()
+                    || !self.input_queue.pending_steers.is_empty())
+                && self.bottom_pane.no_modal_or_popup_active()
+                && (self.chat_keymap.send_queued_now.is_pressed(key)
+                    || key_hint::plain(KeyCode::Enter).is_press(key)))
     }
 
     /// Reserve plain keys before transcript navigation can consume them.
@@ -105,7 +120,7 @@ impl ChatWidget {
             return false;
         }
         if key.code == KeyCode::Enter {
-            self.send_queued_now();
+            self.send_waiting_input(/*steer*/ true);
         } else if self
             .input_queue
             .queued_user_messages
@@ -136,7 +151,7 @@ impl ChatWidget {
             return false;
         }
         if self.chat_keymap.send_queued_now.is_pressed(key) {
-            self.send_queued_now();
+            self.send_waiting_input(/*steer*/ false);
             return true;
         }
         if self.has_messages_to_take_back() && self.bottom_pane.moves_above_first_line(key) {
@@ -231,7 +246,7 @@ impl ChatWidget {
             && !self.workspace_pending()
             && !self.input_queue.has_unconfirmed_messages();
         self.bottom_pane
-            .set_queue_hints(take_back, send_now, edit_last);
+            .set_queue_hints(take_back, send_now, edit_last, self.can_steer_queue());
     }
 
     fn request_steer_withdrawal(&self) {
@@ -288,8 +303,9 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    fn send_queued_now(&mut self) {
+    fn send_waiting_input(&mut self, steer: bool) {
         let request = SendRequest {
+            steer,
             workspace_pending: self.workspace_pending(),
             running: self.is_user_turn_pending_or_running(),
             interrupt_pending: self.input_queue.submit_pending_steers_after_interrupt,
@@ -321,11 +337,17 @@ impl ChatWidget {
                 return self.show_queue_notice("Press Ctrl+C to cancel the review first.");
             }
             SendAction::Drain => {
-                self.combine_waiting_messages();
+                self.combine_waiting_messages(/*include_pending*/ true);
                 self.input_queue.recovered_queue = false;
                 self.maybe_send_next_queued_input();
                 self.refresh_pending_input_preview();
                 self.request_redraw();
+                return;
+            }
+            SendAction::Steer => {
+                if self.can_steer_queue() {
+                    self.dispatch_queued_input(/*steer*/ true);
+                }
                 return;
             }
             SendAction::Interrupt => {}
@@ -379,21 +401,36 @@ impl ChatWidget {
             FollowUps::Recover => return false,
             FollowUps::Send => {}
             FollowUps::Combine => {
-                self.combine_waiting_messages();
+                self.combine_waiting_messages(/*include_pending*/ true);
                 self.input_queue.recovered_queue = false;
             }
         }
         self.input_queue.pending_steers.is_empty() && self.has_queued_follow_up_messages()
     }
 
+    fn can_steer_queue(&self) -> bool {
+        self.turn_lifecycle.is_running_or_admitted()
+            && !self.input_queue.recovered_queue
+            && !self.input_queue.recovered_answers
+            && !self.review.is_review_mode
+            && self.pending_image_submission.is_none()
+            && self.input_queue.rejected_steers_queue.is_empty()
+            && !self.input_queue.submit_pending_steers_after_interrupt
+            && self
+                .input_queue
+                .queued_user_messages
+                .front()
+                .is_some_and(can_combine)
+    }
+
     /// Merge waiting messages up to the first queued command. Preserve large pastes.
-    fn combine_waiting_messages(&mut self) {
+    pub(in crate::chatwidget) fn combine_waiting_messages(&mut self, include_pending: bool) {
         let has_answers = self
             .input_queue
             .pending_steers
             .iter()
             .any(|steer| steer.source == UserMessageSource::QuestionAnswer);
-        if has_answers || !self.input_queue.rejected_steers_queue.is_empty() {
+        if (include_pending && has_answers) || !self.input_queue.rejected_steers_queue.is_empty() {
             return;
         }
         let queue = &mut self.input_queue;
@@ -402,9 +439,14 @@ impl ChatWidget {
             .iter()
             .take_while(|message| can_combine(message))
             .count();
+        let pending_count = if include_pending {
+            queue.pending_steers.len()
+        } else {
+            0
+        };
         let mut messages: Vec<_> = queue
             .pending_steers
-            .drain(..)
+            .drain(..pending_count)
             .map(|steer| (steer.user_message, steer.history_record))
             .collect();
         let mut pending_pastes = Vec::new();

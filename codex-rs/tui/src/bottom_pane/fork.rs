@@ -140,11 +140,18 @@ impl BottomPane {
             .set(empty);
     }
 
-    pub(crate) fn set_queue_hints(&mut self, take_back: bool, send_now: bool, edit_last: bool) {
+    pub(crate) fn set_queue_hints(
+        &mut self,
+        take_back: bool,
+        send_now: bool,
+        edit_last: bool,
+        steer: bool,
+    ) {
         self.pending_input_preview.queue_hints.actions = QueueActions {
             take_back,
             send_now,
             edit_last,
+            steer,
         };
     }
 

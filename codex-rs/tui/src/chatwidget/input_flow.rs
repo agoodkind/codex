@@ -350,6 +350,11 @@ impl ChatWidget {
 
     /// Submit one follow-up or transfer it to the retiring server's queue.
     pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
+        self.dispatch_queued_input(/*steer*/ false)
+    }
+
+    // [ag] Explicit steering shares the queue's delivery checks and attachment handling.
+    pub(super) fn dispatch_queued_input(&mut self, steer: bool) -> bool {
         self.input_queue.wait_for_picker &=
             self.has_active_modal() || self.input_queue.resume_handoff.strong_count() > 0;
         if !codex_input_dispatch::waiting::can_drain(
@@ -378,7 +383,10 @@ impl ChatWidget {
             return false;
         }
         let mut submitted_follow_up = false;
-        while codex_input_dispatch::can_dispatch(self) {
+        if steer {
+            self.combine_waiting_messages(/*include_pending*/ false);
+        }
+        while steer || codex_input_dispatch::can_dispatch(self) {
             let Some((mut queued_message, history_record)) = self.pop_next_queued_user_message()
             else {
                 break;
@@ -412,6 +420,7 @@ impl ChatWidget {
             }
             let retry = fork::prepare_retry(&mut queued_message);
             queued_message.source = match queued_message.source {
+                _ if steer => UserMessageSource::DirectEnter,
                 UserMessageSource::DirectEnter => UserMessageSource::Prompt,
                 source => source,
             };

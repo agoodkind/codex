@@ -326,7 +326,9 @@ impl ChatWidget {
         } = user_message;
 
         let render_in_history = route == codex_input_dispatch::submission::Route::Direct
-            && !self.turn_lifecycle.agent_turn_running;
+            && !self.turn_lifecycle.agent_turn_running
+            // [ag] A resumed turn can accept steering before replay starts.
+            && !(source == UserMessageSource::DirectEnter && self.turn_lifecycle.admitted_turn_id.is_some());
         let mut items: Vec<UserInput> = Vec::new();
 
         // Special-case: "!cmd" executes a local shell command instead of sending to the model.
