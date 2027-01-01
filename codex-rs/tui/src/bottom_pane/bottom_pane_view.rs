@@ -28,6 +28,10 @@ pub(crate) enum ViewPresentation {
 
 /// Trait implemented by every view that can be shown in the bottom pane.
 pub(crate) trait BottomPaneView: Renderable {
+    fn is_question_panel(&self) -> bool {
+        false
+    }
+
     /// Main screens declare their normal opener here. Both hosts then record
     /// visits and route Back/Forward. Transient prompts and pickers stay local.
     fn main_screen(&self) -> Option<crate::app::MainScreen> {

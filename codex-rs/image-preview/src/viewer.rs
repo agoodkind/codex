@@ -21,13 +21,15 @@ pub enum Effect {
     Ignored,
     Consumed,
     Redraw,
+    CollapseRow(ratatui::layout::Rect),
     Open(Attachment),
-    Remove(Attachment, MouseEvent),
+    Remove(Attachment, Option<MouseEvent>),
 }
 
 #[derive(Default)]
 pub struct Viewer {
-    selection: Option<Hit>,
+    expanded: Vec<Hit>,
+    escape_target: Option<Hit>,
     pressed: Option<Hit>,
     pub fullscreen: Option<Fullscreen>,
 }
@@ -51,26 +53,74 @@ impl Fullscreen {
 }
 
 impl Viewer {
-    pub fn selected_image(&self) -> Option<(Owner, Attachment)> {
-        let hit = self.selection.as_ref()?;
-        Some((hit.owner?, hit.attachment.clone()))
+    pub fn expanded_images(&self) -> impl Iterator<Item = (Owner, Attachment)> + '_ {
+        self.expanded
+            .iter()
+            .filter_map(|hit| Some((hit.owner?, hit.attachment.clone())))
     }
 
-    pub fn selected_draft(&self) -> Option<&Attachment> {
-        self.selection
-            .as_ref()
+    pub fn expanded_drafts(&self) -> impl Iterator<Item = &Attachment> {
+        self.expanded
+            .iter()
             .filter(|hit| hit.owner.is_none())
             .map(|hit| &hit.attachment)
     }
 
-    pub fn removed(&mut self, source: &Attachment) {
+    pub fn is_expanded(&self, hit: &Hit) -> bool {
+        self.expanded.iter().any(|other| other.same_image(hit))
+    }
+
+    pub fn collapse(&mut self, hit: &Hit) -> bool {
+        let length = self.expanded.len();
+        self.expanded.retain(|other| !other.same_image(hit));
+        length != self.expanded.len()
+    }
+
+    pub fn activate(&mut self, hit: Hit, mouse: Option<MouseEvent>) -> Effect {
+        match hit.action {
+            Action::Toggle => {
+                if !self.collapse(&hit) {
+                    self.expanded.push(hit);
+                }
+                Effect::Redraw
+            }
+            Action::Fullscreen => {
+                self.escape_target = Some(hit.clone());
+                self.fullscreen = Some(Fullscreen {
+                    source: hit.attachment,
+                    lightbox: None,
+                    pressed: None,
+                });
+                Effect::Redraw
+            }
+            Action::External => Effect::Open(hit.attachment.viewer_source()),
+            Action::Remove => Effect::Remove(hit.attachment, mouse),
+            Action::CollapseRow => Effect::CollapseRow(hit.area),
+        }
+    }
+
+    pub fn retain_drafts(&mut self, images: &[crate::LocalImageAttachment]) {
+        self.expanded.retain(|hit| {
+            !matches!(&hit.attachment, Attachment::Draft(image) if !images.contains(image.as_ref()))
+        });
+    }
+
+    pub fn removed(
+        &mut self,
+        source: &Attachment,
+        remaining: impl Iterator<Item = (crate::LocalImageAttachment, crate::LocalImageAttachment)>,
+    ) {
         self.fullscreen = None;
-        if self
-            .selection
-            .as_ref()
-            .is_some_and(|hit| hit.attachment == *source)
-        {
-            self.selection = None;
+        self.expanded.retain(|hit| hit.attachment != *source);
+        self.escape_target = None;
+        for (old, new) in remaining {
+            if let Some(hit) = self
+                .expanded
+                .iter_mut()
+                .find(|hit| matches!(&hit.attachment, Attachment::Draft(image) if **image == old))
+            {
+                hit.attachment = Attachment::Draft(std::sync::Arc::new(new));
+            }
         }
     }
 
@@ -81,9 +131,17 @@ impl Viewer {
         if let Event::Key(key) = &event
             && key.kind == KeyEventKind::Press
             && key.code == KeyCode::Esc
-            && self.selection.take().is_some()
         {
-            return Effect::Redraw;
+            if let Some(target) = self.escape_target.take() {
+                return if self.collapse(&target) {
+                    Effect::Redraw
+                } else {
+                    Effect::Consumed
+                };
+            }
+            if self.expanded.pop().is_some() {
+                return Effect::Redraw;
+            }
         }
         let Event::Mouse(mouse) = event else {
             return Effect::Ignored;
@@ -109,25 +167,7 @@ impl Viewer {
                 }) else {
                     return Effect::Consumed;
                 };
-                match hit.action {
-                    Action::Toggle => {
-                        let selected = self.selection.as_ref().is_some_and(|old| {
-                            old.owner == hit.owner && old.attachment == hit.attachment
-                        });
-                        self.selection = (!selected).then_some(hit);
-                        Effect::Redraw
-                    }
-                    Action::Fullscreen => {
-                        self.fullscreen = Some(Fullscreen {
-                            source: hit.attachment,
-                            lightbox: None,
-                            pressed: None,
-                        });
-                        Effect::Redraw
-                    }
-                    Action::External => Effect::Open(hit.attachment.viewer_source()),
-                    Action::Remove => Effect::Remove(hit.attachment, mouse),
-                }
+                self.activate(hit, Some(mouse))
             }
             _ => Effect::Ignored,
         }
@@ -158,12 +198,14 @@ impl Viewer {
                         if view.pressed.take() == Some(action) {
                             match action {
                                 Action::Remove => {
-                                    return Effect::Remove(view.source.clone(), mouse);
+                                    return Effect::Remove(view.source.clone(), Some(mouse));
                                 }
                                 Action::External => {
                                     return Effect::Open(view.source.clone().viewer_source());
                                 }
-                                Action::Toggle | Action::Fullscreen => self.fullscreen = None,
+                                Action::Toggle | Action::Fullscreen | Action::CollapseRow => {
+                                    self.fullscreen = None
+                                }
                             }
                         }
                     }

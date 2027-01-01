@@ -15,7 +15,22 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    pub(crate) fn matches(&self, image: &Arc<TranscriptImage>, corners: Corners) -> bool {
+        self.source.ptr_eq(&Arc::downgrade(image)) && self.corners == Some(corners)
+    }
+
+    #[cfg(test)]
     pub(crate) fn show(&mut self, frame: &mut Frame<'_>, index: usize, corners: Corners) {
+        self.show_with_focus(frame, index, corners, false);
+    }
+
+    pub(crate) fn show_with_focus(
+        &mut self,
+        frame: &mut Frame<'_>,
+        index: usize,
+        corners: Corners,
+        focused: bool,
+    ) {
         let original = frame.image_placements.remove(index);
         let image = &original.image;
         let area = Rect::new(0, 0, image.columns, image.rows);
@@ -48,19 +63,25 @@ impl Overlay {
                     button.x,
                     button.y,
                     label,
-                    crate::style::footer_hint_label_style(),
+                    crate::style::footer_hint_label_style().add_modifier(if focused {
+                        ratatui::style::Modifier::REVERSED
+                    } else {
+                        ratatui::style::Modifier::empty()
+                    }),
                 );
             }
         }
+        let mut pieces = Vec::new();
         for strip in &self.strips {
             let clip = strip.area.intersection(visible);
             if !clip.is_empty() {
                 let mut placement = strip.registration();
                 placement.area = translate(clip);
                 placement.first_row += usize::from(clip.y - strip.area.y);
-                frame.image_placements.push(placement);
+                pieces.push(placement);
             }
         }
+        frame.image_placements.splice(index..index, pieces);
     }
 
     // Kitty placeholders and Sixel pixels can cover text. Only crop the two

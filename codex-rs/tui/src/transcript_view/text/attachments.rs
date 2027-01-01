@@ -29,14 +29,14 @@ use std::sync::Arc;
 pub(in crate::transcript_view) struct Settings {
     pub(in crate::transcript_view) rows: u16,
     pub(in crate::transcript_view) viewport: u16,
-    pub(in crate::transcript_view) expanded: Option<(Owner, Attachment)>,
-    reveal: bool,
-    restore: Option<(Position, Position)>,
+    pub(in crate::transcript_view) expanded: Vec<(Owner, Attachment)>,
+    reveal: Option<Owner>,
+    restore: Option<(Owner, Position, Position)>,
 }
 
 pub(in crate::transcript_view) struct Strip {
-    start: usize,
     requests: Vec<Request>,
+    tiles: Vec<Rect>,
     // Adding a separator above the prompt leaves this distance unchanged.
     from_bottom: usize,
     height: usize,
@@ -91,18 +91,26 @@ impl UserHistoryCell {
 }
 
 impl TranscriptView {
-    pub(crate) fn configure_previews(&mut self, rows: u16, expanded: Option<(Owner, Attachment)>) {
+    pub(crate) fn configure_previews(&mut self, rows: u16, expanded: Vec<(Owner, Attachment)>) {
         let settings = &mut self.cache.images.previews;
         if settings.rows == rows && settings.expanded == expanded {
             return;
         }
-        if let Some((original, adjusted)) = settings.restore.take()
-            && self.position == adjusted
+        if let Some((owner, original, adjusted)) = settings.restore
+            && !expanded
+                .iter()
+                .any(|(expanded_owner, _)| *expanded_owner == owner)
         {
-            self.position = original;
+            settings.restore = None;
+            if self.position == adjusted {
+                self.position = original;
+            }
         }
         settings.rows = rows;
-        settings.reveal = expanded.is_some();
+        settings.reveal = expanded
+            .iter()
+            .find(|entry| !settings.expanded.contains(entry))
+            .map(|(owner, _)| *owner);
         settings.expanded = expanded;
         self.cache.refresh_previews();
     }
@@ -112,13 +120,12 @@ impl TranscriptView {
         &mut self,
         cells: &[Arc<dyn HistoryCell>],
     ) {
-        if !self.cache.images.previews.reveal || self.area.is_empty() {
+        if self.area.is_empty() {
             return;
         }
-        let Some((owner, _)) = &self.cache.images.previews.expanded else {
+        let Some(owner) = self.cache.images.previews.reveal else {
             return;
         };
-        let owner = *owner;
         let key = owner.cell.map_or(EntryKey::Live, EntryKey::Cell);
         let Some(index) = self
             .visible
@@ -135,7 +142,13 @@ impl TranscriptView {
             return;
         };
         let (start, height) = if let Some(strip) = &layout.attachments {
-            (layout.text_row_count() - strip.from_bottom, strip.height)
+            let Some(tile) = strip.tiles.get(owner.slot) else {
+                return;
+            };
+            (
+                layout.text_row_count() - strip.from_bottom + usize::from(tile.y),
+                usize::from(tile.height),
+            )
         } else {
             // Wait for the expanded raster before scrolling to its last row.
             let Some((start, height)) =
@@ -148,7 +161,7 @@ impl TranscriptView {
             };
             (start, height)
         };
-        self.cache.images.previews.reveal = false;
+        self.cache.images.previews.reveal = None;
         let last = start + height.saturating_sub(1);
         let origin = self.start(cells);
         // Leave room for the pinned prompt header.
@@ -164,7 +177,7 @@ impl TranscriptView {
         if let Some(layout) = self.layout(cells, target.0) {
             let original = self.position;
             self.read_from_row(cells, target.0, target.1, &layout);
-            self.cache.images.previews.restore = Some((original, self.position));
+            self.cache.images.previews.restore = Some((owner, original, self.position));
         }
     }
 
@@ -211,6 +224,24 @@ impl TranscriptView {
                         });
                     }
                 }
+                let blank = Rect::new(
+                    area.right(),
+                    0,
+                    self.area.width.saturating_sub(area.right()),
+                    area.height,
+                );
+                if tile.layout.expanded
+                    && !blank.is_empty()
+                    && let Some(area) = clip(start, blank)
+                {
+                    hits.push(Hit {
+                        area,
+                        hover,
+                        attachment,
+                        owner: Some(tile.owner),
+                        action: Action::CollapseRow,
+                    });
+                }
             }
             let Some(strip) = &first.layout.attachments else {
                 continue;
@@ -230,7 +261,7 @@ impl TranscriptView {
                                 EntryKey::Cell(id) => Some(id),
                                 EntryKey::Live => None,
                             },
-                            slot: target.slot + strip.start,
+                            slot: target.slot,
                         }),
                         action: target.action,
                     });
@@ -250,13 +281,19 @@ impl TextLayout {
         &self,
         rows: Range<usize>,
     ) -> impl Iterator<Item = &Request> {
-        self.attachments
-            .iter()
-            .filter(move |strip| {
-                let start = self.rows.len() - strip.from_bottom;
-                start < rows.end && rows.start < start + strip.height.max(1)
-            })
-            .flat_map(|strip| &strip.requests)
+        self.attachments.iter().flat_map(move |strip| {
+            let start = self.rows.len() - strip.from_bottom;
+            let rows = rows.clone();
+            strip
+                .requests
+                .iter()
+                .zip(&strip.tiles)
+                .filter_map(move |(request, tile)| {
+                    let top = start + usize::from(tile.y);
+                    let bottom = top + usize::from(tile.height);
+                    (top < rows.end && rows.start < bottom).then_some(request)
+                })
+        })
     }
 
     pub(in crate::transcript_view) fn attach_user_images(
@@ -274,98 +311,111 @@ impl TextLayout {
         if attachments.is_empty() || self.rows.is_empty() {
             return;
         }
-        let settings = &cache.previews;
-        let expanded = settings.expanded.as_ref().and_then(|(owner, selected)| {
-            let (_, source) = attachments.get(owner.slot)?;
-            (owner.cell == Some(Arc::as_ptr(cell).cast::<()>() as usize) && source == selected)
-                .then_some(owner.slot)
-        });
+        let preferred_rows = cache.previews.rows.max(3);
         let width = self.width.saturating_sub(3);
-        let layout = Layout::new(
-            width,
-            viewport / 2,
-            attachments.len(),
-            settings.rows.max(3),
-            expanded,
-        );
-        let area = Rect::new(2, 0, width, layout.height);
         let first = usize::from(!self.leading_blank_hidden && self.rows.len() > 1);
         let mut strip = Strip {
-            start: layout.start,
             requests: Vec::new(),
+            tiles: Vec::new(),
             from_bottom: self.rows.len() - first,
             height: 0,
             targets: Vec::new(),
         };
+        let mut rows = codex_image_preview::PreviewRows::new(width);
         let mut rendered = Vec::new();
-        let mut indent = area.x;
+        let mut tiles = Vec::new();
         let mut missing = Vec::new();
-        for (position, (index, _)) in attachments
-            .iter()
-            .enumerate()
-            .skip(layout.start)
-            .take(layout.visible)
-        {
-            let mut tile = layout.tile(area, position);
-            tile.x = indent;
+        let mut pending = false;
+        let cell_id = Arc::as_ptr(cell).cast::<()>() as usize;
+        for (slot, (index, source)) in attachments.iter().enumerate() {
+            let expanded = cache.previews.expanded.iter().any(|(owner, selected)| {
+                owner.cell == Some(cell_id) && owner.slot == slot && source == selected
+            });
+            let layout = Layout::new(
+                width,
+                viewport / 2,
+                1,
+                preferred_rows,
+                expanded.then_some(0),
+            );
             let request = Request {
                 tile: None,
                 reply: Some(Arc::downgrade(cell)),
                 source: Source::User {
                     index: *index,
-                    rows: tile.height,
+                    rows: layout.rows,
                 },
-                columns: tile.width,
+                columns: layout.columns,
                 kind: PreviewKind::Inline,
                 protocol,
                 cell_size,
             };
-            let slot = strip.requests.len();
-            if let Some(image) = cache.fitted(&request, tile.width) {
-                tile.width = image.columns;
-                tile.height = image.rows;
-                rendered.push((tile.x, image));
-                for (rect, action) in Corners::Preview.targets(tile) {
+            let image = cache.fitted(&request, layout.columns);
+            let failed = cache.failed_attachment(&request);
+            let (mut columns, height) = image
+                .as_ref()
+                .map_or((layout.columns, layout.rows), |image| {
+                    (image.columns, image.rows)
+                });
+            if failed && columns > 0 {
+                columns = columns.max((local_image_label_text(index + 1).len() as u16).min(width));
+            }
+            let mut tile = rows.place(columns, height);
+            tile.x += 2;
+            if let Some(image) = image {
+                for (area, action) in Corners::Preview.targets(tile) {
                     strip.targets.push(Target {
                         slot,
                         tile,
-                        area: rect,
+                        area,
                         action,
                     });
                 }
-            } else if cache.failed_attachment(&request) {
-                let label = local_image_label_text(*index + 1);
-                missing.push(layout.missing_label(area, &mut tile, slot, &label));
+                rendered.push((tile, image));
+            } else if failed && columns > 0 {
+                let mut label = local_image_label_text(index + 1);
+                if label.len() > usize::from(columns) {
+                    label = label.replace("Image ", "");
+                }
+                label.truncate(usize::from(columns));
+                missing.push((tile, label));
             }
+            pending |= !failed && layout.visible != 0;
+            tiles.push((
+                Rect {
+                    x: tile.x - 2,
+                    ..tile
+                },
+                layout.expanded,
+            ));
             strip.requests.push(request);
-            indent = tile.right().saturating_add(1);
+            strip.tiles.push(tile);
         }
-        let rows = rendered
-            .iter()
-            .map(|(_, image)| image.rows)
-            .max()
-            .unwrap_or(layout.rows);
-        let mut lines = vec![String::new(); usize::from((rows + 1).min(layout.height))];
-        for (x, image) in rendered {
-            self.embedded_images
-                .push((strip.from_bottom + lines.len(), x, image));
+        for (slot, mut area) in codex_image_preview::collapse_targets(&tiles, width) {
+            area.x += 2;
+            let mut tile = tiles[slot].0;
+            tile.x += 2;
+            strip.targets.push(Target {
+                slot,
+                tile,
+                area,
+                action: Action::CollapseRow,
+            });
         }
-        if !strip.targets.is_empty() {
-            let row = &mut lines[usize::from(rows / 2)];
-            for (column, label) in missing {
-                row.push_str(&" ".repeat(usize::from(column).saturating_sub(row.len())));
-                row.push_str(&label);
-            }
+        let mut lines = vec![String::new(); usize::from(rows.height().saturating_add(1))];
+        for (tile, image) in rendered {
+            self.embedded_images.push((
+                strip.from_bottom + lines.len() - usize::from(tile.y),
+                tile.x,
+                image,
+            ));
         }
-        if layout.hidden > 0
-            && !layout.expanded
-            && let Some(line) = lines.first_mut()
-        {
-            *line = format!("{}+{}", " ".repeat(usize::from(indent)), layout.hidden);
+        for (tile, label) in missing {
+            let line = &mut lines[usize::from(tile.y + tile.height / 2)];
+            line.push_str(&" ".repeat(usize::from(tile.x).saturating_sub(line.len())));
+            line.push_str(&label);
         }
-        // Reserve the expanded rows during decoding to anchor the clicked prompt.
-        if layout.expanded || !strip.targets.is_empty() || lines.iter().any(|line| !line.is_empty())
-        {
+        if rows.height() > 0 && pending {
             let style = self.rows[first].line.line.style;
             let offset = self.rows[first].source.start;
             strip.height = lines.len();

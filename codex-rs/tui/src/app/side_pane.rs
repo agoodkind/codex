@@ -550,7 +550,7 @@ impl SidePaneLayout {
         let view = &mut peer.transcript_view;
         view.configure_previews(
             settings.tui.image_preview_size.rows(),
-            widget.fork.previews.selected_image(),
+            widget.fork.previews.expanded_images(),
         );
         // Keep the live composer's bottom hint row blank on the inactive side.
         let hint_rows = 1;

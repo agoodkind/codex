@@ -1143,6 +1143,10 @@ impl RequestUserInputOverlay {
 }
 
 impl BottomPaneView for RequestUserInputOverlay {
+    fn is_question_panel(&self) -> bool {
+        true
+    }
+
     fn can_replay_after_restart(&self) -> bool {
         codex_restart_policy::can_replay_form(
             self.done,

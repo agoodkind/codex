@@ -41,7 +41,12 @@ fn image_hits(view: &TranscriptView) -> Vec<Hit> {
         .collect();
     let placements = view.image_placements();
     assert_eq!(placements.len(), images.len());
-    assert_eq!(hits.len(), 3 * images.len());
+    assert_eq!(
+        hits.iter()
+            .filter(|hit| hit.action != Action::CollapseRow)
+            .count(),
+        3 * images.len()
+    );
     for image in &images {
         assert!(
             placements
@@ -73,12 +78,12 @@ async fn ag_sent_images_follow_prompt_order_and_resize_without_changing_text() {
         vec![path.clone()],
         vec![Arc::clone(&PNG)],
     ))];
-    let area = Rect::new(8, 2, 64, 30);
+    let area = Rect::new(8, 2, 64, 60);
     let mut view = TranscriptView {
         image_protocol: Some(ImageProtocol::Kitty),
         ..Default::default()
     };
-    view.configure_previews(9, None);
+    view.configure_previews(9, Vec::new());
     view.render(area, &mut Buffer::empty(area), &cells);
     let original = view.layout(&cells, 0).unwrap();
     assert!(view.preview_hits().is_empty());
@@ -103,20 +108,14 @@ async fn ag_sent_images_follow_prompt_order_and_resize_without_changing_text() {
     assert_eq!(image_hits(&view)[0].area.height, 9);
     view.configure_previews(
         9,
-        Some((hits[1].owner.unwrap(), hits[1].attachment.clone())),
+        vec![(hits[1].owner.unwrap(), hits[1].attachment.clone())],
     );
     view.render(area, &mut Buffer::empty(area), &cells);
     draw_next(&mut view, area, &cells, true).await;
-    assert_eq!(view.image_placements().len(), 1);
-    let controls = view.preview_hits();
     let wide = image_hits(&view);
-    assert_eq!(wide.len(), 1);
-    assert!(
-        controls
-            .iter()
-            .all(|hit| hit.attachment == hits[1].attachment)
-    );
-    assert!(wide[0].area.height > hits[1].area.height);
+    assert_eq!(wide.len(), 2);
+    assert_eq!(wide[0].area.height, hits[0].area.height);
+    assert!(wide[1].area.height > hits[1].area.height);
     assert_eq!(view.layout(&cells, 0).unwrap().text(), original.text());
 }
 
@@ -147,7 +146,7 @@ async fn ag_sent_images_expand_only_the_clicked_prompt() {
     let clicked = &hits[1];
     view.configure_previews(
         3,
-        Some((clicked.owner.unwrap(), clicked.attachment.clone())),
+        vec![(clicked.owner.unwrap(), clicked.attachment.clone())],
     );
     view.render(area, &mut Buffer::empty(area), &cells);
     draw_next(&mut view, area, &cells, false).await;
@@ -161,7 +160,7 @@ async fn ag_sent_images_expand_only_the_clicked_prompt() {
         .unwrap();
     assert_eq!(external.hover, expanded.area);
     assert!(external.area.bottom() <= area.bottom());
-    view.configure_previews(3, None);
+    view.configure_previews(3, Vec::new());
     view.render(area, &mut Buffer::empty(area), &cells);
     assert_eq!(image_hits(&view)[0].area, hits[0].area);
     assert_eq!(image_hits(&view)[1].area, clicked.area);
@@ -183,7 +182,7 @@ async fn ag_reply_previews_expand_only_the_clicked_occurrence_after_resume() {
         image_protocol: Some(ImageProtocol::Kitty),
         ..Default::default()
     };
-    view.configure_previews(6, None);
+    view.configure_previews(6, Vec::new());
     let cells = [replay()];
     view.render(area, &mut Buffer::empty(area), &cells);
     let original = view.layout(&cells, 0).unwrap();
@@ -195,7 +194,7 @@ async fn ag_reply_previews_expand_only_the_clicked_occurrence_after_resume() {
     let clicked = &thumbnails[1];
     view.configure_previews(
         6,
-        Some((clicked.owner.unwrap(), clicked.attachment.clone())),
+        vec![(clicked.owner.unwrap(), clicked.attachment.clone())],
     );
     view.render(area, &mut Buffer::empty(area), &cells);
     draw_next(&mut view, area, &cells, true).await;
@@ -255,4 +254,64 @@ async fn ag_sent_images_skip_remote_files_and_unreadable_data() {
             1
         );
     }
+}
+
+#[tokio::test]
+async fn ag_sent_attachments_wrap_without_collapsing_other_images() {
+    let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(new_user_prompt(
+        "Two images".into(),
+        Vec::new(),
+        Vec::new(),
+        vec![Arc::clone(&PNG), Arc::clone(&PNG)],
+    ))];
+    let wide = Rect::new(0, 0, 100, 65);
+    let narrow = Rect::new(0, 0, 30, 65);
+    let mut view = TranscriptView {
+        image_protocol: Some(ImageProtocol::Kitty),
+        ..Default::default()
+    };
+    view.configure_previews(3, Vec::new());
+    view.render(wide, &mut Buffer::empty(wide), &cells);
+    for _ in 0..2 {
+        draw_next(&mut view, wide, &cells, false).await;
+    }
+    let original = image_hits(&view);
+    assert_eq!(original.len(), 2);
+    assert_eq!(original[0].area.y, original[1].area.y);
+    let expanded: Vec<_> = original
+        .iter()
+        .map(|hit| (hit.owner.unwrap(), hit.attachment.clone()))
+        .collect();
+    view.configure_previews(3, expanded.clone());
+    view.render(wide, &mut Buffer::empty(wide), &cells);
+    for _ in 0..2 {
+        draw_next(&mut view, wide, &cells, false).await;
+    }
+    let both = image_hits(&view);
+    assert_eq!(both.len(), 2);
+    assert!(
+        both.iter()
+            .all(|hit| hit.area.height > original[0].area.height)
+    );
+    assert_eq!(both[0].area.y, both[1].area.y);
+    let blank = view
+        .preview_hits()
+        .into_iter()
+        .filter(|hit| hit.action == Action::CollapseRow)
+        .collect::<Vec<_>>();
+    assert_eq!(blank.len(), 2);
+    assert_eq!(blank[0].area, blank[1].area);
+    view.configure_previews(3, vec![expanded[1].clone()]);
+    view.render(wide, &mut Buffer::empty(wide), &cells);
+    let mixed = image_hits(&view);
+    assert_eq!(mixed[0].area.height, original[0].area.height);
+    assert_eq!(mixed[1].area.height, both[1].area.height);
+    view.configure_previews(3, expanded);
+    view.render(narrow, &mut Buffer::empty(narrow), &cells);
+    for _ in 0..2 {
+        draw_next(&mut view, narrow, &cells, false).await;
+    }
+    let wrapped = image_hits(&view);
+    assert_eq!(wrapped.len(), 2);
+    assert!(wrapped[0].area.bottom() < wrapped[1].area.y);
 }

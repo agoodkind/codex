@@ -45,11 +45,10 @@ type Tile = Option<Arc<TranscriptImage>>;
 pub(crate) struct ComposerImages {
     style: TileStyle,
     pub(crate) draft: super::attachments::Draft,
-    extent: std::cell::Cell<(u16, u16)>,
     available: std::cell::Cell<u16>,
     frames: FrameRequester,
     loading: RefCell<ImageLoader<(ImageFile, TileStyle, Tile)>>,
-    cache: RefCell<HashMap<ImageFile, Tile>>,
+    cache: RefCell<HashMap<(ImageFile, (u16, u16)), Tile>>,
     pub(crate) placements: RefCell<Vec<ImagePlacement>>,
 }
 
@@ -79,9 +78,8 @@ impl ComposerImages {
             style,
             frames: frames.clone(),
             draft: Default::default(),
-            extent: Default::default(),
             available: Default::default(),
-            loading: previous.map(|old| old.loading).unwrap_or_default(),
+            loading: RefCell::default(),
             cache: RefCell::default(),
             placements: RefCell::default(),
         })
@@ -94,16 +92,25 @@ impl ComposerImages {
         available: u16,
         images: &[LocalImageAttachment],
     ) -> u16 {
-        let layout = self.draft.layout(width, available, images.iter());
         self.available.set(available);
-        if self.extent.get() == (layout.columns, layout.rows) && !self.loading.borrow().is_loading()
-        {
-            let cache = self.cache.borrow();
-            if let Some(rows) = cache.values().flatten().map(|image| image.rows).max() {
-                return layout.height.min(rows + 1);
+        let mut rows = codex_image_preview::PreviewRows::new(width);
+        let cache = self.cache.borrow();
+        for attachment in images {
+            let layout = self.draft.layout(width, available, attachment);
+            if layout.visible == 0 {
+                continue;
             }
+            let extent = (layout.columns, layout.rows);
+            let tile = ImageFile::at(&attachment.path)
+                .and_then(|file| cache.get(&(file, extent)).and_then(Option::as_deref));
+            let (columns, height) = tile.map_or(extent, |image| (image.columns, image.rows));
+            rows.place(columns, height);
         }
-        layout.height
+        if rows.height() == 0 {
+            return 0;
+        }
+        let hint = u16::from(self.draft.focus.is_some());
+        rows.height().saturating_add(1 + hint).min(available)
     }
 
     pub(crate) fn render(
@@ -113,15 +120,16 @@ impl ComposerImages {
         attachments: &[LocalImageAttachment],
         textarea: &TextArea,
     ) {
+        let draft = &self.draft;
         let mut cache = self.cache.borrow_mut();
-        let mut hits = self.draft.hits.borrow_mut();
-        hits.clear();
-        let mut loading = self.loading.borrow_mut();
-
+        let mut hits = draft.hits.borrow_mut();
+        let mut tiles = draft.tiles.borrow_mut();
         let mut placements = self.placements.borrow_mut();
+        let mut loading = self.loading.borrow_mut();
+        hits.clear();
+        tiles.clear();
         placements.clear();
-        let style = crate::style::secondary_text_style();
-        let mut x = area.x;
+        draft.viewport.set(Rect::default());
         if area.is_empty() {
             return;
         }
@@ -138,46 +146,46 @@ impl ComposerImages {
                     .unwrap_or(usize::MAX)
             });
         }
-        let layout = self
-            .draft
-            .layout(area.width, self.available.get(), ordered.iter().copied());
-        let corners = if self.draft.interactive {
-            Corners::Draft
-        } else {
-            Corners::Hidden
-        };
-        let extent = (layout.columns, layout.rows);
-        let current = TileStyle {
-            extent,
-            ..self.style
-        };
-        let mut previous = std::mem::take(&mut *cache);
-        if self.extent.replace(extent) != extent {
-            previous.clear();
+        if let Some((file, style, tile)) = loading.poll() {
+            cache.insert((file, style.extent), tile);
+            self.frames.schedule_frame();
         }
-        if let Some((file, loaded, tile)) = loading.poll()
-            && loaded == current
-        {
-            previous.insert(file, tile);
-        }
-        let mut missing = Vec::new();
-        for (slot, attachment) in ordered
-            .into_iter()
-            .skip(layout.start)
-            .take(layout.visible)
-            .enumerate()
-        {
+        let mut rows = codex_image_preview::PreviewRows::new(area.width);
+        let mut valid_keys = std::collections::HashSet::new();
+        let alternate_extent = |expanded: bool| {
+            let layout = codex_image_preview::Layout::new(
+                area.width,
+                self.available.get(),
+                1,
+                draft.preferred.max(3),
+                expanded.then_some(0),
+            );
+            (layout.columns, layout.rows)
+        };
+        let thumbnail_extent = alternate_extent(false);
+        let expanded_extent = alternate_extent(true);
+        let mut rendered = Vec::new();
+        let mut row_tiles = Vec::new();
+        for attachment in ordered {
+            let layout = draft.layout(area.width, self.available.get(), attachment);
+            if layout.visible == 0 {
+                continue;
+            }
+            let extent = (layout.columns, layout.rows);
+            let style = TileStyle {
+                extent,
+                ..self.style
+            };
             let file = ImageFile::at(&attachment.path);
             let mut failed = file.is_none();
             let image = file.and_then(|file| {
-                if let Some(tile) = previous.remove(&file) {
-                    cache.insert(file.clone(), tile);
-                }
-                if let Some(tile) = cache.get(&file) {
+                let key = (file.clone(), extent);
+                valid_keys.insert((file.clone(), thumbnail_extent));
+                valid_keys.insert((file.clone(), expanded_extent));
+                if let Some(tile) = cache.get(&key) {
                     failed = tile.is_none();
                     return tile.clone();
                 }
-                let style = current;
                 loading.start(&self.frames, async { true }, move || {
                     let tile = file
                         .read_attachment()
@@ -186,65 +194,132 @@ impl ComposerImages {
                 });
                 None
             });
-            let mut tile = Rect::new(x, area.y, layout.columns, layout.rows);
+            let (columns, height) = image
+                .as_ref()
+                .map_or(extent, |image| (image.columns, image.rows));
+            let tile = rows.place(columns, height);
+            let attachment = Attachment::Draft(Arc::new(attachment.clone()));
+            tiles.push(Hit {
+                hover: tile,
+                area: tile,
+                owner: None,
+                attachment,
+                action: Action::Toggle,
+            });
+            row_tiles.push((tile, layout.expanded));
+            rendered.push((image, failed));
+        }
+        cache.retain(|key, _| valid_keys.contains(key));
+        let hint = u16::from(draft.focus.is_some() && area.height > 2);
+        let viewport = Rect {
+            height: area.height.saturating_sub(1 + hint),
+            ..area
+        };
+        draft.viewport.set(viewport);
+        draft.content_height.set(rows.height());
+        let offset = if draft.reveal_focus {
+            tiles
+                .iter()
+                .find(|hit| draft.focus.as_ref() == Some(&hit.attachment))
+                .map_or(draft.scroll.get(), |hit| {
+                    draft
+                        .scroll
+                        .get()
+                        .min(hit.area.y)
+                        .max(hit.area.bottom().saturating_sub(viewport.height))
+                })
+        } else {
+            draft.scroll.get()
+        };
+        draft.scroll_to(offset);
+        let scroll = draft.scroll.get();
+        let visible = Rect::new(0, scroll, viewport.width, viewport.height);
+        let clip = |rect: Rect| {
+            let rect = rect.intersection(visible);
+            (!rect.is_empty()).then(|| {
+                Rect::new(
+                    viewport.x + rect.x,
+                    viewport.y + rect.y - scroll,
+                    rect.width,
+                    rect.height,
+                )
+            })
+        };
+        let has_image = rendered.iter().any(|(image, _)| image.is_some());
+        for (hit, (image, failed)) in tiles.iter().zip(rendered) {
+            let Some(area) = clip(hit.area) else {
+                continue;
+            };
             if let Some(image) = image {
-                let source = Attachment::Draft(Arc::new(attachment.clone()));
-                tile.width = image.columns;
-                tile.height = image.rows;
-                if tile.bottom() > area.bottom() {
-                    self.frames.schedule_frame();
-                    return;
-                }
-                for (rect, action) in corners.targets(tile) {
-                    hits.push(Hit {
-                        hover: tile,
-                        owner: None,
-                        area: rect,
-                        attachment: source.clone(),
-                        action,
-                    });
+                let corners = if draft.interactive {
+                    Corners::Draft
+                } else {
+                    Corners::Hidden
+                };
+                for (rect, action) in corners.targets(hit.area) {
+                    if let Some(rect) = clip(rect) {
+                        hits.push(Hit {
+                            area: rect,
+                            hover: area,
+                            action,
+                            ..hit.clone()
+                        });
+                    }
                 }
                 placements.push(ImagePlacement {
                     image,
-                    area: tile,
-                    first_row: 0,
+                    area,
+                    first_row: usize::from(scroll.saturating_sub(hit.area.y)),
                     file: None,
                     terminal_id: None,
                 });
-            } else if failed {
-                let label = layout.missing_label(area, &mut tile, slot, &attachment.placeholder);
-                missing.push((label, tile, attachment));
-            }
-            x = tile.right().saturating_add(1);
-        }
-        if let Some(rows) = placements.iter().map(|image| image.area.height).max()
-            && rows + 1 != area.height
-            && !loading.is_loading()
-        {
-            self.frames.schedule_frame();
-        }
-        if !placements.is_empty() {
-            for ((column, label), tile, attachment) in missing {
-                if corners == Corners::Draft && tile.width > 0 {
-                    let button = Rect::new(tile.x, tile.y, 1, 1);
+            } else if failed
+                && has_image
+                && let Attachment::Draft(image) = &hit.attachment
+            {
+                let mut x = area.x;
+                if draft.interactive {
+                    let button = Rect::new(x, area.y, 1, 1);
                     hits.push(Hit {
-                        hover: tile,
-                        owner: None,
                         area: button,
+                        hover: area,
                         action: Action::Remove,
-                        attachment: Attachment::Draft(Arc::new(attachment.clone())),
+                        ..hit.clone()
                     });
+                    x += 1;
                 }
-                buf.set_string(
-                    column,
-                    area.y + area.height.min(layout.rows) / 2,
+                let room = usize::from(area.right() - x);
+                let short;
+                let label = if image.placeholder.len() > room {
+                    short = image.placeholder.replace("Image ", "");
+                    &short
+                } else {
+                    &image.placeholder
+                };
+                buf.set_stringn(
+                    x,
+                    area.y + area.height / 2,
                     label,
-                    style,
+                    room,
+                    crate::style::secondary_text_style(),
                 );
             }
         }
-        if layout.hidden > 0 {
-            buf.set_string(x, area.y, format!("+{}", layout.hidden), style);
+        if draft.interactive {
+            for (slot, rect) in codex_image_preview::collapse_targets(&row_tiles, area.width) {
+                if let Some(rect) = clip(rect) {
+                    let hit = &tiles[slot];
+                    hits.push(Hit {
+                        area: rect,
+                        hover: clip(hit.area).unwrap_or_default(),
+                        action: Action::CollapseRow,
+                        ..hit.clone()
+                    });
+                }
+            }
+        }
+        if hint != 0 {
+            buf.set_stringn(area.x, viewport.bottom(), "Arrows · Enter expand/open · E resize · F full screen · O open · R/Del remove · Esc", usize::from(area.width), crate::style::secondary_text_style());
         }
     }
 }

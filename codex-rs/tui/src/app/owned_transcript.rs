@@ -156,8 +156,10 @@ impl PreparedConversation {
         } else {
             chat_widget.park_approval_cursor(frame, bottom_area);
         }
-        if chat_widget.no_modal_or_popup_active() {
+        if chat_widget.no_modal_or_popup_active() || chat_widget.question_panel_visible() {
             frame.image_placements.extend(view.image_placements());
+        }
+        if chat_widget.no_modal_or_popup_active() {
             if let Some(previews) = &chat_widget.composer_images {
                 frame.image_placements.extend(previews.placements.take());
             }
@@ -901,7 +903,18 @@ impl App {
                     );
                 }
             }
+            let before_controls = frame.image_placements.len();
             self.paint_attachment_controls(frame, &frames, hover_mouse);
+            if self.chat_widget.fork.previews.fullscreen_active() {
+                painted.image_range = 0..frame.image_placements.len();
+            } else if frame.image_placements.len() >= before_controls {
+                painted.image_range.end += frame.image_placements.len() - before_controls;
+            } else {
+                painted.image_range.end = painted
+                    .image_range
+                    .end
+                    .saturating_sub(before_controls - frame.image_placements.len());
+            }
             self.paint_centered_dialog(frame);
             if virtual_pet
                 && let Some(pet) = self

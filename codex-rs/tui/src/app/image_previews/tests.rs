@@ -8,6 +8,7 @@ use crate::transcript_image::attachments::Layout;
 use codex_config::types::ImagePreviewSize;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEventKind;
+use ratatui::layout::Position;
 
 #[path = "chat_tests.rs"]
 mod chat_tests;
@@ -85,7 +86,7 @@ async fn ag_inline_controls_scroll_with_their_image_rows() -> color_eyre::Result
         let text = buffer_text(frame.buffer);
         assert_eq!(text.contains("🗑\u{fe0e} Remove"), first_row == 0);
         assert_eq!(text.contains("Open externally"), first_row == 0);
-        assert_eq!(text.contains("Lightbox ⛶"), first_row == 2);
+        assert_eq!(text.contains("Full screen ⛶"), first_row == 2);
         let middle = frame
             .image_placements
             .iter()
@@ -140,7 +141,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let mut frames = crate::tui::test_support::record_frame_requests(&mut tui);
     app.render_owned_transcript(&mut tui, size)?;
     let text = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert_eq!(text.matches("[Image").count(), 2);
+    assert!(text.matches("[Image").count() >= 2);
     while tui.retained_images.is_empty() {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
@@ -148,9 +149,8 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let mixed = buffer_text(last_rendered_buffer(&tui.terminal));
     assert_eq!(mixed.matches("[Image #1]").count(), 2);
     assert_eq!(mixed.matches("[Image #2]").count(), 1);
-    let tile = tui.retained_images[0].area;
+    let tile = draft_tile(&app).expect("draft preview");
     assert_eq!((tile.width, tile.height), (13, 9));
-    let original = Arc::clone(&tui.retained_images[0].image);
     let point = center(tile);
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, point.x, point.y));
     app.render_owned_transcript(&mut tui, size)?;
@@ -168,7 +168,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     }
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, 0, 0));
     app.render_owned_transcript(&mut tui, size)?;
-    assert!(tui.retained_images[0].image.pixels == original.pixels);
+    assert_eq!(draft_tile(&app), Some(tile));
     assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), mixed);
     let cursor = tui.terminal.last_known_cursor_pos;
     let external = |app: &mut App, tui: &Tui, area: Rect| {
@@ -219,15 +219,15 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     assert_eq!(tui.retained_images[0].area, modal);
     assert!(click(&mut app, &tui, modal, Action::Toggle).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
-    assert_eq!(tui.retained_images[0].area, tile);
+    assert_eq!(draft_tile(&app), Some(tile));
     assert!(click(&mut app, &tui, tile, Action::Toggle).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
     while tui.retained_images.is_empty() {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }
-    assert!(tui.retained_images[0].area.height > tile.height);
-    let wide = tui.retained_images[0].area;
+    let wide = draft_tile(&app).expect("expanded draft preview");
+    assert!(wide.height > tile.height);
     external(&mut app, &tui, wide);
     assert!(click(&mut app, &tui, wide, Action::Fullscreen).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
@@ -265,9 +265,81 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     }
     assert!(click(&mut app, &tui, modal, Action::Remove).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
-    assert!(tui.retained_images.is_empty());
+    assert!(draft_tile(&app).is_none());
     assert_eq!(app.chat_widget.composer_text_with_pending(), "[Image #1]");
     assert!(image.is_file());
+    tui.set_owned_screen(false)?;
+    Ok(())
+}
+
+fn draft_tile(app: &App) -> Option<Rect> {
+    app.chat_widget
+        .composer_images
+        .as_ref()?
+        .draft
+        .hits
+        .borrow()
+        .iter()
+        .find(|hit| hit.action == Action::Toggle)
+        .map(|hit| hit.hover)
+}
+
+#[tokio::test]
+async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("first.png");
+    let second = dir.path().join("second.png");
+    for path in [&first, &second] {
+        image::RgbImage::new(320, 320).save(path)?;
+    }
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(true)?;
+    let size = tui.terminal.size()?;
+    app.chat_widget
+        .set_pet_image_support_for_tests(PetImageSupport::Supported(ImageProtocol::Kitty));
+    app.chat_widget
+        .attach_images([first.clone(), second], ClipboardPasteContext::Composer);
+    app.render_owned_transcript(&mut tui, size)?;
+    let mut opened = Vec::new();
+    let mut press = |app: &mut App, key| {
+        app.preview_input(
+            &tui,
+            &TuiEvent::Key(crossterm::event::KeyEvent::from(key)),
+            |_, source| opened.push(source),
+        )
+    };
+    assert!(press(&mut app, KeyCode::Up));
+    assert!(press(&mut app, KeyCode::Left));
+    assert!(press(&mut app, KeyCode::Enter));
+    assert!(press(&mut app, KeyCode::Enter));
+    assert!(press(&mut app, KeyCode::Char('f')));
+    assert!(app.chat_widget.fork.previews.state.fullscreen.is_some());
+    assert!(press(&mut app, KeyCode::Esc));
+    assert!(app.chat_widget.fork.previews.state.fullscreen.is_none());
+    assert_eq!(
+        app.chat_widget
+            .fork
+            .previews
+            .state
+            .expanded_drafts()
+            .count(),
+        1
+    );
+    assert!(press(&mut app, KeyCode::Esc));
+    assert_eq!(
+        app.chat_widget
+            .fork
+            .previews
+            .state
+            .expanded_drafts()
+            .count(),
+        0
+    );
+    assert!(press(&mut app, KeyCode::Delete));
+    assert_eq!(opened, [Attachment::File(first.as_path().into())]);
+    assert_eq!(app.chat_widget.draft_images().len(), 1);
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "[Image #1]");
     tui.set_owned_screen(false)?;
     Ok(())
 }

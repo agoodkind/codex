@@ -564,9 +564,9 @@ When only some attachments load, Codex shows a single-line label in each failed 
 
 Codex fits each preview to the available screen pixels and preserves the image’s proportions. Small images keep their original size. If a preview would exceed 8 million pixels, Codex trims unused margins before reducing the image. Large files can show less detail when the decoder needs to limit memory use.
 
-The lightbox reuses the preview until the terminal changes its size, graphics protocol, or character dimensions. Windows Terminal must support Sixel graphics and report the pixel dimensions of each character cell.
+The full-screen viewer reuses the preview until the terminal changes its size, graphics protocol, or character dimensions. Windows Terminal must support Sixel graphics and report the pixel dimensions of each character cell.
 
-Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Codex uses smaller thumbnails when space runs out and restores the preferred size when space allows. A count shows how many more images the draft contains when the smallest thumbnails cannot all fit.
+Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Codex uses smaller thumbnails when the pane cannot fit an image at its preferred size. Attachments wrap to the next row when they run out of space. Scroll over the draft previews to see additional rows.
 
 | Setting | Maximum columns | Maximum rows |
 | --- | ---: | ---: |
@@ -574,13 +574,15 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-In fullscreen mode, hover over a thumbnail or an expanded image to show controls in its corners. Codex uses the terminal font and adds labels when space allows. Moving the pointer away hides the controls without changing the image size.
+In fullscreen mode, Codex shows image controls in the corners of each preview. Codex uses the terminal font and adds labels when space allows. While a question panel is open, transcript previews remain visible and the panel keeps control of input.
 
-Click the trash icon at the upper left of a draft image to remove it. In the lightbox, click **Remove** below the image. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
+Click the trash icon at the upper left of a draft image to remove it. In the full-screen viewer, click **Remove** below the image. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
 
-Click a thumbnail to expand it in place. Click the expanded image to collapse it. Click the four corners icon to open the lightbox. Click the diagonal arrow to open the image in the system viewer.
+Click a thumbnail to expand it. Click the expanded image to shrink it. Each image keeps its size when another image changes. Click the empty space to the right of a row to shrink the expanded images on that row. Click **Full screen** to display one image in the terminal or **Open externally** to open it in the system viewer.
 
-The lightbox centers the image on a black background. Click **Close** or press **Left Arrow** to return to the conversation. Click **Open externally** or press **Right Arrow** to open the image in the system viewer. The arrow keys still work when only the arrows fit. Press **Esc** to close the lightbox and **Esc** again to collapse an expanded image.
+The full-screen viewer centers the image on a black background. Click **Close** or press **Left Arrow** to return to the conversation. Click **Open externally** or press **Right Arrow** to open the image in the system viewer. Press **Esc** to close the viewer and **Esc** again to shrink the expanded image.
+
+Press **Up** from the first line of the composer to highlight a draft preview. Use the arrow keys to select a preview, and press **Down** from the bottom preview row to return to the draft. Press **Enter** to expand the highlighted image and press it again to open the image externally. Press **Backspace** or **Delete** to remove it. Use **E** to resize, **F** to open full screen, **O** to open externally, or **R** to remove. Press **Esc** to shrink the highlighted image or return to the draft if the image is already a thumbnail.
 
 Codex reads large PNG screenshots one row at a time for previews. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
 
@@ -957,7 +959,7 @@ Fork Rust tests:
 | [Tool output](../codex-rs/tool-output-json/src/tests.rs) | `ag_nested_tool_json_keeps_plain_lines_and_deduplicates_the_result` |
 | Reasoning duration | `ag_group_duration_waits_for_the_last_summary` |
 | Release links and provider quotas | `ag_header_selects_the_release_list_and_links_the_upstream_version`, `ag_older_reading_cannot_replace_a_newer_provider_limit` |
-| Image controls and attachment selection | `ag_lightbox_keeps_compact_controls_separate_from_the_photo`, `ag_release_over_another_attachment_does_not_expand_it` |
+| Image controls and attachment selection | `ag_lightbox_keeps_compact_controls_separate_from_the_photo`, `ag_release_over_another_attachment_does_not_expand_it`, `ag_each_occurrence_expands_and_collapses_independently`, `ag_preview_rows_wrap_and_share_the_blank_collapse_target` |
 | Terminal resume permissions and token redaction | `ag_resume_requires_platform_executable_checks`, `ag_validates_the_native_path_and_redacts_the_token` |
 | Settings validation and selection | `ag_compaction_and_hooks_validate_input_before_writing`, `ag_menu_selects_the_configured_accept_key` |
 | Provider history during compaction | `ag_compaction_keeps_local_reasoning_and_the_current_trigger` |
@@ -979,7 +981,7 @@ Fork Rust tests:
 | Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
 | [Terminal input framing](../codex-rs/terminal-drop/src/framing/tests.rs) | The tests distinguish partial drop reports from keyboard input. |
 | [Terminal transfers](../codex-rs/terminal-drop/src/tests.rs) | The tests check chunk completion, cancellation and local file limits. |
-| Chat image previews | The tests check that hovering preserves thumbnail bounds and that lightbox controls stay outside the image. They cover portrait and landscape images, repeated files, split chats, clickable labels, lightbox arrow keys, and compact controls in narrow terminals. |
+| Chat image previews | The tests check persistent controls, independent expansion, wrapping, draft keyboard actions, and image visibility while a question panel owns input. They also cover repeated files, split chats, and compact full-screen controls. |
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
