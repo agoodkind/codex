@@ -1,3 +1,6 @@
+mod roots; // [ag]
+use roots::get_file_path;
+
 use crossbeam_channel::Receiver;
 use crossbeam_channel::Sender;
 use crossbeam_channel::after;
@@ -399,25 +402,6 @@ fn build_override_matcher(
     Ok(Some(matcher))
 }
 
-fn get_file_path<'a>(path: &'a Path, search_directories: &[PathBuf]) -> Option<(usize, &'a str)> {
-    let mut best_match: Option<(usize, &Path)> = None;
-    for (idx, root) in search_directories.iter().enumerate() {
-        if let Ok(rel_path) = path.strip_prefix(root) {
-            let root_depth = root.components().count();
-            match best_match {
-                Some((best_idx, _))
-                    if search_directories[best_idx].components().count() >= root_depth => {}
-                _ => {
-                    best_match = Some((idx, rel_path));
-                }
-            }
-        }
-    }
-
-    let (root_idx, rel_path) = best_match?;
-    rel_path.to_str().map(|p| (root_idx, p))
-}
-
 /// Walks the search directories and feeds discovered paths into `nucleo`
 /// via the injector.
 ///
@@ -448,16 +432,9 @@ fn walker_worker(
             walk_builder.add(root);
         }
     }
-    // Keep both walks for nested roots: ignore rules can expose different entries.
-    // Only those subtrees need to remember paths already sent to the matcher.
-    let seen_paths: Vec<_> = roots
-        .iter()
-        .map(|root| {
-            root.ancestors()
-                .skip(1)
-                .any(|parent| walk_roots.contains(parent))
-                .then(|| Mutex::new(HashSet::new()))
-        })
+    // Keep both walks for nested roots because their ignore rules can expose different entries.
+    let seen_paths: Vec<_> = roots::nested(roots, &walk_roots)
+        .map(|nested| nested.then(|| Mutex::new(HashSet::new())))
         .collect();
     walk_builder
         .threads(inner.threads)

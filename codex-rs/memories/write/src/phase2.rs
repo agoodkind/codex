@@ -1,3 +1,7 @@
+mod progress; // [ag]
+pub(super) use progress::get_watermark;
+use progress::is_final_agent_status;
+
 use crate::MemoryWorkspaceLock;
 use crate::metrics::MEMORY_PHASE_TWO_E2E_MS;
 use crate::metrics::MEMORY_PHASE_TWO_INPUT;
@@ -570,25 +574,6 @@ mod sandbox_tests;
 #[cfg(test)]
 #[path = "phase2_workspace_roots_tests.rs"]
 mod workspace_roots_tests;
-
-pub(super) fn get_watermark(
-    claimed_watermark: i64,
-    latest_memories: &[codex_state::Stage1Output],
-) -> i64 {
-    latest_memories
-        .iter()
-        .map(|memory| memory.source_updated_at.timestamp())
-        .max()
-        .unwrap_or(claimed_watermark)
-        .max(claimed_watermark)
-}
-
-fn is_final_agent_status(status: &AgentStatus) -> bool {
-    !matches!(
-        status,
-        AgentStatus::PendingInit | AgentStatus::Running | AgentStatus::Interrupted
-    )
-}
 
 fn emit_metrics(context: &MemoryStartupContext, counters: Counters) {
     if counters.input > 0 {

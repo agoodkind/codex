@@ -149,9 +149,9 @@ impl State {
             .get(&(caller, request.request_id.clone()))
             .map(|index| {
                 let post = &self.posts[*index];
-                if post.request != *request || post.behavior != behavior {
-                    return Err(invalid("request ID was already used for a different post"));
-                }
+                crate::post_policy::same_request(
+                    post.request == *request && post.behavior == behavior,
+                )?;
                 Ok(post.metadata.clone())
             })
             .transpose()
@@ -293,16 +293,7 @@ impl InMemoryAgentMessageBoard {
         request: PostRequest,
         behavior: PostBehavior,
     ) -> Result<PostMetadata> {
-        if request.text.is_empty()
-            || request.text.len() > 64 * 1024
-            || request.request_id.is_empty()
-            || request.request_id.len() > 512
-            || request.agents_to_notify.len() > 256
-        {
-            return Err(invalid(
-                "post text, request ID or recipient count exceeds the board limits",
-            ));
-        }
+        crate::post_policy::validate(&request)?;
         let author = self.host.agent_path(caller).await?;
         if let Some(post) = self
             .state

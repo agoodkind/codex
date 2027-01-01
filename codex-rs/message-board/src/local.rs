@@ -59,7 +59,6 @@ mod subscriptions;
 #[path = "local/pools_tests.rs"]
 mod pools_tests;
 
-const MAX_POST_BYTES: usize = 64 * 1024;
 const MAX_READ_CHARS: usize = 20_000;
 
 #[derive(Clone)]
@@ -218,24 +217,11 @@ impl LocalAgentMessageBoard {
         request: PostRequest,
         behavior: PostBehavior,
     ) -> Result<PostMetadata> {
-        if request.text.len() > MAX_POST_BYTES
-            || request.text.is_empty()
-            || request.request_id.is_empty()
-            || request.request_id.len() > 512
-            || request.agents_to_notify.len() > 256
-        {
-            return Err(invalid(
-                "post text, request ID or recipient count exceeds the board limits",
-            ));
-        }
+        crate::post_policy::validate(&request)?;
         let author = self.host.agent_path(caller).await?;
-        let request_id = format!("{caller}:{}", request.request_id);
-        let request_json = match behavior {
-            // Keep existing post fingerprints compatible with persisted retries.
-            PostBehavior::Discussion => serde_json::to_string(&request),
-            PostBehavior::SilentAppend => serde_json::to_string(&("append", &request)),
-        }
-        .map_err(storage_error)?;
+        let (request_id, request_json) =
+            crate::post_policy::storage_identity(caller, &request, behavior)
+                .map_err(storage_error)?;
         let mut conn = self.pool.acquire().await.map_err(storage_error)?;
         if let Some(post) = self
             .existing_post(&mut conn, &request_id, &request_json)
@@ -460,9 +446,7 @@ impl LocalAgentMessageBoard {
             .await
             .map_err(storage_error)?;
         row.map(|row| {
-            if row.get::<String, _>("request") != request {
-                return Err(invalid("request ID was already used for a different post"));
-            }
+            crate::post_policy::same_request(row.get::<String, _>("request") == request)?;
             serde_json::from_str(row.get("payload")).map_err(storage_error)
         })
         .transpose()

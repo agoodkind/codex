@@ -1553,34 +1553,6 @@ fn is_legacy_ghost_snapshot_response_item(value: &Value) -> bool {
     value.get("type").and_then(Value::as_str) == Some("ghost_snapshot")
 }
 
-fn truncate_fs_page(
-    mut page: ThreadsPage,
-    page_size: usize,
-    sort_key: ThreadSortKey,
-) -> ThreadsPage {
-    if page.items.len() <= page_size {
-        return page;
-    }
-    page.items.truncate(page_size);
-    page.next_cursor = page
-        .items
-        .last()
-        .and_then(|item| item.filesystem_cursor(sort_key));
-    page
-}
-
-fn page_from_filesystem_scan(
-    page: ThreadsPage,
-    sort_direction: SortDirection,
-    page_size: usize,
-    sort_key: ThreadSortKey,
-) -> ThreadsPage {
-    match sort_direction {
-        SortDirection::Asc if sort_key != ThreadSortKey::RecencyAt => page,
-        SortDirection::Asc | SortDirection::Desc => truncate_fs_page(page, page_size, sort_key),
-    }
-}
-
 async fn fill_missing_thread_item_metadata_from_state_db(
     state_db_ctx: Option<&StateRuntime>,
     mut page: ThreadsPage,
@@ -1960,6 +1932,11 @@ fn refresh_rollout_modified_time(file: &File) -> std::io::Result<()> {
     }
 }
 
+mod append_checkpoint; // [ag]
+mod filesystem_page; // [ag]
+use append_checkpoint::PendingTurnStarts;
+use filesystem_page::page_from_filesystem_scan;
+
 /// Mutable state owned by the background rollout writer.
 ///
 /// Items are first appended to `pending_items`; persist/flush/shutdown remove each item from that
@@ -1972,7 +1949,7 @@ struct RolloutWriterState {
     deferred_creation: bool,
     pending_items: VecDeque<RolloutItem>,
     // [ag] Retain the private turn metadata while an append waits for persistence or retry.
-    recovery: std::collections::HashMap<String, Arc<Value>>,
+    recovery: PendingTurnStarts,
     /// A sealed V1 event requires a disk barrier, even if background append drained its item.
     realtime_sync_pending: bool,
     /// Directory entries that must reach disk before the first realtime seal is acknowledged.
@@ -2195,11 +2172,9 @@ impl RolloutWriterState {
                 warn!("failed to store rollout images; preserving inline images: {error}");
             }
             let start = crate::active_turn_record::start_id(item).map(str::to_owned);
-            let record = start.as_ref().and_then(|id| self.recovery.get(id));
+            let record = self.recovery.record_for(start.as_deref());
             writer.write_rollout_item(item, ordinal, record).await?;
-            if let Some(id) = start {
-                self.recovery.remove(&id);
-            }
+            self.recovery.complete(start.as_deref());
             self.ordinal_state.advance();
             self.pending_items.pop_front();
         }
@@ -2224,7 +2199,7 @@ async fn rollout_writer(
             }
             RolloutCmd::AddItems(items, record) => {
                 if let Some((id, value)) = record {
-                    state.recovery.insert(id, value);
+                    state.recovery.remember(id, value);
                 }
                 state.add_items(items);
                 state.flush_if_materialized().await;
