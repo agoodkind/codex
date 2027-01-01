@@ -16,6 +16,21 @@ struct Draft {
     cancelled: Rc<Cell<bool>>,
 }
 
+#[test]
+fn ag_suggestion_cache_never_restores_an_inflight_request() -> serde_json::Result<()> {
+    let original = Draft::new(1, "first", false);
+    let mut saved = TurnSuggestion::new(&original);
+    assert!(matches!(saved.begin(&original), Start::Generate));
+    let mut payload = serde_json::to_value(&saved)?;
+    let mut restored: TurnSuggestion<Draft> = serde_json::from_value(payload.clone())?;
+    let next = Draft::new(2, "first", false);
+    assert!(matches!(restored.begin(&next), Start::Generate));
+    assert_eq!(restored.finish(&original, Some("late")), Finish::Ignore);
+    payload["version"] = serde_json::json!("v2");
+    assert!(serde_json::from_value::<TurnSuggestion<Draft>>(payload).is_err());
+    Ok(())
+}
+
 impl Draft {
     fn new(id: u8, turn: &'static str, manual: bool) -> Self {
         Self {

@@ -16,6 +16,12 @@ fn ag_saved_turns_count_toward_the_next_review() -> serde_json::Result<()> {
     let mut progress: Progress = serde_json::from_str(saved)?;
     assert!(!progress.record("four".into(), false, false));
     assert!(progress.record("five".into(), false, false));
+    let mut record = serde_json::to_value(&progress)?;
+    let mut reopened: Progress = serde_json::from_value(record.clone())?;
+    assert!(!reopened.record("five".into(), false, false));
+    assert_eq!(reopened.take_review(false), None);
+    record["version"] = serde_json::json!("v2");
+    assert!(serde_json::from_value::<Progress>(record).is_err());
     assert_eq!(
         progress.take_review(false),
         Some(("five".into(), "fix-login-timeout".into()))
