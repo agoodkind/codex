@@ -51,81 +51,10 @@ use tokio::sync::OnceCell;
 
 const PROCESS_HANDLE: &str = "desktop-tool";
 
-pub(super) fn identify(
-    key: &McpServerKey,
-    source: &McpServerSource,
-    config: &McpServerConfig,
-    home: &Path,
-) -> Option<DesktopTool> {
-    let McpServerTransportConfig::Stdio {
-        command,
-        args,
-        env,
-        env_vars,
-        cwd,
-        ..
-    } = &config.transport
-    else {
-        return None;
-    };
-    if !config.is_local_environment() {
-        return None;
-    }
-    let cwd = cwd.as_ref().map(|value| Path::new(value.as_str()));
-    let source = match source {
-        McpServerSource::Config => Source::Config,
-        McpServerSource::Plugin(plugin) | McpServerSource::SelectedPlugin(plugin) => {
-            Source::Plugin(plugin.plugin_id())
-        }
-        McpServerSource::Compatibility { .. } | McpServerSource::Extension { .. } => return None,
-    };
-    Registration {
-        name: key.name(),
-        source,
-        command,
-        args,
-        cwd,
-        env: env.as_ref(),
-    }
-    .identify(home, env_vars.iter().map(McpServerEnvVar::name))
-}
-
-pub(super) fn reuse(
-    hosts: &mut HashMap<McpServerKey, ToolHost>,
-    servers: &HashMap<McpServerKey, super::McpServerView>,
-    config: &McpConfig,
-    previous: &McpConnectionSet,
-    retry_only: bool,
-) {
-    let Some(old_config) = &previous.config else {
-        return;
-    };
-    if old_config.host_cwd != config.host_cwd
-        || old_config.approval_policy.value() != config.approval_policy.value()
-        || old_config.codex_home != config.codex_home
-    {
-        return;
-    }
-    for (key, old) in &previous.tool_hosts {
-        if let Some(view) = servers.get(key)
-            && let Some(prior) = previous.server(key)
-            && Arc::ptr_eq(&view.connection, &prior.connection)
-            && old_config.permission_profile_for_server(key)
-                == config.permission_profile_for_server(key)
-        {
-            let current = hosts.get_mut(key);
-            let reuse =
-                desktop::reuse(old.tool, current.as_ref().map(|host| host.tool), retry_only);
-            match (reuse, current) {
-                (Reuse::Host, _) => {
-                    hosts.insert(key.clone(), old.clone());
-                }
-                (Reuse::Session, Some(host)) => host.session = Arc::clone(&old.session),
-                _ => {}
-            }
-        }
-    }
-}
+#[path = "browser_host/registration.rs"]
+mod registration; // [ag]
+pub(super) use registration::identify;
+pub(super) use registration::reuse;
 
 #[derive(Clone)]
 pub(super) struct ToolHost {
@@ -313,27 +242,9 @@ impl InProcessTransportFactory for ToolTransport {
     }
 }
 
-async fn verified_executable(executable: &Path, identifier: &str) -> Result<PathBuf> {
-    let path = tokio::fs::canonicalize(executable)
-        .await
-        .with_context(|| format!("Install OpenAI's executable at {}", executable.display()))?;
-    let requirement = format!(
-        r#"-R=anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "2DC432GLL2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
-    );
-    let verified = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict", &requirement])
-        .arg(&path)
-        .kill_on_drop(true)
-        .status()
-        .await
-        .context("Cannot verify the OpenAI signature")?;
-    ensure!(
-        verified.success(),
-        "Install OpenAI's signed {identifier} at {}",
-        executable.display()
-    );
-    Ok(path)
-}
+#[path = "browser_host/executable.rs"]
+mod executable; // [ag]
+use executable::verified_executable;
 
 impl ToolTransport {
     async fn start(self) -> Result<DuplexStream> {
@@ -392,98 +303,14 @@ impl ToolTransport {
     }
 }
 
-async fn send(input: &mut (impl AsyncWrite + Unpin), message: Value) -> Result<()> {
-    let mut bytes = serde_json::to_vec(&message)?;
-    bytes.push(b'\n');
-    input.write_all(&bytes).await?;
-    input.flush().await?;
-    Ok(())
-}
-
-async fn receive(
-    output: &mut tokio::io::Lines<impl tokio::io::AsyncBufRead + Unpin>,
-) -> Result<Value> {
-    let line = output
-        .next_line()
-        .await?
-        .context("Desktop tool host disconnected")?;
-    let message: Value = serde_json::from_str(&line)?;
-    if let Some(error) = message.get("error") {
-        bail!("Desktop tool host request failed: {}", error["message"]);
-    }
-    Ok(message)
-}
-
-async fn response(
-    output: &mut tokio::io::Lines<impl tokio::io::AsyncBufRead + Unpin>,
-    id: u64,
-) -> Result<()> {
-    loop {
-        let message = receive(output).await?;
-        if message.get("id").is_some() {
-            ensure!(
-                message["id"] == id && message.get("result").is_some(),
-                "Unexpected Desktop tool host response"
-            );
-            return Ok(());
-        }
-    }
-}
+#[path = "browser_host/relay.rs"]
+mod relay; // [ag]
+use relay::relay;
+use relay::response;
+use relay::send;
 
 // Keep both directions independent. A browser screenshot can exceed the buffer
 // while the client is still sending the next request or an approval response.
-async fn relay(
-    server: DuplexStream,
-    mut input: impl AsyncWrite + Unpin,
-    mut output: tokio::io::Lines<impl tokio::io::AsyncBufRead + Unpin>,
-) -> Result<()> {
-    let (mut reader, mut writer) = tokio::io::split(server);
-    let upload = async {
-        let mut bytes = vec![0; 32 * 1024];
-        let mut id = 2u64;
-        loop {
-            let count = reader.read(&mut bytes).await?;
-            if count == 0 {
-                return Ok(());
-            }
-            id += 1;
-            send(
-                &mut input,
-                json!({"id":id,"method":"process/writeStdin","params":{
-                    "processHandle":PROCESS_HANDLE,"deltaBase64":STANDARD.encode(&bytes[..count])
-                }}),
-            )
-            .await?;
-        }
-    };
-    let download = async {
-        loop {
-            let message = receive(&mut output).await?;
-            let params = &message["params"];
-            match message["method"].as_str() {
-                Some("process/outputDelta")
-                    if params["processHandle"] == PROCESS_HANDLE
-                        && params["stream"] == "stdout" =>
-                {
-                    ensure!(
-                        params["capReached"] != true,
-                        "Desktop tool host truncated the tool output"
-                    );
-                    let encoded = params["deltaBase64"]
-                        .as_str()
-                        .context("Missing Desktop tool output")?;
-                    writer.write_all(&STANDARD.decode(encoded)?).await?;
-                }
-                Some("process/exited") if params["processHandle"] == PROCESS_HANDLE => {
-                    bail!("Desktop tool exited with status {}", params["exitCode"])
-                }
-                _ => {}
-            }
-        }
-    };
-    tokio::select! {result=upload=>result,result=download=>result}
-}
-
 #[cfg(test)]
 #[path = "browser_host_tests.rs"]
 mod tests;
