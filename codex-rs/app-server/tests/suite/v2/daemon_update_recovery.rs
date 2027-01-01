@@ -4,6 +4,9 @@
 #[path = "daemon_handoff.rs"]
 mod handoff;
 
+#[path = "daemon_recovery_contract.rs"]
+mod contract; // [ag] Verify preservation of unreadable recovery data.
+
 use super::connection_handling_websocket::DEFAULT_READ_TIMEOUT;
 use super::connection_handling_websocket::create_config_toml;
 use anyhow::Context;
@@ -53,8 +56,6 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
     create_config_toml(home.path(), mock.uri(), "never")?;
     let socket_path = home.path().join("control/server.sock");
     let recovery_file = daemon_recovery_file_path(home.path());
-    std::fs::create_dir_all(recovery_file.parent().context("snapshot parent")?)?;
-    std::fs::write(&recovery_file, "invalid JSON")?;
     let mut server = spawn_server(home.path(), &socket_path)?;
     let mut client = connect_daemon_client(
         &socket_path,
@@ -69,7 +70,6 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
         },
     )
     .await?;
-    assert!(!recovery_file.exists());
     let thread = start_thread(
         &mut client,
         /*id*/ 2,
@@ -902,6 +902,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     assert_eq!(statuses, vec![json!("interrupted"), json!("inProgress")]);
     if outcome == "running" {
         let original_turn_id = turn["turn"]["id"].as_str().context("turn ID")?;
+        let continuation_client_id = format!("daemon_recovery:{original_turn_id}");
         let (items, _, _) = RolloutRecorder::load_rollout_items(
             thread.thread.path.as_deref().context("rollout path")?,
         )
@@ -930,7 +931,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
                     .as_ref()
                     .and_then(|attribution| attribution.client_turn_id.as_deref()),
             ),
-            (Some(client_turn_id), None)
+            (Some(client_turn_id), Some(continuation_client_id.as_str()))
         );
     }
     release_compaction

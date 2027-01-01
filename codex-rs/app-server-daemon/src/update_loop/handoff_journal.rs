@@ -52,6 +52,74 @@ pub(super) struct Journal {
     failures: Failures,
 }
 
+#[derive(Serialize)]
+struct SavedJournalV1<'a> {
+    schema_version: u64,
+    #[serde(flatten)]
+    journal: &'a Journal,
+}
+
+fn decode_journal(bytes: &[u8]) -> Result<Journal> {
+    let mut saved: Value = serde_json::from_slice(bytes)?;
+    let fields = saved
+        .as_object_mut()
+        .context("Expected a daemon handoff record")?;
+    if let Some(version) = fields.remove("schema_version") {
+        anyhow::ensure!(
+            version.as_u64() == Some(1),
+            "Unsupported daemon handoff record version"
+        );
+    }
+    for field in ["first_failure", "last_failure"] {
+        if fields
+            .get(field)
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        {
+            fields.remove(field);
+            tracing::warn!(
+                field,
+                "Codex could not restore a daemon handoff diagnostic."
+            );
+        }
+    }
+    for field in ["transferred", "interrupted"] {
+        if fields.get(field).is_some_and(|value| {
+            !value.is_null()
+                && value
+                    .as_u64()
+                    .is_none_or(|number| usize::try_from(number).is_err())
+        }) {
+            fields.remove(field);
+            tracing::warn!(
+                field,
+                "Codex could not restore a daemon handoff diagnostic."
+            );
+        }
+    }
+    if fields
+        .get("cutover_started_ms")
+        .is_some_and(|value| !value.is_null() && !value.is_u64())
+    {
+        fields.remove("cutover_started_ms");
+        tracing::warn!("Codex could not restore the daemon cutover start time.");
+    }
+    if fields
+        .get("forced")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        fields.remove("forced");
+        tracing::warn!("Codex could not restore whether the daemon used a forced cutover.");
+    }
+    if fields
+        .get("repeated_failures")
+        .is_some_and(|value| !value.is_u64())
+    {
+        fields.remove("repeated_failures");
+        tracing::warn!("Codex could not restore the repeated daemon handoff failure count.");
+    }
+    Ok(serde_json::from_value(saved)?)
+}
+
 pub(super) fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -170,7 +238,7 @@ impl Journal {
     fn read_path(path: &std::path::Path) -> Result<Option<Self>> {
         match fs::read(path) {
             Ok(bytes) => Ok(Some(
-                serde_json::from_slice(&bytes).context("Invalid daemon handoff journal")?,
+                decode_journal(&bytes).context("Invalid daemon handoff journal")?,
             )),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
@@ -205,7 +273,13 @@ impl Journal {
     }
 
     pub(super) fn persist(&self, daemon: &Daemon) -> Result<()> {
-        Self::write(path(daemon), self)
+        Self::write(
+            path(daemon),
+            &SavedJournalV1 {
+                schema_version: 1,
+                journal: self,
+            },
+        )
     }
 
     fn write(file: PathBuf, value: &impl Serialize) -> Result<()> {
@@ -256,11 +330,15 @@ impl Journal {
 }
 
 #[cfg(test)]
+#[path = "handoff_journal/recovery_tests.rs"]
+mod recovery_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
-    fn test_daemon(home: &std::path::Path) -> Daemon {
+    pub(super) fn test_daemon(home: &std::path::Path) -> Daemon {
         Daemon {
             caller: crate::Caller::LifecycleCommand,
             socket_path: home.join("server.sock"),
@@ -272,7 +350,7 @@ mod tests {
         }
     }
 
-    fn test_journal(home: &Path, daemon: &Daemon) -> Result<Journal> {
+    pub(super) fn test_journal(home: &Path, daemon: &Daemon) -> Result<Journal> {
         let exe = ExecutableIdentity {
             digest: [1; 32],
             path_digest: None,

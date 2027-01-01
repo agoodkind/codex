@@ -1,4 +1,4 @@
-"""Select Rust packages with fork tests and run the three existing checks."""
+"""Select Rust packages with fork tests and run the fork checks."""
 
 from __future__ import annotations
 
@@ -21,6 +21,16 @@ INTEGRATION_TARGETS = {
     "codex-model-provider": "provider_environment",
     "codex-agent-message-board-client": "remote_board",
 }
+RECOVERY_TARGET = (
+    "--package",
+    "codex-app-server",
+    "--test",
+    "all",
+    "--",
+    "daemon_update_recovery::contract::ag_",
+    "--color",
+    "never",
+)
 INTEGRATION_OPTIONS = ("--", "ag_", "--color", "never")
 FORK_CASE = re.compile(rb"\bfn\s+ag_\w+\s*\(")
 RUST_SOURCES = "*.rs"
@@ -82,6 +92,8 @@ def main() -> None:
     for integration in INTEGRATION_TARGETS.values():
         arguments.extend((TARGET, integration))
     subprocess.run([*CARGO_TEST, *arguments, *INTEGRATION_OPTIONS], check=True)
+    # Several packages call their integration target all. Select only the app server.
+    subprocess.run([*CARGO_TEST, *sys.argv[1:], *RECOVERY_TARGET], check=True)
 
 
 if __name__ == "__main__":

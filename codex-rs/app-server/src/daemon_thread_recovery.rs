@@ -16,12 +16,28 @@ pub(crate) async fn snapshot(
     std::thread::Builder::new()
         .name("daemon-snapshot".into())
         .spawn(move || {
+            if let Err(error) = daemon_recovery::read_snapshot(&path) {
+                let _ = result_tx.send(Err(io::Error::other(format!(
+                    "Cannot replace unreadable daemon recovery data at {}. {error}",
+                    path.display()
+                ))));
+                return;
+            }
             let result = daemon_recovery::write_snapshot(&path, &saved);
-            if result.is_err()
-                && let Err(err) = std::fs::remove_file(&path)
-                && err.kind() != io::ErrorKind::NotFound
-            {
-                tracing::warn!("failed to clear stale daemon recovery file: {err}");
+            if result.is_err() {
+                // Preserve the prior snapshot outside the automatic replay path.
+                let archived = path.with_extension(format!("stale-{}", uuid::Uuid::now_v7()));
+                match std::fs::rename(&path, &archived) {
+                    Ok(()) => tracing::warn!(
+                        path = %archived.display(),
+                        "Codex kept an earlier daemon recovery snapshot after a failed write."
+                    ),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => tracing::warn!(
+                        %error,
+                        "Codex could not move an earlier daemon recovery snapshot out of the automatic recovery path."
+                    ),
+                }
             }
             let _ = result_tx.send(result);
         })?;
@@ -34,11 +50,15 @@ pub(crate) async fn start_recovery(
     processor: std::sync::Arc<crate::message_processor::MessageProcessor>,
 ) -> io::Result<tokio::task::JoinHandle<()>> {
     let candidates = tokio::task::spawn_blocking(move || {
-        let candidates = daemon_recovery::read_snapshot(&path);
-        // Even malformed or temporarily unreadable snapshots belong to this generation only.
+        let candidates = daemon_recovery::read_snapshot(&path).map_err(|error| {
+            io::Error::other(format!(
+                "Cannot restore daemon recovery data at {}. Repair the file or move it aside before the next daemon start. {error}",
+                path.display()
+            ))
+        })?;
         match std::fs::remove_file(&path) {
-            Ok(()) => candidates,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => candidates,
+            Ok(()) => Ok(candidates),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(candidates),
             Err(err) => Err(err),
         }
     })
