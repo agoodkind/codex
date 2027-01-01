@@ -6653,20 +6653,23 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
 
 #[tokio::test]
 async fn ag_task_mentions_check_the_current_thread_after_reattaching() -> Result<()> {
+    boxed_future!(task_mentions_after_reattaching()).await
+}
+
+async fn task_mentions_after_reattaching() -> Result<()> {
     let (app, _home) = make_history_test_app().await?;
     let (mut server, _, proxy) =
         Box::pin(start_recording_app_server(&app.config, None, None)).await?;
     // A previous terminal recorded a capability that the recovered thread lacks.
     let previous = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "Old chat")?;
     server.remember_task_tool_thread(previous);
-    server
-        .resume_thread(
-            &app.local_settings,
-            app.config.clone(),
-            previous,
-            crate::app_server_session::ResumeModelSettings::Reconnect,
-        )
-        .await?;
+    boxed_future!(server.resume_thread(
+        &app.local_settings,
+        app.config.clone(),
+        previous,
+        crate::app_server_session::ResumeModelSettings::Reconnect,
+    ))
+    .await?;
     let saved = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "Side chat")?;
     server
         .start_dynamic_tool_mcp(
@@ -6678,19 +6681,21 @@ async fn ag_task_mentions_check_the_current_thread_after_reattaching() -> Result
         )
         .await?;
     let mut attachment = server.attachment_view(saved);
-    let resumed = attachment
-        .resume_thread(
-            &app.local_settings,
-            app.config.clone(),
-            saved,
-            crate::app_server_session::ResumeModelSettings::PreserveSideConversation,
-        )
-        .await?;
+    let resumed = boxed_future!(attachment.resume_thread(
+        &app.local_settings,
+        app.config.clone(),
+        saved,
+        crate::app_server_session::ResumeModelSettings::PreserveSideConversation,
+    ))
+    .await?;
     assert!(resumed.task_tools_available);
     server.install_attachment_metadata(saved, attachment.take_attachment_metadata(saved), false);
     drop(attachment);
     assert!(server.task_tools_available(saved));
-    let target = server.start_thread(&app.config).await?.session.thread_id;
+    let target = boxed_future!(server.start_thread(&app.config))
+        .await?
+        .session
+        .thread_id;
     let message = serde_json::from_value(serde_json::json!({
         "type": "message", "role": "user", "content": [{"type": "input_text", "text": "New destination"}]
     }))?;
