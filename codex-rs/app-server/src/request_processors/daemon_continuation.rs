@@ -284,7 +284,13 @@ impl ThreadRequestProcessor {
                     approval.thread_id,
                     approval.turn_id.as_deref(),
                     &approval.call_id,
-                    || daemon_threads.is_call_started(thread_id, &approval.call_id),
+                    || {
+                        daemon_threads.is_call_started(
+                            thread_id,
+                            approval.turn_id.as_deref(),
+                            &approval.call_id,
+                        )
+                    },
                 )
             })
             .collect();

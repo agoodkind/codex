@@ -277,20 +277,33 @@ impl ServerHandler for DaemonThreadsMcpServer {
         let call_id = metadata
             .get("callId")
             .and_then(Value::as_str)
+            .filter(|call_id| !call_id.is_empty())
             .map_or_else(|| format!("mcp-call-{}", Uuid::new_v4()), str::to_string);
         let tool_name = request.name.into_owned();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        if super::DELEGATION_TOOLS.contains(&tool_name.as_str()) {
-            self.runtime.mark_call_started(caller_thread_id, &call_id);
-        }
-        let output = tools::execute(
-            handles.as_ref(),
-            caller_thread_id,
-            turn_id.as_deref(),
-            &tool_name,
-            arguments,
-        )
-        .await;
+        let execute = || {
+            tools::execute(
+                handles.as_ref(),
+                caller_thread_id,
+                turn_id.as_deref(),
+                &tool_name,
+                arguments,
+            )
+        };
+        let output = if super::DELEGATION_TOOLS.contains(&tool_name.as_str()) {
+            match self
+                .runtime
+                .run_delegation_once(caller_thread_id, turn_id.as_deref(), &call_id, execute)
+                .await
+            {
+                Ok(output) => output,
+                Err(error) => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(error)]).into());
+                }
+            }
+        } else {
+            execute().await
+        };
         let content = vec![ContentBlock::text(output.text)];
         Ok(if output.success {
             CallToolResult::success(content)

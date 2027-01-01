@@ -76,7 +76,7 @@ pub(crate) struct DaemonThreadsHandles {
 #[derive(Default)]
 pub(crate) struct DaemonThreadsRuntime {
     handles: RwLock<Option<Arc<DaemonThreadsHandles>>>,
-    started_calls: Mutex<HashSet<(ThreadId, String)>>,
+    started_calls: Mutex<HashSet<(ThreadId, String, String)>>,
     active_pending_approvals: Mutex<HashMap<RequestId, approvals::ActivePendingApproval>>,
     restored_pending_approvals: Mutex<HashMap<(ThreadId, String), approvals::ApprovalRecovery>>,
 }
@@ -103,18 +103,40 @@ impl DaemonThreadsRuntime {
             .clone()
     }
 
-    pub(crate) fn mark_call_started(&self, thread_id: ThreadId, call_id: &str) {
-        self.started_calls
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((thread_id, call_id.to_string()));
+    async fn run_delegation_once<T, Execution>(
+        &self,
+        thread_id: ThreadId,
+        turn_id: Option<&str>,
+        call_id: &str,
+        execute: impl FnOnce() -> Execution,
+    ) -> Result<T, &'static str>
+    where
+        Execution: Future<Output = T>,
+    {
+        if let Some(key) = delegation_call_key(thread_id, turn_id, call_id)
+            && !self
+                .started_calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key)
+        {
+            return Err("This chat tool call already started");
+        }
+        Ok(execute().await)
     }
 
-    pub(crate) fn is_call_started(&self, thread_id: ThreadId, call_id: &str) -> bool {
-        self.started_calls
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(thread_id, call_id.to_string()))
+    pub(crate) fn is_call_started(
+        &self,
+        thread_id: ThreadId,
+        turn_id: Option<&str>,
+        call_id: &str,
+    ) -> bool {
+        delegation_call_key(thread_id, turn_id, call_id).is_some_and(|key| {
+            self.started_calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&key)
+        })
     }
 
     pub(crate) fn execute_approved_tool<'a>(
@@ -125,17 +147,33 @@ impl DaemonThreadsRuntime {
             let handles = self
                 .handles()
                 .ok_or_else(|| "Daemon chat tools are not initialized".to_string())?;
-            self.mark_call_started(approval.thread_id, &approval.call_id);
-            Ok(tools::execute(
-                handles.as_ref(),
+            self.run_delegation_once(
                 approval.thread_id,
                 approval.turn_id.as_deref(),
-                &approval.tool_name,
-                approval.arguments.clone(),
+                &approval.call_id,
+                || {
+                    tools::execute(
+                        handles.as_ref(),
+                        approval.thread_id,
+                        approval.turn_id.as_deref(),
+                        &approval.tool_name,
+                        approval.arguments.clone(),
+                    )
+                },
             )
-            .await)
+            .await
+            .map_err(str::to_owned)
         })
     }
+}
+
+fn delegation_call_key(
+    thread_id: ThreadId,
+    turn_id: Option<&str>,
+    call_id: &str,
+) -> Option<(ThreadId, String, String)> {
+    let turn_id = turn_id.filter(|turn_id| !turn_id.is_empty())?;
+    Some((thread_id, turn_id.to_owned(), call_id.to_owned()))
 }
 
 pub(crate) struct DaemonThreadsContributor {
