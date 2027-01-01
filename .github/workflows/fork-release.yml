@@ -7,7 +7,6 @@ on:
 
 concurrency:
   group: fork-release
-  queue: max
 
 permissions:
   contents: read
