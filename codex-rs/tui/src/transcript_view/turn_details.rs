@@ -73,17 +73,24 @@ impl TurnRow {
         {
             let mut title = message.title();
             title.line.spans[0] = if expanded { "▾ " } else { "▸ " }.into();
-            let mut body = if expanded {
+            let body = if expanded {
                 crate::markdown::render_markdown_for_viewport_with_list_spacing(
                     &message.body,
-                    width.saturating_sub(4).max(1),
+                    Detail::Result.body_width(width),
                     crate::markdown_render::ListSpacing::Uniform,
                 )
+                .into_iter()
+                .map(|line| {
+                    let style = line.line.style.add_modifier(ratatui::style::Modifier::DIM);
+                    line.style(style)
+                })
+                .collect()
             } else {
                 Vec::new()
             };
-            body.extend(auxiliary);
-            return TextLayout::new(body, width).with_chat_header(title);
+            return Detail::Result
+                .layout(body, auxiliary, width)
+                .with_chat_header(title);
         }
         let first_open = self.first_command().is_some_and(|id| opened.contains(id));
         if command.is_some()

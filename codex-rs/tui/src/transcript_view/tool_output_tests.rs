@@ -74,7 +74,10 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
     let cells: Vec<Arc<dyn HistoryCell>> = vec![
         Arc::new(call("other")),
         Arc::new(sent),
-        inbound("one", "**First reply**"),
+        inbound(
+            "one",
+            "**First reply**\n\nThis paragraph wraps in a narrow terminal.",
+        ),
         inbound("two", "**Second reply**"),
     ];
     let mut view = TranscriptView::default();
@@ -130,6 +133,46 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
             "{opened}"
         );
         assert!(!opened.contains("**First reply**"), "{opened}");
+        for width in [40, 100, 52] {
+            let frame = render(&mut view, &cells, width, 22);
+            let screen = text(&frame);
+            let first = screen
+                .lines()
+                .position(|line| line.contains(visible))
+                .unwrap();
+            let rows = screen
+                .lines()
+                .skip(first)
+                .take_while(|line| line.starts_with("    │"))
+                .count();
+            let expected = if visible == "private outgoing" {
+                1
+            } else if width == 40 {
+                4
+            } else {
+                3
+            };
+            assert_eq!(rows, expected, "{screen}");
+            for y in first..first + rows {
+                for x in [4, 6] {
+                    let cell = &frame[(x, y as u16)];
+                    if cell.symbol() != " " {
+                        assert!(
+                            cell.modifier.contains(ratatui::style::Modifier::DIM),
+                            "{screen}"
+                        );
+                    }
+                }
+            }
+            view.begin_selection(&cells, 6, first as u16, 1);
+            view.extend_selection(width - 1, (first + rows - 1) as u16);
+            let copied = view.selected_text(&cells).unwrap();
+            assert!(
+                copied.starts_with(visible) && !copied.contains('│'),
+                "{copied}"
+            );
+            view.end_selection(&cells);
+        }
         assert!(view.toggle_disclosure_at(&cells, 4, row));
         assert_eq!(turn_screen(&mut view, &cells), closed);
     }
