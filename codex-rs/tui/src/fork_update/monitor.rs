@@ -19,6 +19,7 @@ mod tests;
 /// Dropping this guard wakes the worker without making shutdown wait for a download.
 pub(crate) struct Monitor {
     _stop: mpsc::Sender<()>,
+    pub(crate) supports_restart: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -509,10 +510,9 @@ pub(super) fn banner_mode(root: &Path, latest: Option<&str>) -> Mode {
 pub(crate) fn monitor(
     notify: impl Fn() + Send + 'static,
     server_release: impl Fn() -> Option<String> + Send + 'static,
-    ready: impl Fn(PathBuf) + Send + 'static,
+    candidate: impl Fn(String, Option<PathBuf>) + Send + 'static,
 ) -> Result<Monitor> {
     let (stop, stopped) = mpsc::channel();
-    let guard = Monitor { _stop: stop };
     let root = location()?;
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     let executable = crate::cli_restart::original_executable()
@@ -526,7 +526,10 @@ pub(crate) fn monitor(
         || !managed_executable(&root.canonicalize()?, &executable, running_version)
     {
         startup(notify)?;
-        return Ok(guard);
+        return Ok(Monitor {
+            _stop: stop,
+            supports_restart: false,
+        });
     }
     let root = root.canonicalize()?;
     std::thread::Builder::new()
@@ -539,13 +542,18 @@ pub(crate) fn monitor(
                 let now = std::time::Instant::now();
                 match selection.changed(&root, &executable, now, ready_for_restart) {
                     Ok(Some(path)) if stopped.try_recv() == Err(mpsc::TryRecvError::Empty) => {
-                        ready(path)
+                        if let Some(version) = selection.state.version() {
+                            candidate(version.to_owned(), Some(path));
+                        }
                     }
                     Ok(Some(_)) => break,
                     Ok(None) => {}
                     Err(error) => {
                         tracing::warn!("Cannot restart with the selected CLI. {error:#}");
                         if let Some(rejected) = error.downcast_ref::<install::ConfigRejected>() {
+                            if let Some(version) = selection.state.version() {
+                                candidate(version.to_owned(), None);
+                            }
                             change_notice(
                                 ForkNotice::ConfigRejected(rejected.to_string()),
                                 &notify,
@@ -601,5 +609,8 @@ pub(crate) fn monitor(
                 }
             }
         })?;
-    Ok(guard)
+    Ok(Monitor {
+        _stop: stop,
+        supports_restart: true,
+    })
 }

@@ -11,6 +11,8 @@ use std::path::PathBuf;
 pub(crate) enum RestartNotice {
     Header(String),
     Countdown(u64),
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    DaemonCountdown(u64),
     Waiting,
     Cancellable,
     Updating,

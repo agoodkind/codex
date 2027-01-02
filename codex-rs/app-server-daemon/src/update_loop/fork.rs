@@ -11,6 +11,7 @@ use crate::fork_release;
 use crate::fork_release::Manifest;
 use crate::managed_install::executable_identity;
 use crate::managed_install::release_version;
+use crate::update_countdown::Countdown;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
@@ -94,10 +95,18 @@ pub(crate) async fn handoff_cli(
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     #[cfg(unix)]
-    let cancel = terminate.recv();
+    let terminate = terminate.recv();
     #[cfg(not(unix))]
-    let cancel = std::future::pending::<Option<()>>();
-    let (control, _) = rolling::Handoff {
+    let terminate = std::future::pending::<Option<()>>();
+    let mut cancel = std::pin::pin!(terminate);
+    let mut countdown = update_countdown(daemon, root, name)?;
+    tokio::select! {
+        biased;
+        _ = &mut cancel => return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into()),
+        _ = tokio::signal::ctrl_c() => return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into()),
+        result = countdown.wait() => result?,
+    }
+    let (control, outcome) = rolling::Handoff {
         daemon,
         root,
         previous,
@@ -112,11 +121,20 @@ pub(crate) async fn handoff_cli(
     }
     .run(cancel)
     .await?;
+    countdown.finish(matches!(outcome, Some(RestartIfRunningOutcome::Restarted)));
     if matches!(control, UpdateLoopControl::Stop) {
         return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
     }
 
     refresh_updater(daemon, root, name).await
+}
+
+fn update_countdown(daemon: &Daemon, root: &Path, name: &str) -> Result<Countdown> {
+    let directory = daemon
+        .settings_file
+        .parent()
+        .context("Daemon settings path has no state directory")?;
+    Countdown::start(directory, root, name)
 }
 
 // The updater cannot replace itself after an installation that the CLI owns.
@@ -364,6 +382,21 @@ pub(super) async fn apply_download(
         "The target daemon release already exists"
     );
 
+    let mut countdown = if backend.is_starting_or_running().await? {
+        ensure!(
+            backend.running_executable_identity().await?.as_ref() == Some(&identity),
+            "The running daemon differs from the selected release"
+        );
+        let mut countdown = update_countdown(daemon, root, name)?;
+        tokio::select! {
+            biased;
+            _ = &mut cancellation => return Ok((UpdateLoopControl::Stop, None)),
+            result = countdown.wait() => result?,
+        }
+        Some(countdown)
+    } else {
+        None
+    };
     let reservation = if backend.is_starting_or_running().await? {
         ensure!(
             backend.running_executable_identity().await?.as_ref() == Some(&identity),
@@ -389,7 +422,7 @@ pub(super) async fn apply_download(
         UpdateReservation::Idle(permit) => Some(permit),
         UpdateReservation::Stopped => None,
         UpdateReservation::Successor => {
-            return rolling::Handoff {
+            let result = rolling::Handoff {
                 daemon,
                 root,
                 previous,
@@ -402,6 +435,13 @@ pub(super) async fn apply_download(
             }
             .run(cancellation)
             .await;
+            if let Some(countdown) = countdown.take() {
+                countdown.finish(matches!(
+                    result.as_ref(),
+                    Ok((_, Some(RestartIfRunningOutcome::Restarted)))
+                ));
+            }
+            return result;
         }
     };
 
@@ -477,6 +517,9 @@ pub(super) async fn apply_download(
         RestartIfRunningOutcome::NotRunning
     };
     selected(daemon, root, name, &settings, source).await;
+    if let Some(countdown) = countdown {
+        countdown.finish(/*installed*/ true);
+    }
     Ok((UpdateLoopControl::Continue, Some(outcome)))
 }
 

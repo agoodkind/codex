@@ -47,6 +47,7 @@ tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v4"] }
 # [ag] Verify and extract fork releases on macOS, Linux, and Windows.
 flate2 = { workspace = true }
 httpdate = { workspace = true }
