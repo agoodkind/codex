@@ -1,5 +1,8 @@
 //! Dashboard rows, paging, metadata clipping and status-filter regressions.
 
+#[path = "agent_center/style_tests.rs"]
+mod style_tests; // [ag] Compare Agent Center fields with the shared picker.
+
 use super::*;
 use crate::app::agents_overview_discovery::HistorySort;
 use crate::app::agents_overview_view::StartingTask;

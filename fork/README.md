@@ -1123,6 +1123,7 @@ Fork Rust tests:
 | [MCP invocation and replay](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft`, `ag_mcp_replay_restores_only_the_original_draft`, `ag_mcp_replay_keeps_quoted_guides`, `ag_mcp_ide_context_keeps_the_command_editable` |
 | [MCP menu and reload commands](../codex-rs/tui/src/chatwidget/tests/mcp_menu_tests.rs) | The tests cover main and side chats, delayed saves, repeat input, stale replies, spacing when Search opens and closes, focus after refresh, and retries after a timeout. |
 | [Picker layout and colors](../codex-rs/tui/src/bottom_pane/list_selection_view/ag_picker_tests.rs) | The tests check spacing, filtering, keyboard navigation, pointer input, and the contrast between the Search label and the query across terminal palettes. |
+| [Agent command center](../codex-rs/tui/src/app/agent_center/style_tests.rs) | Search and Rename use the shared picker colors. The test checks label contrast, text emphasis, and cursor placement across terminal palettes. |
 | [MCP project settings and reconnects](../codex-rs/app-server/tests/suite/v2/mcp_server_status/management.rs) | `ag_mcp_menu_applies_project_overrides_and_reconnects_exact_servers` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Suggestion policy](../codex-rs/suggestion-policy/src/tests.rs) | The tests cover provider overrides, sampling and stale responses. |

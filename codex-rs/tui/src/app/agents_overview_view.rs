@@ -708,7 +708,9 @@ impl AgentsOverviewView {
             }
             AgentsOverviewGroup::NeedsYou => ("Needs input", "●".red()),
             AgentsOverviewGroup::Working => ("Working", "●".green()),
-            AgentsOverviewGroup::Ready => ("Ready", "○".cyan()),
+            AgentsOverviewGroup::Ready => {
+                ("Ready", Span::styled("○", crate::style::accent_style()))
+            }
             AgentsOverviewGroup::Finished => ("Inactive", "○".dim()),
         }
     }
@@ -718,23 +720,28 @@ impl AgentsOverviewView {
             return;
         };
         let (status, dot) = Self::status(row);
+        let styles = crate::bottom_pane::picker_style::ForkPickerStyles::new(
+            /*background*/ None, /*focus*/ None,
+        );
         let width = usize::from(area.width);
         let model = crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
             Line::from(vec![
-                "Model: ".dim(),
-                model_name(&row.thread).to_string().into(),
+                Span::styled("Model: ", styles.heading()),
+                Span::styled(model_name(&row.thread).to_string(), styles.value),
             ]),
             width,
         );
         let reasoning = crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
             Line::from(vec![
-                "Reasoning: ".dim(),
-                row.thread
-                    .reasoning_effort
-                    .as_ref()
-                    .map_or("Unknown", ReasoningEffort::as_str)
-                    .to_string()
-                    .into(),
+                Span::styled("Reasoning: ", styles.heading()),
+                Span::styled(
+                    row.thread
+                        .reasoning_effort
+                        .as_ref()
+                        .map_or("Unknown", ReasoningEffort::as_str)
+                        .to_owned(),
+                    styles.value,
+                ),
             ]),
             width,
         );
@@ -751,7 +758,7 @@ impl AgentsOverviewView {
             model,
             reasoning,
             Line::default(),
-            Line::from("Project".dim()),
+            Line::styled("Project", styles.heading()),
             Line::from(row.thread.cwd.to_string()),
         ];
         lines.extend(row.details.usage_lines.clone());
@@ -762,7 +769,7 @@ impl AgentsOverviewView {
             .and_then(|git| git.branch.as_ref())
         {
             lines.push(Line::default());
-            lines.push("Branch".dim().into());
+            lines.push(Line::styled("Branch", styles.heading()));
             lines.push(branch.clone().into());
         }
         // Keep destinations attached to their text through wrapping and clipping.
@@ -782,7 +789,7 @@ impl AgentsOverviewView {
                 .unwrap_or(&row.thread.preview),
         );
         let prompt_start = crate::wrapping::word_wrap_lines(lines.clone(), width).len();
-        lines.extend([Line::default(), Line::from("Prompt".dim())]);
+        lines.extend([Line::default(), Line::styled("Prompt", styles.heading())]);
         let prompt = crate::markdown_render::render_markdown_lines_with_width_and_cwd(
             match preview.as_str() {
                 "" => "No prompt available.",
@@ -804,7 +811,7 @@ impl AgentsOverviewView {
             if let Some((message, cwd)) = &row.details.last_message {
                 details.extend(plain_hyperlink_lines(vec![
                     Line::default(),
-                    "Last message".dim().into(),
+                    Line::styled("Last message", styles.heading()),
                 ]));
                 details.extend(
                     crate::markdown_render::render_markdown_lines_with_width_and_cwd(
