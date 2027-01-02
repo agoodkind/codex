@@ -149,13 +149,10 @@ impl TextLayout {
                 }
                 Content::Image {
                     preview: Some(image),
-                    request,
                     ..
                 } if image.columns <= self.image_width() => {
                     let indent = self.width - self.image_width();
-                    for _ in 0..image
-                        .rows_with_controls(request.as_ref().is_some_and(|r| r.tile.is_some()))
-                    {
+                    for _ in 0..image.rows {
                         self.insert_presentation_row(row, pos, 0, Line::default());
                         self.rows[row].detail_inset = indent;
                         row += 1;

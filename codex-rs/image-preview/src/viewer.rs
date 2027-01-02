@@ -57,7 +57,7 @@ impl Viewer {
         self.pressed.as_ref().filter(|hit| {
             matches!(
                 hit.action,
-                Action::External | Action::Fullscreen | Action::Remove
+                Action::Widen | Action::Fullscreen | Action::Remove
             )
         })
     }
@@ -94,7 +94,7 @@ impl Viewer {
 
     pub fn activate(&mut self, hit: Hit, mouse: Option<MouseEvent>) -> Effect {
         match hit.action {
-            Action::Toggle => {
+            Action::Toggle | Action::Widen => {
                 if !self.collapse(&hit) {
                     self.expanded.push(hit);
                 }
@@ -224,9 +224,10 @@ impl Viewer {
                                 Action::External => {
                                     return Effect::Open(view.source.clone().viewer_source());
                                 }
-                                Action::Toggle | Action::Fullscreen | Action::CollapseRow => {
-                                    self.fullscreen = None
-                                }
+                                Action::Toggle
+                                | Action::Widen
+                                | Action::Fullscreen
+                                | Action::CollapseRow => self.fullscreen = None,
                             }
                         }
                     }

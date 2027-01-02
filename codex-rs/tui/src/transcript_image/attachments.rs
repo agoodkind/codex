@@ -25,16 +25,6 @@ pub(crate) fn preview(source: &Attachment) -> Option<Preview> {
 }
 
 impl TranscriptImage {
-    pub(crate) fn rows_with_controls(&self, interactive: bool) -> u16 {
-        let area = Rect::new(0, 0, self.columns, self.rows);
-        if interactive {
-            self.rows
-                .saturating_add(Corners::Preview.control_rows(area))
-        } else {
-            self.rows
-        }
-    }
-
     pub(crate) fn centered_in(&self, area: Rect) -> Rect {
         Rect::new(
             area.x + (area.width - self.columns) / 2,
@@ -77,15 +67,6 @@ impl Draft {
             Corners::Draft
         } else {
             Corners::Hidden
-        }
-    }
-
-    pub(super) fn image_budget(&self, available: u16) -> u16 {
-        // Layout reserves one trailing row. Keep room for the other two draft actions.
-        if self.interactive && available >= 6 {
-            available - 2
-        } else {
-            available
         }
     }
 

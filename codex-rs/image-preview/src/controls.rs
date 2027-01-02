@@ -1,10 +1,10 @@
-//! [ag] Keep controls in terminal cells outside the image pixels.
+//! [ag] Size corner targets in terminal cells, including optional text beside each icon.
 use crate::Action;
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
-pub const TRASH: &str = "X";
-pub const REMOVE: &str = "[X Remove]";
+pub const ICON_COLUMNS: u16 = 2;
+pub const TRASH: &str = "×";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Corners {
@@ -15,65 +15,32 @@ pub enum Corners {
 
 impl Corners {
     pub fn buttons(self, area: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let visible = self != Self::Hidden && !Self::small(area);
-        let draft = self == Self::Draft;
-        let (remove, external, fullscreen) = (REMOVE, "[Open externally ↗]", "[Full screen]");
-        let left = Rect::new(area.x, area.y, remove.width() as u16, 1);
+        let visible = self != Self::Hidden && area.width >= 2 * ICON_COLUMNS && area.height >= 2;
+        let (widen, fullscreen) = if area.width >= 24 && area.height >= 4 {
+            (" Widen", "Full screen ")
+        } else if area.width >= 14 && area.height >= 4 {
+            (" Widen", "")
+        } else {
+            ("", "")
+        };
         let right = |y, label: &str| {
-            let width = label.width() as u16;
+            let width = ICON_COLUMNS + label.width() as u16;
             Rect::new(area.right().saturating_sub(width), y, width, 1)
         };
-        let top = right(area.y, external);
-        let bottom = right(area.bottom().saturating_sub(1), fullscreen);
+        let bottom = area.bottom().saturating_sub(1);
         [
-            (visible && draft && !left.intersects(top)).then_some((left, remove, Action::Remove)),
-            visible.then_some((top, external, Action::External)),
-            (visible && !bottom.intersects(top)).then_some((
-                bottom,
-                fullscreen,
-                Action::Fullscreen,
-            )),
+            (visible && self == Self::Draft).then(|| (right(area.y, ""), "", Action::Remove)),
+            visible.then(|| {
+                (
+                    Rect::new(area.x, bottom, ICON_COLUMNS + widen.width() as u16, 1),
+                    widen,
+                    Action::Widen,
+                )
+            }),
+            visible.then(|| (right(bottom, fullscreen), fullscreen, Action::Fullscreen)),
         ]
         .into_iter()
         .flatten()
-    }
-
-    pub fn small(area: Rect) -> bool {
-        area.width < 31 || area.height < 4
-    }
-
-    pub fn control_rows(self, image: Rect) -> u16 {
-        if !Self::small(image) || image.is_empty() {
-            return 0;
-        }
-        match self {
-            Self::Draft => 3,
-            Self::Preview => 2,
-            Self::Hidden => 0,
-        }
-    }
-
-    pub fn below(self, image: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let labels = match image.width {
-            0..=11 => ["Open", "Full", "Remove"],
-            12..=19 => ["Open", "Full screen", "Remove"],
-            _ => ["[Open externally]", "[Full screen]", "[Remove]"],
-        };
-        let actions = [Action::External, Action::Fullscreen, Action::Remove];
-        labels
-            .into_iter()
-            .zip(actions)
-            .take(usize::from(self.control_rows(image)))
-            .enumerate()
-            .map(move |(index, (label, action))| {
-                let area = Rect::new(
-                    image.x,
-                    image.bottom().saturating_add(index as u16),
-                    image.width,
-                    1,
-                );
-                (area, label, action)
-            })
     }
 
     pub fn targets(self, area: Rect) -> impl Iterator<Item = (Rect, Action)> {
@@ -85,18 +52,18 @@ impl Corners {
     pub fn strips(self, area: Rect) -> (Rect, Rect) {
         let mut top = Rect { height: 1, ..area };
         let mut bottom = Rect {
-            y: area.height - 1,
+            y: area.bottom().saturating_sub(1),
             ..top
         };
         for (rect, _, action) in self.buttons(area) {
             match action {
-                Action::Remove => {
-                    top.x = rect.right();
-                    top.width -= rect.width;
+                Action::Remove => top.width -= rect.width,
+                Action::Widen => {
+                    bottom.x = rect.right();
+                    bottom.width -= rect.width;
                 }
-                Action::External => top.width -= rect.width,
                 Action::Fullscreen => bottom.width -= rect.width,
-                Action::Toggle | Action::CollapseRow => {}
+                Action::External | Action::Toggle | Action::CollapseRow => {}
             }
         }
 

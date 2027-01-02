@@ -129,18 +129,6 @@ impl PreviewRows {
         }
     }
 
-    /// The gap between rows already provides space for the first button.
-    pub fn place_preview(&mut self, columns: u16, rows: u16, corners: crate::Corners) -> Rect {
-        let extra = corners
-            .control_rows(Rect::new(0, 0, columns, rows))
-            .saturating_sub(1);
-        let area = self.place(columns, rows.saturating_add(extra));
-        Rect {
-            height: rows,
-            ..area
-        }
-    }
-
     pub fn place(&mut self, columns: u16, rows: u16) -> Rect {
         if self.next.x > 0 && self.next.x.saturating_add(columns) > self.bounds.width {
             self.next.x = 0;

@@ -38,7 +38,7 @@ mod tests;
 pub(crate) struct Viewer {
     overlay: Overlay,
     controls: Vec<Hit>,
-    draft_focus: Option<Attachment>,
+    draft_focus: Option<(Attachment, Action)>,
     state: codex_image_preview::Viewer,
     image: FullscreenImage,
 }
@@ -75,7 +75,7 @@ impl App {
         let draft_sources = chat.draft_images().to_vec();
         let viewer = &mut chat.fork.previews;
         viewer.state.retain_drafts(&draft_sources);
-        if viewer.draft_focus.as_ref().is_some_and(|source| {
+        if viewer.draft_focus.as_ref().is_some_and(|(source, _)| {
             matches!(source, Attachment::Draft(image) if !draft_sources.contains(image.as_ref()))
         }) {
             viewer.draft_focus = None;
@@ -85,10 +85,14 @@ impl App {
             images.draft.preferred = rows;
             images.draft.interactive = interactive;
             let expanded: Vec<_> = viewer.state.expanded_drafts().cloned().collect();
-            images.draft.reveal_focus = images.draft.focus != viewer.draft_focus
+            let focus = viewer
+                .draft_focus
+                .as_ref()
+                .map(|(source, _)| source.clone());
+            images.draft.reveal_focus = images.draft.focus != focus
                 || (viewer.draft_focus.is_some() && images.draft.expanded != expanded);
             images.draft.expanded = expanded;
-            images.draft.focus = viewer.draft_focus.clone();
+            images.draft.focus = focus;
         }
         self.transcript_view.configure_previews(rows, sent);
     }
@@ -97,6 +101,7 @@ impl App {
         self.chat_widget
             .composer_images
             .iter()
+            .filter(|_| !self.chat_widget.question_panel_visible())
             .flat_map(|images| images.draft.hits.borrow().clone())
             .chain(self.transcript_view.preview_hits())
             .collect()
@@ -104,17 +109,21 @@ impl App {
 
     pub(super) fn hovered_preview(&self, position: Option<Position>) -> Option<Rect> {
         let point = position?;
-        let controls = &self.chat_widget.fork.previews.controls;
-        if let (Some(first), Some(last)) = (controls.first(), controls.last())
-            && first.area.y == first.hover.bottom()
-            && first.area.union(last.area).contains(point)
-        {
-            return Some(first.hover);
-        }
         self.preview_targets()
             .into_iter()
             .find(|hit| hit.hover.contains(point))
             .map(|hit| hit.hover)
+    }
+
+    pub(super) fn hovered_image_button(&self, position: Option<Position>) -> Option<Rect> {
+        let point = position?;
+        self.chat_widget
+            .fork
+            .previews
+            .controls
+            .iter()
+            .find(|hit| hit.area.contains(point))
+            .map(|hit| hit.area)
     }
 
     fn attachment_hit(&self, x: u16, y: u16) -> Option<Hit> {
@@ -173,15 +182,22 @@ impl App {
         event: &TuiEvent,
         open: impl FnOnce(&mut App, Attachment),
     ) -> bool {
+        let question = self.chat_widget.question_panel_visible();
         if !tui.is_owned_screen()
             || self.overlay.is_some()
-            || !self.chat_widget.no_modal_or_popup_active()
+            || (!question && !self.chat_widget.no_modal_or_popup_active())
             || self.agents_overview_present()
         {
             return false;
         }
         let fullscreen = self.chat_widget.fork.previews.state.fullscreen.is_some();
-        if !fullscreen && let Some(effect) = self.draft_preview_input(event) {
+        if question && !fullscreen && !matches!(event, TuiEvent::Mouse(_)) {
+            return false;
+        }
+        if !question
+            && !fullscreen
+            && let Some(effect) = self.draft_preview_input(event)
+        {
             return self.apply_preview_effect(tui, event, effect, open);
         }
         let (input, hit) = match event {
@@ -193,6 +209,7 @@ impl App {
                             | MouseEventKind::Up(MouseButton::Left)
                     ) {
                     self.attachment_hit(mouse.column, mouse.row)
+                        .filter(|hit| !question || hit.owner.is_some())
                 } else {
                     None
                 };
@@ -203,7 +220,11 @@ impl App {
             _ => return false,
         };
         let viewer = &mut self.chat_widget.fork.previews;
+        let was_pressed = viewer.state.pressed_control().is_some();
         let effect = viewer.state.input(input, hit);
+        if was_pressed != viewer.state.pressed_control().is_some() {
+            tui.frame_requester().schedule_frame();
+        }
         if fullscreen != viewer.state.fullscreen.is_some() {
             viewer.image = FullscreenImage::default();
         }
@@ -269,6 +290,10 @@ impl App {
                     return Some(Effect::Redraw);
                 }
                 MouseEventKind::Down(MouseButton::Left) => viewer.draft_focus = None,
+                MouseEventKind::Moved if viewer.draft_focus.is_some() => {
+                    viewer.draft_focus = None;
+                    return Some(Effect::Redraw);
+                }
                 _ => {}
             }
             return None;
@@ -284,16 +309,21 @@ impl App {
             return None;
         }
         let tiles = draft.tiles.borrow();
-        let position = tiles
-            .iter()
-            .position(|hit| viewer.draft_focus.as_ref() == Some(&hit.attachment));
+        let position = viewer.draft_focus.as_ref().and_then(|(source, action)| {
+            tiles
+                .iter()
+                .position(|hit| &hit.attachment == source)
+                .map(|index| (index, *action))
+        });
         use codex_image_preview::DraftNavigation;
 
-        match codex_image_preview::draft_navigation(&tiles, position, key.code, can_focus, |hit| {
-            viewer.state.is_expanded(hit)
-        }) {
-            DraftNavigation::Focus(next) => {
-                viewer.draft_focus = next.map(|index| tiles[index].attachment.clone());
+        match codex_image_preview::draft_navigation(&tiles, position, key.code, can_focus) {
+            DraftNavigation::Focus(index, action) => {
+                viewer.draft_focus = Some((tiles[index].attachment.clone(), action));
+                Some(Effect::Redraw)
+            }
+            DraftNavigation::Leave => {
+                viewer.draft_focus = None;
                 Some(Effect::Redraw)
             }
             DraftNavigation::Collapse(index) => {
@@ -328,18 +358,20 @@ impl App {
         frames: &FrameRequester,
         mouse: Option<crossterm::event::MouseEvent>,
     ) {
-        let hover = self
-            .hovered_preview(mouse.map(|mouse| Position::new(mouse.column, mouse.row)))
-            .or_else(|| {
-                self.chat_widget
-                    .fork
-                    .previews
-                    .state
-                    .pressed_control()
-                    .map(|hit| hit.hover)
-            });
+        let pointer = mouse.map(|mouse| Position::new(mouse.column, mouse.row));
+        let hover = self.hovered_preview(pointer).or_else(|| {
+            self.chat_widget
+                .fork
+                .previews
+                .state
+                .pressed_control()
+                .map(|hit| hit.hover)
+        });
         self.chat_widget.fork.previews.controls.clear();
-        if self.overlay.is_some() || !self.chat_widget.no_modal_or_popup_active() {
+        if self.overlay.is_some()
+            || (!self.chat_widget.no_modal_or_popup_active()
+                && !self.chat_widget.question_panel_visible())
+        {
             return;
         }
         let Some(protocol) = self.transcript_view.image_protocol else {
@@ -351,8 +383,24 @@ impl App {
             viewer.image.paint(view, frame, frames, protocol, cell_size);
             return;
         }
-        let Some(area) = hover else { return };
+        if hover.is_none() && viewer.draft_focus.is_none() {
+            return;
+        }
         let hits = self.preview_targets();
+        let selected = self
+            .chat_widget
+            .fork
+            .previews
+            .draft_focus
+            .as_ref()
+            .and_then(|(focus, action)| {
+                hits.iter()
+                    .find(|hit| hit.owner.is_none() && &hit.attachment == focus)
+                    .map(|hit| (hit.hover, *action))
+            });
+        let Some(area) = selected.map(|(rect, _)| rect).or(hover) else {
+            return;
+        };
         let Some(hit) = hits
             .iter()
             .find(|hit| hit.hover == area && hit.action != Action::CollapseRow)
@@ -376,66 +424,46 @@ impl App {
         } else {
             Corners::Preview
         };
-        let placement = &frame.image_placements[index];
-        let image_area = Rect::new(0, 0, placement.image.columns, placement.image.rows);
-        if Corners::small(image_area) {
-            if placement.first_row + usize::from(area.height) != usize::from(image_area.height) {
-                return;
-            }
-            let bounds = if hit.owner.is_some() {
-                self.transcript_view.preview_bounds()
-            } else {
-                let Some(images) = &self.chat_widget.composer_images else {
-                    return;
-                };
-                let viewport = images.draft.viewport.get();
-                Rect {
-                    height: viewport.height.saturating_add(1),
-                    ..viewport
-                }
-            };
-            for (rect, label, action) in corners.below(area) {
-                if !toolbar_space(frame, rect, bounds) {
-                    break;
-                }
-                let width = usize::from(rect.width);
-                let text = if width < 20 {
-                    format!("{label:^width$}")
-                } else {
-                    format!("{label:width$}")
-                };
-                frame.buffer.set_string(
-                    rect.x,
-                    rect.y,
-                    text,
-                    crate::style::footer_hint_label_style()
-                        .add_modifier(ratatui::style::Modifier::REVERSED),
-                );
-                self.chat_widget.fork.previews.controls.push(Hit {
-                    action,
-                    area: rect,
-                    ..hit.clone()
-                });
-            }
-        } else {
-            let viewer = &mut self.chat_widget.fork.previews;
-            viewer.overlay.show(frame, index, corners);
-            viewer.controls.extend(hits.into_iter().filter(|hit| {
-                hit.hover == area && !matches!(hit.action, Action::Toggle | Action::CollapseRow)
-            }));
+        let placement = &mut frame.image_placements[index];
+        placement.image = self
+            .chat_widget
+            .fork
+            .previews
+            .overlay
+            .highlighted(&placement.image);
+        let viewer = &mut self.chat_widget.fork.previews;
+        viewer.controls.extend(hits.into_iter().filter(|hit| {
+            hit.hover == area && !matches!(hit.action, Action::Toggle | Action::CollapseRow)
+        }));
+        let active = viewer
+            .state
+            .pressed_control()
+            .and_then(|pressed| {
+                viewer
+                    .controls
+                    .iter()
+                    .find(|button| pressed.same_image(button) && pressed.action == button.action)
+            })
+            .or_else(|| {
+                selected
+                    .and_then(|(_, action)| viewer.controls.iter().find(|hit| hit.action == action))
+            })
+            .map(|hit| hit.area)
+            .or_else(|| self.hovered_image_button(pointer));
+        self.chat_widget
+            .fork
+            .previews
+            .overlay
+            .show(frame, index, corners, active);
+        if let Some(button) = active {
+            frame.buffer.set_style(
+                button,
+                ratatui::style::Style::default()
+                    .fg(ratatui::style::Color::Rgb(62, 181, 255))
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            );
         }
     }
-}
-
-fn toolbar_space(frame: &Frame<'_>, row: Rect, bounds: Rect) -> bool {
-    bounds.intersection(frame.area()).intersection(row) == row
-        && !frame
-            .image_placements
-            .iter()
-            .any(|p| p.area.intersects(row))
-        && row
-            .positions()
-            .all(|point| frame.buffer[point].symbol().trim().is_empty())
 }
 
 impl FullscreenImage {
