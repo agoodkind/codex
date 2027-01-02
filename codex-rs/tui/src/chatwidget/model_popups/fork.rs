@@ -17,11 +17,9 @@ impl ChatWidget {
             ..SelectionViewParams::picker()
         };
         let (subtitle, model) = match model {
-            Ok(model) if !model.supported_reasoning_efforts.is_empty() => (
-                "Higher effort gives this subagent more time to reason and can slow its replies."
-                    .to_owned(),
-                Some(model),
-            ),
+            Ok(model) if !model.supported_reasoning_efforts.is_empty() => {
+                (team::EFFORT_GUIDANCE.to_owned(), Some(model))
+            }
             Ok(_) => (
                 "This model does not offer reasoning levels.".to_owned(),
                 None,

@@ -127,7 +127,7 @@ The waiting mode disables separate asynchronous messages. Progress updates remai
 
 Choose **Sessions > Startup mode** in `/config` to start new chats in Default, Plan or Delegation. The terminal saves this preference as `tui.startup_mode`. Resuming a chat preserves its saved mode.
 
-After Codex proposes a plan, select **Implement Plan With Subagents**. The terminal shows the team, coordinator, subagents, and tools together. Choose a delegation level to see its suggested tools. Press **Space** or **Enter** to change a tool. Select **Implement Plan** to start work. **Back** and **Esc** return to the plan without starting work.
+After Codex proposes a plan, select **Implement Plan With Subagents**. The team summary lists each agent on a separate line with its provider, model, and reasoning effort. Choose a delegation level to see its suggested tools. Press **Space** or **Enter** to change a tool. Select **Implement Plan** to start work. **Back** and **Esc** return to the plan without starting work.
 
 Press **Shift+Tab** in the composer to cycle through Default, Plan and Delegation without opening a menu. Codex skips Delegation until a team exists. During startup, Codex counts each press and shows the pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
 
@@ -259,10 +259,10 @@ After saving a recommendation in settings, choose a default delegation level and
 To choose each member manually, follow these steps.
 
 1. Open `/delegation` and select **New Team**. If a team already exists, open **Manage Teams** first.
-2. Enter an optional name. Select **Coordinator** and choose an account, a model and a reasoning effort when available.
-3. Open **Subagents** and select **Add Subagent**. Choose an account, a model and a reasoning effort when the model offers a choice.
-4. Choose a capability. **Speed** suits quick lookups and simple edits. **Balanced** suits implementation and review. **Deep** suits complex investigations. This choice guides task assignment without changing the model’s reasoning effort.
-5. Add more subagents as needed. Multiple members can share a capability or use one model with different reasoning efforts.
+2. Enter an optional name. Select **Coordinator** and choose a model. Keep **Model Default** or open **Reasoning Effort** to choose a level. Select **Save Coordinator**.
+3. Open **Subagents** and select **Add Subagent**. Choose a model to see its reasoning effort and capability.
+4. Keep **Balanced** or select another capability. **Speed** suits quick lookups and simple edits. **Balanced** suits implementation and review. **Deep** suits complex investigations. This choice guides task assignment without changing the model’s reasoning effort.
+5. Select **Save Subagent** to add the model to the list. Add more subagents as needed. Multiple members can share a capability or use one model with different reasoning efforts.
 6. Press **Esc** or select **Back** to return to **New Team**. Select **Save Team** to write the team to `delegation.teams`. Older model pairs open as teams with one Balanced subagent.
 
 To edit a subagent, open **Manage Teams**, select a team and open **Subagents**. Select a member to change its model, reasoning effort or capability. Select **Save Subagent** to return to the team editor. **Undo Removal** restores the last member removed from the open roster. **Save Team** saves all changes together. Chats use the new settings the next time they select that team. Sending another message keeps the current settings.
@@ -1355,7 +1355,7 @@ Fork Rust tests:
 | [Team setup defaults](../codex-rs/tui/src/app/fork_settings/delegation/after_setup/tests.rs) | `ag_team_setup_access_returns_to_levels_and_can_keep_global_setting`, `ag_team_setup_saves_access_without_enabling_the_team_in_the_current_chat` |
 | [Team menus](../codex-rs/settings/src/subagent/tests.rs) | `ag_team_picker_lists_every_member_and_uses_provider_display_names`, `ag_plan_requires_a_team_and_preserves_custom_tools_until_the_level_changes`, `ag_provider_overrides_identify_the_inherited_team`, `ag_empty_team_preferences_open_the_editor_with_their_own_return_destination`, `ag_team_edits_preserve_permissions_and_the_original_chat`, `ag_deleting_a_team_uses_saved_names_and_clears_only_its_overrides` |
 | [Team name entry](../codex-rs/tui/src/bottom_pane/custom_prompt_view_tests.rs) | `ag_prompt_back_cancels_without_submitting_the_draft` |
-| [Team model picker](../codex-rs/tui/src/chatwidget/tests/team_model_picker.rs) | `ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort`, `ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effort_unset` |
+| [Team model picker](../codex-rs/tui/src/chatwidget/tests/team_model_picker.rs) | `ag_team_model_search_accepts_the_current_model_without_changing_effort`, `ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effort_unset` |
 | [Team member selection](../codex-rs/core/tests/suite/agent_teams.rs) | `ag_team_members_configure_children_and_nested_spawns`, `ag_team_config_reload_preserves_selection_until_a_team_switch` |
 | [Startup mode selection](../codex-rs/tui/src/chatwidget/tests/startup_submission_tests.rs) | `ag_startup_shift_tab_applies_to_first_turn_in_restored_mode`, `ag_failed_live_startup_switch_keeps_cli_prompt_and_pending_draft` |
 | [Live mode changes](../codex-rs/app-server/tests/suite/v2/turn_settings_update.rs) | `ag_switch_mode_changes_next_request_and_follow_up` checks that `turn/mode/switch` updates the active turn and later requests in the same chat. |

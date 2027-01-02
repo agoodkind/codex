@@ -42,6 +42,10 @@ impl RosterDraft {
 }
 
 impl MemberDraft {
+    pub fn is_new(&self) -> bool {
+        self.index == self.roster.team.team.subagents.len()
+    }
+
     pub fn update_existing(&mut self) -> color_eyre::Result<()> {
         let member = self
             .roster
@@ -91,7 +95,15 @@ pub fn edit(config: &Delegation, draft: Draft, labels: &TeamLabels, selected: us
                 "Choose a Model ›".into()
             },
             COORDINATOR_DESCRIPTION,
-            Action::PickCoordinator(draft.clone()),
+            if draft.team.coordinator.is_configured() {
+                Action::EditCoordinator(
+                    draft.clone(),
+                    draft.team.coordinator.clone(),
+                    MEMBER_MODEL_ROW,
+                )
+            } else {
+                Action::PickCoordinator(draft.clone())
+            },
         ),
         value(
             "Subagents",
@@ -223,7 +235,7 @@ pub fn roster(draft: RosterDraft, labels: &TeamLabels, selected: usize) -> Menu 
     result
 }
 
-fn reasoning_effort_label(effort: Option<&ReasoningEffort>) -> String {
+pub(super) fn reasoning_effort_label(effort: Option<&ReasoningEffort>) -> String {
     match effort {
         Some(ReasoningEffort::XHigh) => "Extra High".into(),
         Some(ReasoningEffort::Custom(effort)) => effort.clone(),
@@ -236,63 +248,100 @@ fn reasoning_effort_label(effort: Option<&ReasoningEffort>) -> String {
     }
 }
 
+fn model_settings(
+    target: &TeamTarget,
+    labels: &TeamLabels,
+    model: Action,
+    effort: Action,
+) -> Vec<Choice> {
+    vec![
+        value(
+            "Model",
+            format!("{} ›", model_label(target, labels)),
+            "Change the provider or model.",
+            model,
+        ),
+        value(
+            "Reasoning Effort",
+            format!(
+                "{} ›",
+                reasoning_effort_label(target.reasoning_effort.as_ref())
+            ),
+            "Adjust how long this model reasons.",
+            effort,
+        ),
+    ]
+}
+
+pub fn edit_coordinator(
+    draft: Draft,
+    target: TeamTarget,
+    labels: &TeamLabels,
+    selected: usize,
+) -> Menu {
+    let mut items = model_settings(
+        &target,
+        labels,
+        Action::PickCoordinatorModel(draft.clone(), target.clone()),
+        Action::PickCoordinatorEffort(
+            draft.clone(),
+            target.clone(),
+            model_name(&target, labels).into(),
+        ),
+    );
+    let mut saved = draft.clone();
+    saved.team.coordinator = target;
+    items.push(item("Save Coordinator", Action::SaveCoordinator(saved)));
+    let mut result = menu(
+        "delegation-edit-coordinator",
+        "Coordinator",
+        items,
+        selected,
+        Action::Edit(draft, 1),
+    );
+    result.subtitle = Some("The coordinator assigns tasks and reviews results.".into());
+    result
+}
+
 pub fn edit_member(draft: MemberDraft, labels: &TeamLabels, selected: usize) -> Menu {
     let back = Action::Roster(draft.roster.clone(), draft.index);
-    let save = Action::SaveMember(draft.roster.team.clone());
-    let name = draft.roster.team.team.name.trim();
-    let subtitle = "Capability helps the coordinator choose who handles a task. Reasoning effort controls how long the model thinks about it.".to_owned();
-    let removal_description = if name.is_empty() {
-        "Remove this model from the team.".into()
-    } else {
-        format!("Remove this model from {name}.")
-    };
     let model = model_name(&draft.member.target, labels);
-    let mut result = menu(
-        "delegation-edit-member",
-        &format!("Edit Subagent · {model}"),
-        vec![
-            value(
-                "Model",
-                format!("{} ›", model_label(&draft.member.target, labels)),
-                "Change the provider or model.",
-                Action::PickMemberModel(draft.clone()),
-            ),
-            value(
-                "Reasoning Effort",
-                format!(
-                    "{} ›",
-                    reasoning_effort_label(draft.member.target.reasoning_effort.as_ref())
-                ),
-                "Adjust how long this model reasons.",
-                Action::PickMemberEffort(draft.clone(), model.into()),
-            ),
-            value(
-                "Capability",
-                format!("{} ›", draft.member.capability.label()),
-                "Choose the tasks this model handles.",
-                Action::Capability(draft.clone()),
-            ),
-            describe(
-                item("Remove Subagent", Action::RemoveMember(draft)),
-                removal_description,
-            ),
-            item("Save Subagent", save),
-        ],
-        selected,
-        back,
+    let mut items = model_settings(
+        &draft.member.target,
+        labels,
+        Action::PickMemberModel(draft.clone()),
+        Action::PickMemberEffort(draft.clone(), model.into()),
     );
-    result.subtitle = Some(subtitle);
+    items.push(value(
+        "Capability",
+        format!("{} ›", draft.member.capability.label()),
+        "Choose the tasks this model handles.",
+        Action::Capability(draft.clone()),
+    ));
+    let title = if draft.is_new() {
+        "Add Subagent".to_owned()
+    } else {
+        let name = draft.roster.team.team.name.trim();
+        let removal = if name.is_empty() {
+            "Remove this model from the team.".into()
+        } else {
+            format!("Remove this model from {name}.")
+        };
+        items.push(describe(
+            item("Remove Subagent", Action::RemoveMember(draft.clone())),
+            removal,
+        ));
+        format!("Edit Subagent · {model}")
+    };
+    items.push(item("Save Subagent", Action::SaveMember(draft)));
+    let mut result = menu("delegation-edit-member", &title, items, selected, back);
+    result.subtitle = Some("Choose which tasks this subagent handles.".into());
     result
 }
 
 pub fn capabilities(draft: MemberDraft, labels: &TeamLabels) -> Menu {
     let target = target_label(&draft.member.target, labels);
-    let is_new = draft.index == draft.roster.team.team.subagents.len();
-    let back = if is_new {
-        Action::PickNewMemberModel(draft.clone())
-    } else {
-        Action::EditMember(draft.clone(), MEMBER_CAPABILITY_ROW)
-    };
+    let back = Action::EditMember(draft.clone(), MEMBER_CAPABILITY_ROW);
     let items = Capability::ALL
         .into_iter()
         .map(|capability| {
@@ -301,13 +350,15 @@ pub fn capabilities(draft: MemberDraft, labels: &TeamLabels) -> Menu {
                 Capability::Balanced => ("Everyday coding", "Implement a feature and write tests."),
                 Capability::Deep => ("Complex problems", "Diagnose an intermittent failure."),
             };
+            let mut updated = draft.clone();
+            updated.member.capability = capability;
             Choice {
-                is_current: !is_new && capability == draft.member.capability,
+                is_current: capability == draft.member.capability,
                 ..value(
                     capability.label(),
                     best_for.into(),
                     example,
-                    Action::SetCapability(draft.clone(), capability),
+                    Action::EditMember(updated, MEMBER_CAPABILITY_ROW),
                 )
             }
         })

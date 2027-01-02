@@ -71,9 +71,10 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
                 let (starts_group, secondary_action) = match &event {
                     Event::Delegation(action) => match action.as_ref() {
                         Action::Save(_) | Action::PanelActivate => (true, Some("Exit")),
-                        Action::SaveMember(_) | Action::PanelExit | Action::LaunchPlan(..) => {
-                            (true, Some("Back"))
-                        }
+                        Action::SaveCoordinator(_)
+                        | Action::SaveMember(_)
+                        | Action::PanelExit
+                        | Action::LaunchPlan(..) => (true, Some("Back")),
                         Action::AddMember(_)
                         | Action::RemoveMember(_)
                         | Action::ConfirmDelete(_) => (true, None),

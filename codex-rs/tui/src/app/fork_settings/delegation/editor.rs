@@ -72,22 +72,45 @@ impl App {
                 return Ok(());
             }
             Action::PickCoordinator(draft) => {
+                self.pick_coordinator_model(draft, None);
+                return Ok(());
+            }
+            Action::PickCoordinatorModel(draft, target) => {
+                self.pick_coordinator_model(draft, Some(target));
+                return Ok(());
+            }
+            Action::EditCoordinator(draft, target, selected) => {
+                let (labels, error) = self.team_editor_labels(server, &config, &draft).await;
+                let mut view = ui::edit_coordinator(draft, target, &labels, selected);
+                show_menu_error(&mut view, error);
+                view
+            }
+            Action::PickCoordinatorEffort(draft, target, name) => {
                 let cancel = draft.clone();
-                let current = draft
-                    .team
-                    .coordinator
-                    .is_configured()
-                    .then(|| draft.team.coordinator.clone());
-                self.chat_widget.open_team_model_picker(
-                    TeamRole::Coordinator,
-                    current,
-                    move |target, tx| {
-                        let mut draft = draft.clone();
-                        draft.team.coordinator = target;
-                        send(tx, Action::Edit(draft, 1));
+                self.chat_widget.open_team_effort_picker(
+                    name,
+                    target.clone(),
+                    move |chosen, tx| {
+                        send(
+                            tx,
+                            Action::EditCoordinator(draft.clone(), chosen, ui::MEMBER_EFFORT_ROW),
+                        )
                     },
-                    move |tx| send(tx, Action::Edit(cancel.clone(), 1)),
+                    move |tx| {
+                        send(
+                            tx,
+                            Action::EditCoordinator(
+                                cancel.clone(),
+                                target.clone(),
+                                ui::MEMBER_EFFORT_ROW,
+                            ),
+                        )
+                    },
                 );
+                return Ok(());
+            }
+            Action::SaveCoordinator(draft) => {
+                self.show_team_editor(server, draft, 1, None, false).await;
                 return Ok(());
             }
             Action::Roster(draft, selected) => {
@@ -96,21 +119,28 @@ impl App {
                 show_menu_error(&mut view, error);
                 view
             }
+            Action::SaveMember(mut draft) if draft.is_new() => {
+                draft.roster.team.team.subagents.push(draft.member);
+                let (labels, error) = self
+                    .team_editor_labels(server, &config, &draft.roster.team)
+                    .await;
+                let mut view = ui::roster(draft.roster, &labels, draft.index + 1);
+                show_menu_error(&mut view, error);
+                view
+            }
             Action::SaveMember(draft) => {
-                self.show_team_editor(server, draft, ui::ROSTER_ROW, None, false)
+                self.show_team_editor(server, draft.roster.team, ui::ROSTER_ROW, None, false)
                     .await;
                 return Ok(());
             }
             Action::AddMember(roster) => {
-                self.pick_new_member_model(roster, None);
-                return Ok(());
-            }
-            Action::PickNewMemberModel(draft) => {
-                self.pick_new_member_model(draft.roster, Some(draft.member));
+                self.pick_new_member_model(roster);
                 return Ok(());
             }
             Action::EditMember(mut draft, selected) => {
-                draft.update_existing()?;
+                if !draft.is_new() {
+                    draft.update_existing()?;
+                }
                 let (labels, error) = self
                     .team_editor_labels(server, &config, &draft.roster.team)
                     .await;
@@ -120,9 +150,9 @@ impl App {
             }
             Action::PickMemberModel(draft) => {
                 let cancel = draft.clone();
-                self.chat_widget.open_team_model_only_picker(
+                self.chat_widget.open_team_model_picker(
                     TeamRole::Subagent,
-                    draft.member.target.clone(),
+                    Some(draft.member.target.clone()),
                     move |target, tx| {
                         let mut draft = draft.clone();
                         draft.member.target = target;
@@ -156,21 +186,6 @@ impl App {
                     .team_editor_labels(server, &config, &draft.roster.team)
                     .await;
                 ui::capabilities(draft, &labels)
-            }
-            Action::SetCapability(mut draft, capability) => {
-                draft.member.capability = capability;
-                let (labels, error) = self
-                    .team_editor_labels(server, &config, &draft.roster.team)
-                    .await;
-                let mut view = if draft.index == draft.roster.team.team.subagents.len() {
-                    draft.roster.team.team.subagents.push(draft.member);
-                    ui::roster(draft.roster, &labels, draft.index + 1)
-                } else {
-                    draft.update_existing()?;
-                    ui::edit_member(draft, &labels, ui::MEMBER_CAPABILITY_ROW)
-                };
-                show_menu_error(&mut view, error);
-                view
             }
             Action::RemoveMember(draft) => {
                 let mut roster = draft.roster;
@@ -364,29 +379,48 @@ impl App {
         (labels, provider_error)
     }
 
-    fn pick_new_member_model(&mut self, roster: RosterDraft, member: Option<Member>) {
+    fn pick_coordinator_model(&mut self, draft: Draft, target: Option<TeamTarget>) {
+        let cancel = match &target {
+            Some(current) => {
+                Action::EditCoordinator(draft.clone(), current.clone(), ui::MEMBER_MODEL_ROW)
+            }
+            None => Action::Edit(draft.clone(), 1),
+        };
+        self.chat_widget.open_team_model_picker(
+            TeamRole::Coordinator,
+            target,
+            move |target, tx| {
+                send(
+                    tx,
+                    Action::EditCoordinator(draft.clone(), target, ui::MEMBER_MODEL_ROW),
+                )
+            },
+            move |tx| send(tx, cancel.clone()),
+        );
+    }
+
+    fn pick_new_member_model(&mut self, roster: RosterDraft) {
         let index = roster.team.team.subagents.len();
-        let target = member.as_ref().map(|member| member.target.clone());
         let cancel = roster.clone();
         self.chat_widget.open_team_model_picker(
             TeamRole::Subagent,
-            target,
+            None,
             move |target, tx| {
                 let member = Member {
-                    id: member.as_ref().map_or_else(
-                        || Uuid::new_v4().simple().to_string(),
-                        |member| member.id.clone(),
-                    ),
+                    id: Uuid::new_v4().simple().to_string(),
                     target,
                     capability: Capability::Balanced,
                 };
                 send(
                     tx,
-                    Action::Capability(MemberDraft {
-                        roster: roster.clone(),
-                        index,
-                        member,
-                    }),
+                    Action::EditMember(
+                        MemberDraft {
+                            roster: roster.clone(),
+                            index,
+                            member,
+                        },
+                        ui::MEMBER_MODEL_ROW,
+                    ),
                 );
             },
             move |tx| send(tx, Action::Roster(cancel.clone(), index)),

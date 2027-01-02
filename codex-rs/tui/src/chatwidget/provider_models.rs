@@ -451,7 +451,7 @@ impl ChatWidget {
                     provider,
                     active,
                     choices,
-                    (view_id, (view_id == root_id).then_some(label.as_str())),
+                    (view_id == root_id).then_some(label.as_str()),
                     &mut keys.rows,
                     &mut items,
                 );
@@ -496,7 +496,7 @@ impl ChatWidget {
                 provider,
                 active,
                 choices,
-                (view_id, Some(&label)),
+                Some(&label),
                 &mut keys.search,
                 &mut search_items,
             );
@@ -680,11 +680,10 @@ impl ChatWidget {
         provider: &PickerProvider,
         active: bool,
         choices: Result<Vec<ModelPreset>, Unavailable>,
-        view: (&'static str, Option<&str>),
+        label: Option<&str>,
         ids: &mut Vec<String>,
         items: &mut Vec<SelectionItem>,
     ) {
-        let (view_id, label) = view;
         let provider_id = &provider.id;
         let team = self.fork.provider_picker.team.as_ref();
         let search = label.map_or_else(String::new, |name| {
@@ -723,8 +722,8 @@ impl ChatWidget {
                 ));
                 continue;
             }
-            let direct = if let Some(team) = team {
-                team.accepts_model_directly(provider_id, &preset)
+            let direct = if team.is_some() {
+                true
             } else {
                 match preset.supported_reasoning_efforts.as_slice() {
                     [] => !Self::is_advanced_reasoning_effort(&preset.default_reasoning_effort),
@@ -751,7 +750,7 @@ impl ChatWidget {
                 |team| team.is_current_model(&provider_id, &preset.model),
             );
             let actions = if let Some(team) = team {
-                team.model_actions(view_id, provider_id, preset.clone())
+                vec![team.model_action(provider_id, preset.model.clone())]
             } else {
                 let chosen = preset.clone();
                 vec![Box::new(move |tx: &AppEventSender| {

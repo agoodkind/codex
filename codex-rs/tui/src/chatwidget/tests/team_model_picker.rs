@@ -1,7 +1,5 @@
 use super::*;
 use crate::app_event::PickerProvider;
-use crate::chatwidget::provider_models::PROVIDER_MODELS_VIEW_ID;
-use crate::chatwidget::provider_models::team::TEAM_ADVANCED_VIEW_ID;
 use crate::chatwidget::provider_models::team::TEAM_MODELS_VIEW_ID;
 use crate::chatwidget::provider_models::team::TEAM_REASONING_VIEW_ID;
 use codex_config::config_toml::ModelPickerPreference;
@@ -78,7 +76,7 @@ fn assert_row(popup: &str, label: &str, middle: &str, right: &str) {
 }
 
 #[tokio::test]
-async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
+async fn ag_team_model_search_accepts_the_current_model_without_changing_effort() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let chat_model = chat.selected_model_and_effort();
     let chat_provider = chat.config.model_provider_id.clone();
@@ -202,68 +200,6 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         chat.handle_key_event(KeyCode::Char(character).into());
     }
     enter(&mut chat, &mut events);
-    let effort = render_bottom_popup(&chat, 60);
-    assert!(
-        effort.contains("Higher effort gives the model") && effort.contains("Back"),
-        "{effort}"
-    );
-    let (options, footer) = effort.split_once("Back").unwrap();
-    assert!(options.contains("Diagnose a recurring bug."), "{effort}");
-    assert!(!footer.contains("Diagnose a recurring bug."), "{effort}");
-    let effort = render_bottom_popup(&chat, 120);
-    assert_row(&effort, "Level", "Best For", "Example");
-    assert_row(
-        &effort,
-        "Low",
-        "Simple tasks",
-        "Find references to a function.",
-    );
-    assert_row(
-        &effort,
-        "Medium",
-        "Everyday work",
-        "Implement a new feature.",
-    );
-    assert_row(
-        &effort,
-        "High",
-        "Complex tasks",
-        "Diagnose a recurring bug.",
-    );
-    assert_row(
-        &effort,
-        "Extra High",
-        "Difficult problems",
-        "Investigate a race condition.",
-    );
-    assert_eq!(
-        chat.bottom_pane
-            .selected_index_for_present_view(TEAM_REASONING_VIEW_ID),
-        Some(4)
-    );
-    enter(&mut chat, &mut events);
-    assert_eq!(
-        chat.bottom_pane
-            .selected_index_for_present_view(TEAM_ADVANCED_VIEW_ID),
-        Some(1)
-    );
-    chat.handle_key_event(KeyCode::Down.into());
-    enter(&mut chat, &mut events);
-    assert_eq!(
-        chat.bottom_pane
-            .selected_index_for_present_view(TEAM_REASONING_VIEW_ID),
-        Some(4)
-    );
-    chat.handle_key_event(KeyCode::Esc.into());
-    assert_eq!(
-        chat.bottom_pane.active_view_id(),
-        Some(PROVIDER_MODELS_VIEW_ID)
-    );
-    assert!(render_bottom_popup(&chat, 120).contains("search-id"));
-    assert!(picked.lock().unwrap().is_none());
-    enter(&mut chat, &mut events);
-    enter(&mut chat, &mut events);
-    enter(&mut chat, &mut events);
     assert_eq!(*picked.lock().unwrap(), Some(draft));
     assert!(chat.no_modal_or_popup_active());
     assert_eq!(chat.selected_model_and_effort(), chat_model);
@@ -276,7 +212,7 @@ async fn ag_add_subagent_picker_does_not_prefer_the_chat_model() {
     let mut first = get_available_model(&chat, "gpt-5.5");
     first.model = "first".into();
     first.display_name = "First Model".into();
-    first.supported_reasoning_efforts.clear();
+    assert!(!first.supported_reasoning_efforts.is_empty());
     let mut preferred = first.clone();
     preferred.model = "preferred".into();
     preferred.display_name = "Preferred Model".into();
@@ -301,7 +237,10 @@ async fn ag_add_subagent_picker_does_not_prefer_the_chat_model() {
     let picker = render_bottom_popup(&chat, 120);
     assert!(!picker.contains("(current)"), "{picker}");
     enter(&mut chat, &mut events);
-    assert_eq!(picked.lock().unwrap().as_ref().unwrap().model, "first");
+    let target = picked.lock().unwrap().take().expect("selected model");
+    assert_eq!(target.model, "first");
+    assert_eq!(target.reasoning_effort, None);
+    assert!(chat.no_modal_or_popup_active());
 }
 
 #[tokio::test]
@@ -442,11 +381,7 @@ async fn ag_edit_subagent_effort_back_and_escape_preserve_unavailable_targets() 
     };
     let cancelled = Arc::new(std::sync::Mutex::new(0));
     for (key, providers, expected) in [
-        (
-            KeyCode::Esc,
-            Vec::new(),
-            "The subagent's provider is unavailable.",
-        ),
+        (KeyCode::Esc, Vec::new(), "This provider is unavailable."),
         (
             KeyCode::Enter,
             vec![provider("work", "Work", None)],
@@ -487,9 +422,9 @@ async fn ag_edit_subagent_model_preserves_effort_for_the_same_provider_and_model
     let picked = Arc::new(std::sync::Mutex::new(Vec::new()));
     for provider_id in ["home", "work"] {
         let picked_target = picked.clone();
-        chat.open_team_model_only_picker(
+        chat.open_team_model_picker(
             TeamRole::Subagent,
-            draft.clone(),
+            Some(draft.clone()),
             move |target, _| picked_target.lock().unwrap().push(target),
             |_| panic!("selecting a model should accept the edit"),
         );
@@ -505,7 +440,7 @@ async fn ag_edit_subagent_model_preserves_effort_for_the_same_provider_and_model
             draft.clone(),
             TeamTarget {
                 provider: "work".into(),
-                reasoning_effort: Some(ReasoningEffortConfig::Medium),
+                reasoning_effort: None,
                 ..draft
             },
         ],
