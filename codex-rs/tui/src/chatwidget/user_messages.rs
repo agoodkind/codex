@@ -688,7 +688,13 @@ pub(super) fn user_message_display_for_history(
         UserMessageHistoryRecord::UserMessageText => message,
         UserMessageHistoryRecord::Override(_) => user_message_for_restore(message, history_record),
     };
-    ChatWidget::user_message_display_from_parts(
+    let targets = crate::task_mentions::targets::Targets::from_draft(
+        &message.text,
+        &message.text_elements,
+        &message.mention_bindings,
+    )
+    .visible(&message.text);
+    let mut display = ChatWidget::user_message_display_from_parts(
         message.text,
         message.text_elements,
         message
@@ -697,7 +703,9 @@ pub(super) fn user_message_display_for_history(
             .map(|image| image.path)
             .collect(),
         message.remote_image_urls,
-    )
+    );
+    display.targets = targets;
+    display
 }
 
 pub(super) fn merge_user_messages_with_history_record(
@@ -751,6 +759,7 @@ pub(super) fn merge_user_messages_with_history_record(
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UserMessageDisplay {
+    pub(crate) targets: crate::task_mentions::targets::Targets,
     pub(crate) message: String,
     // Keep distinct replies distinct when their visible question and answer text match.
     pub(super) replies: Vec<crate::async_question_reply::AsyncQuestionReply>,
@@ -1109,6 +1118,7 @@ impl ChatWidget {
             crate::user_prompt::extract_prompt_request_with_offset(&message);
         if let Some(replies) = replies.or_else(|| crate::async_question_reply::parse(message)) {
             return UserMessageDisplay {
+                targets: Default::default(),
                 message: crate::async_question_reply::display_replies(&replies),
                 replies,
                 text_elements: Vec::new(),
@@ -1137,6 +1147,7 @@ impl ChatWidget {
             .collect();
 
         UserMessageDisplay {
+            targets: Default::default(),
             message: message.to_string(),
             replies: Vec::new(),
             remote_image_urls,
@@ -1244,18 +1255,18 @@ impl ChatWidget {
             text_elements.extend(spans);
             text_elements.sort_by_key(|element| element.byte_range.start);
         }
-        (message, text_elements) = crate::task_mentions::decode_mention_links_omitting_spans(
-            &message,
-            text_elements,
-            unassigned,
-        );
-
-        Self::user_message_display_from_parts(
+        let mut targets = crate::task_mentions::targets::Targets::default();
+        (message, text_elements) =
+            crate::task_mentions::decode_targets(&message, text_elements, unassigned, &mut targets);
+        let targets = targets.visible(&message);
+        let mut display = Self::user_message_display_from_parts(
             message,
             text_elements,
             local_images,
             remote_image_urls,
-        )
+        );
+        display.targets = targets;
+        display
     }
 }
 

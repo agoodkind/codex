@@ -341,8 +341,14 @@ fn item_to_cells(
             };
             let message = item.message();
             let replies = crate::async_question_reply::parse(&message).unwrap_or_default();
+            let mut targets = crate::task_mentions::targets::Targets::default();
             let (message, elements) = if replies.is_empty() {
-                crate::task_mentions::decode_mention_links(&message, item.text_elements())
+                crate::task_mentions::decode_targets(
+                    &message,
+                    item.text_elements(),
+                    &Default::default(),
+                    &mut targets,
+                )
             } else {
                 (
                     crate::async_question_reply::display_replies(&replies),
@@ -356,6 +362,7 @@ fn item_to_cells(
                 item.image_urls(),
             );
             let cell = cell
+                .with_targets(targets)
                 .with_async_replies(replies, cwd)
                 .with_cloud_prompt_id(Some(item.client_id.unwrap_or(item.id)));
             cells.push(Arc::new(cell));

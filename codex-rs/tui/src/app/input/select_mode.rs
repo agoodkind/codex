@@ -21,7 +21,7 @@ impl App {
             || (tui.is_owned_screen()
                 && self.overlay.is_none()
                 && (self.focused_document().map_or_else(
-                    || self.transcript_view.is_select_mode(),
+                    || self.focused_transcript().is_select_mode(),
                     super::super::sidebar_document::Document::is_select_mode,
                 )));
         if !select_mode {
@@ -31,7 +31,7 @@ impl App {
         let search_editing = transcript.is_some_and(TranscriptOverlay::is_search_editing)
             || (self.overlay.is_none()
                 && self.focused_document().map_or_else(
-                    || self.transcript_view.is_search_editing(),
+                    || self.focused_transcript().is_search_editing(),
                     super::super::sidebar_document::Document::is_search_editing,
                 ));
         let (code, modifiers) =

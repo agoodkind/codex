@@ -15,6 +15,7 @@ pub(crate) enum SidebarTab {
     Chat(codex_protocol::ThreadId),
     Document(uuid::Uuid),
     Subagents,
+    Preview,
 }
 
 /// Adjacent tabs have one unpainted, noninteractive terminal column between them.

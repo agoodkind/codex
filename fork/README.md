@@ -291,6 +291,8 @@ New chats use V2 tools when agents are available. Changing models keeps those to
 
 Reopening a V1 chat preserves its transcript and previous results. New tasks use fresh V2 workers. Reopening the chat again restores those workers. Existing V3 chats keep their original messaging behavior.
 
+When a saved V2 worker lacks a task path, Codex checks its recorded session and parent before restoring it. The parent still controls input to that worker.
+
 The model lookup tool `list_agent_models` groups choices by provider ID. Use `provider_agents.spawn_agent` to share a plain text task with another account. Use `provider_agents.followup_task` for another task on that worker when the runtime supports follow-ups. OpenAI's built-in collaboration tool keeps its private message format.
 
 ### Choose reasoning effort
@@ -413,6 +415,10 @@ Type `@` to open **Chats**. Press the right arrow for **All Results**. When chat
 Both tabs show how long ago each chat changed. Codex uses the creation time when it cannot determine the last update and shows `-` when neither time is available.
 
 Type part of a title, then press Enter or Tab to insert a reference. Codex reads the selected chat when it needs the conversation.
+
+In the full-screen transcript, click a Codex chat mention such as `@rename` in a sent message to read that chat in the sidebar. Chat mentions open the same **Watch only** split view as subagent links. The title appears in the tab. The lower left corner shows the model alongside the reading, search and selection shortcuts. The preview follows new replies until scrolling pauses it. Press End to return to the latest reply. Terminals narrower than 100 columns display the preview at full width.
+
+Select **Open chat** to switch conversations. Press Esc in the preview or click **×** to restore the previous sidebar. Previewing a chat does not take control of it from another terminal.
 
 If Codex cannot read other chats, the picker shows **Chat mentions unavailable**. Keep the picker open to retry automatically. Other results remain available.
 
@@ -1192,6 +1198,8 @@ Fork Rust tests:
 | [Task tools after a CLI restart](../codex-rs/tui/src/dynamic_tools_mcp/fork/tests.rs) | `ag_cli_restart_preserves_only_confirmed_task_callers` |
 | [Daemon tool selection](../codex-rs/mcp-routing/src/chat/tests.rs) | `ag_codex_tui_omits_chat_tools_when_daemon_provides_codex_threads_and_keeps_cloud_read_thread` |
 | [Chat mentions after reconnection](../codex-rs/tui/src/app/tests/session_lifecycle_requests.rs) | `ag_task_mentions_check_the_current_thread_after_reattaching` |
+| [Subagent transcripts](../codex-rs/tui/src/app/sidebar_agent_status_tests.rs) | The tests verify that a parent can control a live subagent while the sidebar displays its transcript. A separate test checks the notice when Codex can only replay saved history. |
+| [Chat previews](../codex-rs/tui/src/app/mention_preview/tests.rs) | The tests check duplicate titles, wrapping, click targets, model labels, search, selection, draft preservation, sidebar restoration and narrow terminals. |
 | [Chat picker](../codex-rs/tui/src/bottom_pane/mentions_v2/popup/fork/tests.rs) | `ag_identical_chat_titles_insert_the_selected_thread`, `ag_chat_mentions_filter_wraps_and_preserves_the_selected_reference`, `ag_chat_mentions_warning_keeps_other_results_selectable` |
 | [Chat timestamps](../codex-rs/tui/src/bottom_pane/mentions_v2/render/fork/tests.rs) | `ag_chat_ages_align_before_titles_at_different_widths` |
 | [Chat search retry](../codex-rs/tui/src/task_mentions/fork/tests.rs) | `ag_chat_mentions_retry_until_readable` |

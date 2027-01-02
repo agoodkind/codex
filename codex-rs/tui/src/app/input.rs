@@ -206,8 +206,9 @@ impl App {
             || {
                 self.focused_document().map_or_else(
                     || {
-                        self.transcript_view.owns_interaction_key(selection_key)
-                            && (self.transcript_view.has_active_interaction()
+                        self.focused_transcript()
+                            .owns_interaction_key(selection_key)
+                            && (self.focused_transcript().has_active_interaction()
                                 || self.backtrack.overlay_preview_active
                                 || crate::transcript_view::JumpTarget::from_key(key_event)
                                     .is_none())
@@ -485,6 +486,16 @@ impl App {
                 _ if self.backtrack.overlay_preview_active => KeymapContextSet::browsing(),
                 Some(_) => KeymapContextSet::transcript(),
                 None => KeymapContextSet::new(KeymapContext::Pager),
+            };
+            return contexts.with_voice_toggle(&self.keymap);
+        }
+        if let Some(view) = self.focused_mention() {
+            let contexts = if view.is_search_editing() {
+                KeymapContextSet::new(KeymapContext::Editor)
+            } else if view.is_select_mode() {
+                KeymapContextSet::transcript().with_transcript_select()
+            } else {
+                KeymapContextSet::transcript()
             };
             return contexts.with_voice_toggle(&self.keymap);
         }

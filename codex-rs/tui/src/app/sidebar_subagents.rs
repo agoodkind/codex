@@ -155,19 +155,21 @@ impl App {
         {
             return false;
         }
-        let parent_owned = self.agents().is_parent_owned(agent);
-        let thread_view = self.thread_views.current_mut();
-        if parent_owned
-            && thread_view.transcript_view.navigate_pager(
-                *key,
-                &thread_view.transcript_cells,
-                &self.keymap.pager,
-            )
-        {
-            tui.frame_requester().schedule_frame();
-            return true;
-        }
-        if key.kind != KeyEventKind::Press
+        if self.agents().is_parent_owned(agent) {
+            let thread = self.thread_views.current_mut();
+            let mut reader = sidebar_reader::SidebarReader {
+                view: &mut thread.transcript_view,
+                cells: &thread.transcript_cells,
+            };
+            match reader.key(*key, &self.keymap) {
+                sidebar_reader::Action::Navigate => {
+                    tui.frame_requester().schedule_frame();
+                    return true;
+                }
+                sidebar_reader::Action::Close => {}
+                sidebar_reader::Action::Unhandled => return false,
+            }
+        } else if key.kind != KeyEventKind::Press
             || self.keymap.list.action_for(*key) != Some(ListAction::Cancel)
         {
             return false;
@@ -268,8 +270,8 @@ impl App {
         }
         let pane = self.threads.sidebars.entry(Some(parent)).or_default();
         let previous_content = pane.visible_content();
-        let previous_agent = pane.agents.detail.replace(agent);
-        pane.show(SidebarContent::Subagents, PaneFocus::Sidebar);
+        let previous_agent = pane.agents.detail;
+        pane.open_transcript(sidebar::TranscriptSource::Agent(agent));
         let result = Box::pin(self.select_agent_thread(tui, server, agent)).await;
         if self.current_displayed_thread_id() != Some(agent) {
             let pane = self.threads.sidebars.entry(Some(parent)).or_default();

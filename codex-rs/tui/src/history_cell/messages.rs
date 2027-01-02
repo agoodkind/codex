@@ -31,6 +31,7 @@ pub(crate) struct UserHistoryCell {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UserMessagePresentation {
+    targets: crate::task_mentions::targets::Targets,
     kind: UserMessageKind,
     cloud_prompt_id: Option<String>,
     reaction: Option<&'static str>,
@@ -131,6 +132,10 @@ fn user_message_element_style(style: Style, accent: Color) -> Style {
 }
 
 impl UserHistoryCell {
+    pub(crate) fn with_targets(mut self, targets: crate::task_mentions::targets::Targets) -> Self {
+        self.presentation.targets = targets;
+        self
+    }
     pub(crate) fn cloud_prompt_id(&self) -> Option<&str> {
         self.presentation.cloud_prompt_id.as_deref()
     }
@@ -259,7 +264,13 @@ impl HistoryCell for UserHistoryCell {
                 };
                 let copy_as_prose = !crate::markdown_copy::has_visible_markup(&markdown, message);
                 let body = if copy_as_prose {
-                    wrap_user_message(message, text_elements, style, wrap_width)
+                    wrap_user_message(
+                        message,
+                        text_elements,
+                        style,
+                        wrap_width,
+                        &self.presentation.targets,
+                    )
                 } else {
                     markdown
                         .into_iter()
@@ -323,6 +334,7 @@ fn wrap_user_message(
     text_elements: &[TextElement],
     style: Style,
     wrap_width: u16,
+    targets: &crate::task_mentions::targets::Targets,
 ) -> Vec<HyperlinkLine> {
     let element_style = user_message_element_style(style, accent_color_on(style.bg));
     if message.is_empty() && text_elements.is_empty() {
@@ -341,7 +353,7 @@ fn wrap_user_message(
         build_user_message_lines_with_elements(message, text_elements, style, element_style)
     };
     let mut wrapped = crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
-        &annotate_web_urls(logical_lines),
+        &targets.annotate(message, annotate_web_urls(logical_lines)),
         wrap_options,
     )
     .into_iter()

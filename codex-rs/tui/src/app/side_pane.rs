@@ -135,7 +135,7 @@ pub(super) struct SidePaneLayout {
 /// The settled chat split used to check pointer events against the last painted frame.
 pub(super) fn layout(app: &App, tui: &Tui, area: Rect) -> Option<SidePaneLayout> {
     match visible_split(app, tui, area)? {
-        SidebarLayout::Chat(panes) => Some(panes),
+        SidebarLayout::Split { peer, .. } => peer,
         SidebarLayout::Panel { .. } => None,
     }
 }
@@ -162,6 +162,27 @@ pub(super) fn split_layout(app: &App, tui: &Tui, area: Rect) -> Option<SidebarLa
         app.panel_focus().unwrap_or(PaneFocus::Main),
         sidebar_areas(app, tui, area, /*fraction*/ 1.0)?,
     )
+}
+
+/// Both transcript sources use this split. Only attached conversations have a second editor.
+pub(super) fn transcript_split(
+    app: &App,
+    child: Option<ThreadId>,
+    focus: PaneFocus,
+    [main, sidebar]: [Rect; 2],
+) -> Option<SidebarLayout> {
+    let [tab_strip, body] = tab_and_body(sidebar);
+    let peer = match child {
+        Some(id) => Some(pair_layout(app, id, [main, sidebar])?),
+        None => None,
+    };
+    Some(SidebarLayout::Split {
+        main,
+        body,
+        tab_strip,
+        focus,
+        peer,
+    })
 }
 
 pub(super) fn pair_layout(
@@ -540,9 +561,20 @@ impl SidePaneLayout {
         keymap: &crate::keymap::RuntimeKeymap,
         watch_only: bool,
     ) {
+        Self::paint_passive(self.passive, peer, frame, settings, keymap, watch_only);
+    }
+
+    pub(super) fn paint_passive(
+        passive: Rect,
+        peer: &mut ThreadView,
+        frame: &mut Frame<'_>,
+        settings: &LocalSettings,
+        keymap: &crate::keymap::RuntimeKeymap,
+        watch_only: bool,
+    ) {
         let area = Rect {
-            width: settings.conversation_width(self.passive.width),
-            ..self.passive
+            width: settings.conversation_width(passive.width),
+            ..passive
         };
         peer.resize_owned_conversation(area.width);
         peer.sync_owned_transcript(area.width, settings, keymap);

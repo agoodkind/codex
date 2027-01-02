@@ -429,7 +429,7 @@ fn ag_rename_samples_and_saves_title() -> color_eyre::Result<()> {
 }
 
 fn check_suggestion(scenario: Scenario) -> color_eyre::Result<()> {
-    crate::app::test_support::run_suggestion_test(move || run_suggestion(scenario))
+    crate::app::test_support::run_embedded_test(move || run_suggestion(scenario))
 }
 
 async fn run_suggestion(scenario: Scenario) -> color_eyre::Result<()> {

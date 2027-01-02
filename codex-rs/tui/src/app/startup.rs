@@ -2354,6 +2354,12 @@ See the Codex keymap documentation for supported actions and examples."
                             {
                                 app.startup_protected_input_boundary = false;
                             }
+                            // [ag] Only the visible mention preview requests updates.
+                            if matches!(event, TuiEvent::Draw)
+                                && let AppRunControl::Exit(reason) = Box::pin(app.tick_preview(tui, &mut backends)).await?
+                            {
+                                break Ok(reason);
+                            }
                             // Keep terminal dispatch off the stack shared with side-thread transitions.
                             match Box::pin(app.handle_tui_event(tui, backends.session_at_mut(displayed_session), event)).await {
                                 Ok(control) => control,
