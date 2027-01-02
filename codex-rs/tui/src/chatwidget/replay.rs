@@ -730,7 +730,12 @@ impl ChatWidget {
                             self.last_rendered_user_message_display = display;
                             self.last_rendered_user_message_client_id = id;
                         }
-                    } else {
+                    } else if !self.show_agent_wait(
+                        &item,
+                        entry.started_at_ms,
+                        entry.completed_at_ms,
+                        restore_running && !finished,
+                    ) {
                         self.replay_thread_item(item, turn_id.clone(), replay_kind);
                     }
                     self.transcript.recording_finished_cloud_text = false;

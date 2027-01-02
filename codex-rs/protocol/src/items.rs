@@ -491,8 +491,20 @@ pub struct CollabAgentToolCallItem {
     pub agents_states: HashMap<ThreadId, AgentStatus>,
 }
 
+/// [ag] Only plaintext content can appear in an activity dropdown.
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SubAgentActivityMessage {
+    Sent(String),
+    Received(String),
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
 pub struct SubAgentActivityItem {
+    /// [ag] Display plaintext messages when the sender provides them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<crate::items::SubAgentActivityMessage>,
     /// Resolved model at sub-agent creation; absent from older records and other activities.
     pub model: Option<String>,
     /// Resolved reasoning effort at sub-agent creation, when known.

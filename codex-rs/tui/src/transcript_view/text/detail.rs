@@ -15,6 +15,7 @@ use super::logical_lines;
 pub(in crate::transcript_view) enum Detail {
     #[default]
     Plain,
+    Message,
     Result,
     Nested,
 }
@@ -30,6 +31,7 @@ impl Detail {
         let indent = crate::history_cell::activity_preview::disclosure_indent(width);
         let columns = match self {
             Self::Plain => 0,
+            Self::Message => 2,
             Self::Result => indent + 2,
             Self::Nested => indent + 4,
         };

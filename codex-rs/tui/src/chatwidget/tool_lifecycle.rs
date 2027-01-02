@@ -172,6 +172,24 @@ impl ChatWidget {
         self.request_redraw();
     }
 
+    pub(super) fn show_agent_wait(
+        &mut self,
+        item: &ThreadItemPayload,
+        start: Option<i64>,
+        end: Option<i64>,
+        live: bool,
+    ) -> bool {
+        let Some(cell) =
+            multi_agents::CollabHistoryCell::timed_wait(item, start, end, live, |id| {
+                self.collab_agent_metadata(id)
+            })
+        else {
+            return false;
+        };
+        self.on_collab_event(cell);
+        true
+    }
+
     pub(super) fn on_collab_agent_tool_call(&mut self, item: ThreadItemPayload) {
         let ThreadItemPayload::CollabAgentToolCall {
             id, tool, status, ..

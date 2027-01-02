@@ -71,12 +71,12 @@ impl TurnRow {
         if let Some(message) =
             cell.and_then(crate::history_cell::thread_message::Message::from_cell)
         {
-            let mut title = message.title();
+            let mut title = message.title.clone();
             title.line.spans[0] = if expanded { "▾ " } else { "▸ " }.into();
             let body = if expanded {
                 crate::markdown::render_markdown_for_viewport_with_list_spacing(
                     &message.body,
-                    Detail::Result.body_width(width),
+                    Detail::Message.body_width(width),
                     crate::markdown_render::ListSpacing::Uniform,
                 )
                 .into_iter()
@@ -88,7 +88,7 @@ impl TurnRow {
             } else {
                 Vec::new()
             };
-            return Detail::Result
+            return Detail::Message
                 .layout(body, auxiliary, width)
                 .with_chat_header(title);
         }
@@ -220,6 +220,11 @@ pub(super) fn is_command(cell: &dyn HistoryCell) -> bool {
 fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
     if let Some(search) = cell.as_any().downcast_ref::<WebSearchCell>() {
         vec![format!("web:{}", search.call_id())]
+    } else if let Some(agent) = cell
+        .as_any()
+        .downcast_ref::<crate::multi_agents::CollabHistoryCell>()
+    {
+        agent.summary_ids()
     } else {
         cell.activity_ids()
     }
@@ -329,6 +334,7 @@ impl TurnDetails {
         let mut plan_answer = None;
         let mut hidden_count = 0;
         let mut searches = std::collections::HashSet::new();
+        let mut waits = std::collections::HashSet::new();
         let mut commands = command_results::Turn::with_lookups(
             cells
                 .iter()
@@ -357,6 +363,15 @@ impl TurnDetails {
             }
             let markdown = any.downcast_ref::<AgentMarkdownCell>();
             let phase = markdown.and_then(|message| message.phase.as_ref());
+            let wait = any
+                .downcast_ref::<crate::multi_agents::CollabHistoryCell>()
+                .and_then(|cell| cell.wait());
+            if let Some((id, _)) = wait
+                && !waits.insert(id)
+            {
+                rows[index].row = Some(TurnRow::Hidden);
+                continue;
+            }
             let calls = cell.tool_call_labels();
             let exec = any.downcast_ref::<ExecCell>();
             let mut outcomes = Vec::new();
@@ -378,13 +393,12 @@ impl TurnDetails {
                 }
             }
             // [ag] Keep thread messages and new review links visible when the turn folds.
-            let thread_message = any
-                .downcast_ref::<crate::history_cell::McpToolCallCell>()
-                .is_some_and(|call| call.is_thread_message())
-                || any
-                    .downcast_ref::<crate::history_cell::DeliveredPromptCell>()
-                    .is_some_and(|call| call.is_thread_message());
-            if command_group::standalone(thread_message, &outcomes) {
+            let thread_message =
+                crate::history_cell::thread_message::Message::from_cell(cell.as_ref()).is_some();
+            if matches!(wait, Some((_, true))) {
+                self.pending.push((start + index, calls.clone()));
+            }
+            if wait.is_some() || command_group::standalone(thread_message, &outcomes) {
                 group.finish(rows, cells);
                 group.summary.outcomes = outcomes.into_iter().rev().collect();
                 group.push(rows, index, summary_ids(cell.as_ref()), calls);

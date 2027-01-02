@@ -434,6 +434,7 @@ fn agent_activity_underlines_the_full_wrapped_label() {
 
     let cell = crate::multi_agents::sub_agent_activity_history_cell(
         &ThreadItemPayload::SubAgentActivity {
+            message: None,
             id: "spawn".into(),
             kind: SubAgentActivityKind::Started,
             agent_thread_id: codex_protocol::ThreadId::new().to_string(),

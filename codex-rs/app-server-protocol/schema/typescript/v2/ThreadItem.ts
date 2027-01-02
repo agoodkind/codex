@@ -8,6 +8,7 @@ import type { LegacyAppPathString } from "../LegacyAppPathString";
 import type { MessagePhase } from "../MessagePhase";
 import type { ReasoningEffort } from "../ReasoningEffort";
 import type { SleepItem } from "../SleepItem";
+import type { SubAgentActivityMessage } from "../SubAgentActivityMessage";
 import type { WebSearchItem } from "../WebSearchItem";
 import type { JsonValue } from "../serde_json/JsonValue";
 import type { AgentMessageDelivery } from "./AgentMessageDelivery";
@@ -166,6 +167,10 @@ reasoningEffort: ReasoningEffort | null,
  * Last known status of the target agents, when available.
  */
 agentsStates: { [key in string]?: CollabAgentState }, } | { "type": "subAgentActivity",
+/**
+ * [ag] Display plaintext messages when the sender provides them.
+ */
+message?: SubAgentActivityMessage,
 /**
  * Resolved model at sub-agent creation; absent from older records and other activities.
  */

@@ -17,6 +17,17 @@ struct SharedTask {
     task: String,
 }
 
+pub(super) fn display_message(
+    message: &AgentMessage,
+) -> Option<codex_protocol::items::SubAgentActivityMessage> {
+    match message {
+        AgentMessage::Plaintext(text) => Some(
+            codex_protocol::items::SubAgentActivityMessage::Sent(text.clone()),
+        ),
+        AgentMessage::Encrypted(_) => None,
+    }
+}
+
 pub(crate) struct Followup;
 
 impl ToolExecutor<ToolInvocation> for Followup {

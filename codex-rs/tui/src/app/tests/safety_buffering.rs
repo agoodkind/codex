@@ -640,6 +640,7 @@ async fn returning_to_a_running_task_restores_its_partial_reply() -> Result<()> 
             })
         };
         let activity = |agent: ThreadId, kind| ThreadItemPayload::SubAgentActivity {
+            message: None,
             id: "activity".into(),
             kind,
             agent_thread_id: agent.to_string(),

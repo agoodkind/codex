@@ -18,22 +18,17 @@ impl McpToolCallCell {
             &inv.tool,
             inv.arguments.as_ref()?,
         )?;
-        let (id, peer) = super::super::thread_message::peer(request.target)?;
-        let mut message = Message {
-            id,
-            action: "Sending message to",
-            label: peer,
-            body: request.prompt.to_owned(),
-        };
-        match self.success() {
-            None => (),
+        let (id, mut peer) = super::super::thread_message::peer(request.target)?;
+        let mut body = request.prompt.to_owned();
+        let action = match self.success() {
+            None => "Sending message to",
             Some(false) => {
-                message.action = "Failed to send message to";
                 let error = match self.result.as_ref()? {
                     Err(error) => error.as_str(),
                     Ok(result) => result.content.first()?.text()?,
                 };
-                message.body = format!("{error}\n\n{}", message.body);
+                body = format!("{error}\n\n{body}");
+                "Failed to send message to"
             }
             Some(true) => {
                 let result = self.result.as_ref()?.as_ref().ok()?;
@@ -48,16 +43,16 @@ impl McpToolCallCell {
                 if let Some(role @ ("Main chat" | "Side chat" | "External chat")) =
                     receipt.get("targetChat").and_then(Value::as_str)
                 {
-                    message.label.push_str(&format!(" ({role})"));
+                    peer.push_str(&format!(" ({role})"));
                 }
-                message.action = if queued {
+                if queued {
                     "Queued message for"
                 } else {
                     "Sent message to"
-                };
+                }
             }
-        }
-        Some(message)
+        };
+        Some(Message::chat(id, action, peer, body))
     }
 }
 

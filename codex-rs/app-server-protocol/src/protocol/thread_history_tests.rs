@@ -3034,6 +3034,7 @@ fn completed_sub_agent_activity_updates_completed_parent_turn() {
         thread_id: ThreadId::new(),
         turn_id: "turn-a".into(),
         item: CoreTurnItem::SubAgentActivity(CoreSubAgentActivityItem {
+            message: None,
             model: Some("gpt-5".into()),
             reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::High),
             id: "spawn-child".into(),
@@ -3068,6 +3069,7 @@ fn completed_sub_agent_activity_updates_completed_parent_turn() {
                 thread_id: ThreadId::new(),
                 turn_id: "turn-a".into(),
                 item: CoreTurnItem::SubAgentActivity(CoreSubAgentActivityItem {
+                    message: None,
                     model: None,
                     reasoning_effort: None,
                     id: "child-turn-completed".into(),
@@ -3088,6 +3090,7 @@ fn completed_sub_agent_activity_updates_completed_parent_turn() {
             [
                 &expected_spawn,
                 &ThreadItemPayload::SubAgentActivity {
+                    message: None,
                     model: None,
                     reasoning_effort: None,
                     id: "child-turn-completed".into(),

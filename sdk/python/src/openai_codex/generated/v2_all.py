@@ -5861,6 +5861,31 @@ class SubAgentActivityKind(Enum):
     completed = "completed"
 
 
+class SentSubAgentActivityMessage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    sent: str
+
+
+class ReceivedSubAgentActivityMessage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    received: str
+
+
+class SubAgentActivityMessage(
+    RootModel[SentSubAgentActivityMessage | ReceivedSubAgentActivityMessage]
+):
+    root: Annotated[
+        SentSubAgentActivityMessage | ReceivedSubAgentActivityMessage,
+        Field(description="[ag] Only plaintext content can appear in an activity dropdown."),
+    ]
+
+
 class SubAgentSourceValue(Enum):
     review = "review"
     compact = "compact"
@@ -6420,6 +6445,10 @@ class SubAgentActivityThreadItem(BaseModel):
     ] = None
     id: str
     kind: SubAgentActivityKind
+    message: Annotated[
+        SubAgentActivityMessage | None,
+        Field(description="[ag] Display plaintext messages when the sender provides them."),
+    ] = None
     model: Annotated[
         str | None,
         Field(

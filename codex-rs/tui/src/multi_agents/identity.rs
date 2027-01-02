@@ -67,7 +67,19 @@ pub(crate) fn styled(id: ThreadId, label: String) -> Line<'static> {
     line
 }
 
-pub(crate) fn action(kind: &SubAgentActivityKind) -> &'static str {
+pub(crate) fn action(
+    kind: &SubAgentActivityKind,
+    message: Option<&codex_protocol::items::SubAgentActivityMessage>,
+) -> &'static str {
+    if matches!(
+        (kind, message),
+        (
+            SubAgentActivityKind::Interacted,
+            Some(codex_protocol::items::SubAgentActivityMessage::Received(_))
+        )
+    ) {
+        return "Received message from";
+    }
     match kind {
         SubAgentActivityKind::Started => "Spawned",
         SubAgentActivityKind::Interacted => "Sent message to",
@@ -79,46 +91,55 @@ pub(crate) fn action(kind: &SubAgentActivityKind) -> &'static str {
 pub(super) fn activity(
     item: &ThreadItemPayload,
     metadata: impl Fn(ThreadId) -> AgentMetadata,
-) -> Option<(WebHyperlinkHistoryCell, Option<ThreadId>)> {
+) -> Option<(HyperlinkLine, Option<ThreadId>)> {
     let ThreadItemPayload::SubAgentActivity {
         kind,
         agent_path,
         agent_thread_id,
         model,
+        message,
         ..
     } = item
     else {
         return None;
     };
-    let action = action(kind);
+    let action = action(kind, message.as_ref());
+    let id = parse_thread_id(agent_thread_id);
+    let agent = id.map(metadata).unwrap_or_default();
+    let missing = id.filter(|_| agent.nickname().is_none());
+    let name = label(agent.nickname(), agent_path);
+    let title = chat_heading(id, action, name, model.as_deref(), true);
+    Some((title, missing))
+}
+
+pub(crate) fn chat_heading(
+    id: Option<ThreadId>,
+    action: &str,
+    peer: String,
+    model: Option<&str>,
+    link: bool,
+) -> HyperlinkLine {
     let mut title = title_text(format!("{action} "));
-    let mut missing = None;
-    if let Some(id) = parse_thread_id(agent_thread_id) {
-        let agent = metadata(id);
-        if agent.nickname().is_none() {
-            missing = Some(id);
-        }
-        let line = styled(id, label(agent.nickname(), agent_path));
+    if let Some(id) = id {
         let start = title.width();
-        title.line.spans.extend(line.spans);
-        title
-            .hyperlinks
-            .push(TerminalHyperlink::agent(start..title.width(), id));
+        let mut label = styled(id, peer);
+        if !link && let Some(relation) = label.spans.get_mut(1) {
+            *relation = relation.clone().not_dim();
+        }
+        title.line.spans.extend(label.spans);
+        if link {
+            title
+                .hyperlinks
+                .push(TerminalHyperlink::agent(start..title.width(), id));
+        }
     } else {
-        title.line.push_span(job(agent_path));
+        title.line.push_span(peer);
     }
-    if let Some(name) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(name) = model.map(str::trim).filter(|s| !s.is_empty()) {
         title
             .line
             .push_span(format!(" [{name}]").dim().italic().not_bold());
     }
-    Some((collab_event(title, Vec::new()), missing))
-}
-
-pub(crate) fn chat_heading(id: ThreadId, action: &str, peer: String) -> HyperlinkLine {
-    let mut title = title_text(format!("{action} "));
-    title.line.spans.extend(styled(id, peer).spans);
-    title.line = title.line.dim();
     title
 }
 

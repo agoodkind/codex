@@ -426,7 +426,7 @@ Codex adds incoming messages to the active turn. The chat displays each message 
 
 When asked to coordinate, Codex should check existing work before contacting another chat. The messaging instructions ask agents to combine necessary requests, omit routine updates and stop replying once they resolve the issue.
 
-The full-screen transcript shows a dimmed heading with the other chat’s title for each incoming and outgoing message. **Side chat** identifies a child of the current chat. **Main chat** identifies its parent. **External chat** identifies another conversation. Open a message to read the full text. Codex uses the last eight characters of the thread ID only when it cannot find a title.
+The full-screen transcript shows the other chat’s title for each incoming and outgoing message. **Side chat** identifies a child of the current chat. **Main chat** identifies its parent. **External chat** identifies another conversation. Codex uses the last eight characters of the thread ID only when it cannot find a title.
 
 ## Message a local Claude Code session
 
@@ -450,7 +450,7 @@ With multi-agent V2, `list_agents` accepts `main:` as a path prefix. The result 
 
 Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
 
-Expand a sent or received message to read it as a dimmed, indented quote. Codex keeps the vertical bar out of copied text.
+Side chat, external chat, and subagent titles start at the left edge of the transcript. Expand a message, assignment, or result to read its text as a dimmed quote with the vertical bar that marks command output. Codex keeps the vertical bar out of copied text. When an older record or an encrypted message lacks display text, expand the subagent title to see the task path.
 
 ## Fork a chat
 
@@ -759,6 +759,8 @@ When a chat starts in the account's home directory, Codex allows the fork's mana
 The terminal decides whether to run the reported command on restart. The report uses the program name `codex`. The restart environment determines which installation that name selects.
 
 ## Expanded activity details
+
+**Waiting** shows elapsed time. **Waited** shows the final duration when Codex has both timestamps. Expand the row to see which agents Codex waited for or whether any agent update or new input could end the wait.
 
 With **Collapse turn details** enabled, Codex keeps the group for new pull requests and merge requests visible after the turn collapses. Click a linked repository and number to open that review. Click the arrow to inspect all results, including any additional review links.
 
@@ -1377,9 +1379,9 @@ Fork Rust tests:
 | [GitHub push links](../codex-rs/push-links/src/tests.rs) | Tests cover branch matching, login selection, shared requests, rate limits and offline replay. |
 | [Push lookup policy](../codex-rs/push-policy/src/tests.rs) | An in-memory cache and a test clock check when a branch match expires and when GitHub requests can resume. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
-| [Thread messages](../codex-rs/tui/src/history_cell/thread_message.rs) | Tests check renamed chats, missing titles, sender relationships, dimmed headings, hidden message bodies, and independent expansion. They also check dimmed quotes, wrapping, and copying without the vertical bar. |
+| [Thread messages](../codex-rs/tui/src/history_cell/thread_message.rs) | Tests check renamed chats, missing titles, sender relationships, bright headings, hidden message bodies, and independent expansion. They also check dimmed quotes, wrapping, and copying without the vertical bar. |
 | [Side chat continuation](../codex-rs/tui/src/app/tests/side_chat_policy_tests.rs) | Tests check that canceling the wait removes the notice and preserves queued input. |
-| [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt or manual interruption from a tool group as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
+| [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt or manual interruption from a tool group as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. They check subagent assignments, messages, results, wait durations, and wait targets. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |
 | [Patch output](../codex-rs/tui/src/chatwidget/tests/patch_output_tests.rs) | The tests check that a completed edit updates its original diff and a failed edit shows its diagnostic. |
 | [Tool image previews](../codex-rs/tui/src/transcript_view/image_requests/source_tests.rs) | The test checks that valid images stay with their call when a tool also returns invalid image data. |

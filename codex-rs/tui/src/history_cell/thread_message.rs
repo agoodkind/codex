@@ -10,23 +10,39 @@ use std::sync::Mutex;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Message {
-    pub(super) id: ThreadId,
-    pub(super) action: &'static str,
-    pub(super) label: String,
+    pub(crate) title: HyperlinkLine,
     pub(crate) body: String,
 }
 
 impl Message {
-    pub(crate) fn heading(&self) -> String {
-        format!("{} {}", self.action, self.label)
+    pub(super) fn chat(id: ThreadId, action: &str, label: String, body: String) -> Self {
+        Self {
+            title: crate::multi_agents::identity::chat_heading(
+                Some(id),
+                action,
+                label,
+                None,
+                false,
+            ),
+            body,
+        }
     }
 
-    pub(crate) fn title(&self) -> HyperlinkLine {
-        crate::multi_agents::identity::chat_heading(self.id, self.action, self.label.clone())
+    pub(crate) fn heading(&self) -> String {
+        self.title
+            .line
+            .spans
+            .iter()
+            .skip(1)
+            .map(|span| span.content.as_ref())
+            .collect()
     }
 
     pub(crate) fn from_cell(cell: &dyn HistoryCell) -> Option<&Self> {
         let any = cell.as_any();
+        if let Some(agent) = any.downcast_ref::<crate::multi_agents::CollabHistoryCell>() {
+            return agent.chat_message();
+        }
         if let Some(sent) = any.downcast_ref::<super::McpToolCallCell>() {
             return sent.chat_message();
         }

@@ -237,6 +237,7 @@ struct MessagePublication {
 /// Clones follow one logical delivery through queues and share its consumption state.
 #[derive(Clone)]
 pub(crate) struct MessageDelivery {
+    pub(crate) sender: ThreadId, // [ag] Attribute received messages.
     kind: AgentCommunicationKind,
     pub(crate) source_tool_call_id: Option<ToolCallId>,
     predecessor: Option<SamplingPredecessor>,
@@ -250,6 +251,7 @@ impl MessageDelivery {
         unconfirmed_results: Option<&Arc<AtomicUsize>>,
     ) -> Self {
         let mut delivery = Self {
+            sender: context.sender_thread_id,
             kind: context.kind,
             source_tool_call_id: context.source_tool_call_id.clone(),
             predecessor: context.predecessor.clone(),

@@ -7,6 +7,181 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::time::Duration;
 
+#[test]
+fn ag_subagent_dropdown_shows_only_the_selected_message() {
+    use codex_app_server_protocol::SubAgentActivityKind;
+    use codex_app_server_protocol::ThreadItemPayload;
+    use codex_protocol::items::SubAgentActivityMessage::Received;
+    use codex_protocol::items::SubAgentActivityMessage::Sent;
+
+    let agent = codex_protocol::ThreadId::new();
+    let events = [
+        (
+            SubAgentActivityKind::Started,
+            Some(Sent("Build it".into())),
+            "Spawned",
+            "Build it",
+        ),
+        (
+            SubAgentActivityKind::Interacted,
+            Some(Sent("Check it".into())),
+            "Sent message to",
+            "Check it",
+        ),
+        (
+            SubAgentActivityKind::Interacted,
+            Some(Received("Checking".into())),
+            "Received message from",
+            "Checking",
+        ),
+        (
+            SubAgentActivityKind::Completed,
+            Some(Received("**Done**".into())),
+            "Completed",
+            "Done",
+        ),
+        (
+            SubAgentActivityKind::Interrupted,
+            None,
+            "Interrupted",
+            "Task: /root/reviewer",
+        ),
+    ];
+    let cells: Vec<Arc<dyn HistoryCell>> = events
+        .iter()
+        .enumerate()
+        .map(|(index, (kind, message, _, _))| {
+            let item = ThreadItemPayload::SubAgentActivity {
+                id: index.to_string(),
+                kind: *kind,
+                agent_thread_id: agent.to_string(),
+                agent_path: "/root/reviewer".into(),
+                model: Some("Luna".into()),
+                reasoning_effort: None,
+                message: message.clone(),
+            };
+            Arc::new(
+                crate::multi_agents::sub_agent_activity_history_cell(&item, |_| {
+                    crate::multi_agents::AgentMetadata {
+                        agent_nickname: Some("Pauli".into()),
+                        agent_role: None,
+                    }
+                })
+                .unwrap(),
+            ) as Arc<dyn HistoryCell>
+        })
+        .collect();
+    let mut view = TranscriptView::default();
+    parked_screen(&mut view, &cells, None);
+    for (_, _, action, body) in events {
+        let title = format!("{action} Pauli (Reviewer) [Luna]");
+        let closed = text(&render(&mut view, &cells, 80, 22));
+        assert!(!closed.contains(body), "{closed}");
+        let row = closed
+            .lines()
+            .position(|line| line.contains(&format!("▸ {title}")))
+            .unwrap_or_else(|| panic!("{closed}")) as u16;
+        assert!(closed.lines().nth(row as usize).unwrap().starts_with("▸ "));
+        if row > 0 {
+            assert!(
+                closed
+                    .lines()
+                    .nth(row as usize - 1)
+                    .unwrap()
+                    .trim()
+                    .is_empty()
+            );
+        }
+        assert_eq!(
+            view.disclosure_hover_area((0, row).into()).unwrap().width,
+            1
+        );
+        assert!(view.toggle_disclosure_at(&cells, 0, row));
+        let frame = render(&mut view, &cells, 80, 22);
+        let opened = text(&frame);
+        assert!(opened.contains(&format!("▾ {title}")), "{opened}");
+        for suffix in ["(Reviewer)", "[Luna]"] {
+            let x = title.find(suffix).unwrap() as u16 + 2;
+            assert!(
+                frame[(x, row)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::DIM)
+            );
+        }
+        assert!(
+            opened.lines().any(|line| line == format!("│ {body}")),
+            "{opened}"
+        );
+        assert_eq!(opened.matches('│').count(), 1);
+        assert!(
+            !frame[(4, row)]
+                .modifier
+                .contains(ratatui::style::Modifier::DIM)
+        );
+        assert!(
+            frame[(2, row + 1)]
+                .modifier
+                .contains(ratatui::style::Modifier::DIM)
+        );
+        assert!(view.toggle_disclosure_at(&cells, 4, row));
+    }
+}
+
+#[test]
+fn ag_agent_wait_shows_duration_and_target_once() {
+    use codex_app_server_protocol::CollabAgentToolCallStatus;
+    use codex_app_server_protocol::ThreadItemPayload;
+    let agent = codex_protocol::ThreadId::new();
+    for (receivers, target) in [
+        (Vec::new(), "Any agent update or new input"),
+        (vec![agent.to_string()], "Pauli"),
+    ] {
+        let wait = |status, end| {
+            let item = ThreadItemPayload::CollabAgentToolCall {
+                id: "wait".into(),
+                tool: codex_app_server_protocol::CollabAgentTool::Wait,
+                status,
+                sender_thread_id: "parent".into(),
+                receiver_thread_ids: receivers.clone(),
+                agents_states: Default::default(),
+                prompt: None,
+                model: None,
+                reasoning_effort: None,
+            };
+            Arc::new(
+                crate::multi_agents::CollabHistoryCell::timed_wait(
+                    &item,
+                    Some(1000),
+                    end,
+                    end.is_none(),
+                    |_| crate::multi_agents::AgentMetadata {
+                        agent_nickname: Some("Pauli".into()),
+                        agent_role: None,
+                    },
+                )
+                .unwrap(),
+            ) as Arc<dyn HistoryCell>
+        };
+        let mut cells = vec![wait(CollabAgentToolCallStatus::InProgress, None)];
+        let mut view = TranscriptView::default();
+        let live = parked_screen(&mut view, &cells, None);
+        assert!(live.contains("▸ Waiting for "), "{live}");
+        let row = live
+            .lines()
+            .position(|line| line.contains("Waiting"))
+            .unwrap() as u16;
+        assert!(view.toggle_disclosure_at(&cells, 4, row));
+        let opened = turn_screen(&mut view, &cells);
+        assert!(opened.contains(target), "{opened}");
+        cells.push(wait(CollabAgentToolCallStatus::Completed, Some(4000)));
+        parked_screen(&mut view, &cells, None);
+        let done = turn_screen(&mut view, &cells);
+        assert!(done.contains("▾ Waited for 3s"), "{done}");
+        assert!(!done.contains("Waiting"), "{done}");
+        assert!(done.contains(target), "{done}");
+    }
+}
+
 fn call(id: &str) -> McpToolCallCell {
     McpToolCallCell::new(
         id.into(),
@@ -31,6 +206,41 @@ fn result(title: &str) -> CallToolResult {
 
 #[test]
 fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
+    for relation in ["Main chat", "Side chat", "External chat"] {
+        check_thread_message_disclosures(relation);
+    }
+}
+
+fn assert_bright_title(buffer: &ratatui::buffer::Buffer, row: usize, column: u16, relation: &str) {
+    let mut title = String::new();
+    for y in row as u16..buffer.area.height {
+        if y > row as u16 {
+            title.push(' ');
+        }
+        for x in column..buffer.area.width {
+            let cell = &buffer[(x, y)];
+            assert!(
+                !cell.modifier.contains(ratatui::style::Modifier::DIM),
+                "{title}"
+            );
+            title.push_str(cell.symbol());
+            if title.ends_with(')') {
+                assert!(
+                    title
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .ends_with(&format!("({relation})")),
+                    "{title}"
+                );
+                return;
+            }
+        }
+    }
+    panic!("Missing chat relationship in {title}");
+}
+
+fn check_thread_message_disclosures(relation: &str) {
     use codex_app_server_protocol::FunctionCallOutputKind;
     use codex_app_server_protocol::ThreadItemPayload;
     use codex_protocol::models::FunctionCallOutputBody;
@@ -43,7 +253,7 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
             name: "send_message_to_thread".into(),
             kind: Some(FunctionCallOutputKind::Delegation),
             output: FunctionCallOutputBody::Text(format!(
-                "<codex_delegation>\n  <source_thread_id>{id}</source_thread_id>\n  <input>{body}</input>\n</codex_delegation>"
+                "<codex_delegation>\n  <source_thread_id>{id}</source_thread_id>\n  <source_chat>{relation}</source_chat>\n  <input>{body}</input>\n</codex_delegation>"
             )),
         };
         Arc::new(crate::history_cell::DeliveredPromptCell::from_tool_output(&item).unwrap())
@@ -66,7 +276,7 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
         Duration::ZERO,
         Ok(CallToolResult {
             content: vec![],
-            structured_content: Some(json!({"threadId":id,"targetChat":"Main chat"})),
+            structured_content: Some(json!({"threadId":id,"targetChat":relation})),
             is_error: None,
             meta: None,
         }),
@@ -106,17 +316,11 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
                 .find(|(_, line)| line.contains(label))
                 .unwrap();
             let column = line[..line.find(label).unwrap()].chars().count() as u16;
-            for offset in [0, 2] {
-                assert!(
-                    buffer[(column + offset, row as u16)]
-                        .modifier
-                        .contains(ratatui::style::Modifier::DIM)
-                );
-            }
+            assert_bright_title(&buffer, row, column, relation);
         }
     }
     let closed = turn_screen(&mut view, &cells);
-    assert!(closed.contains("(Main chat)"), "{closed}");
+    assert!(closed.contains(&format!("({relation})")), "{closed}");
     for (label, visible, hidden) in [
         ("Sent message to", "private outgoing", "First reply"),
         ("Received message from", "First reply", "private outgoing"),
@@ -136,6 +340,12 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
         for width in [40, 100, 52] {
             let frame = render(&mut view, &cells, width, 22);
             let screen = text(&frame);
+            let (row, title) = screen
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains("▾ "))
+                .unwrap();
+            assert_bright_title(&frame, row, title.find('▾').unwrap() as u16, relation);
             let first = screen
                 .lines()
                 .position(|line| line.contains(visible))
@@ -143,7 +353,7 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
             let rows = screen
                 .lines()
                 .skip(first)
-                .take_while(|line| line.starts_with("    │"))
+                .take_while(|line| line.starts_with('│'))
                 .count();
             let expected = if visible == "private outgoing" {
                 1
@@ -154,7 +364,7 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
             };
             assert_eq!(rows, expected, "{screen}");
             for y in first..first + rows {
-                for x in [4, 6] {
+                for x in [0, 2] {
                     let cell = &frame[(x, y as u16)];
                     if cell.symbol() != " " {
                         assert!(
@@ -164,13 +374,15 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
                     }
                 }
             }
-            view.begin_selection(&cells, 6, first as u16, 1);
+            view.begin_selection(&cells, 2, first as u16, 1);
             view.extend_selection(width - 1, (first + rows - 1) as u16);
             let copied = view.selected_text(&cells).unwrap();
-            assert!(
-                copied.starts_with(visible) && !copied.contains('│'),
-                "{copied}"
-            );
+            let expected_copy = if visible == "private outgoing" {
+                visible
+            } else {
+                "First reply\n\nThis paragraph wraps in a narrow terminal."
+            };
+            assert_eq!(copied, expected_copy);
             view.end_selection(&cells);
         }
         assert!(view.toggle_disclosure_at(&cells, 4, row));

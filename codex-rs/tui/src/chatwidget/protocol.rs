@@ -780,6 +780,14 @@ impl ChatWidget {
         replay_kind: Option<ReplayKind>,
     ) {
         self.restore_realtime_transcripts_before_turn(&notification.turn_id);
+        if self.show_agent_wait(
+            &notification.item.payload,
+            Some(notification.started_at_ms),
+            None,
+            replay_kind.is_none(),
+        ) {
+            return;
+        }
         match notification.item.payload {
             ref item @ ThreadItemPayload::FunctionCallOutput { is_steer: true, .. }
                 if replay_kind.is_none() =>
@@ -975,6 +983,14 @@ impl ChatWidget {
             && let ThreadItemPayload::Reasoning { id, .. } = &notification.item.payload
             && self.status_state.reasoning_item_id.as_ref() != Some(id)
         {
+            return;
+        }
+        if self.show_agent_wait(
+            &notification.item.payload,
+            notification.item.started_at_ms,
+            Some(notification.completed_at_ms),
+            false,
+        ) {
             return;
         }
         self.finish_reasoning_timing(&notification);

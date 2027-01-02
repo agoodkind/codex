@@ -4,12 +4,8 @@ use pretty_assertions::assert_eq;
 use ratatui::style::Modifier;
 
 fn assert_chat_model_style(label: &Span<'_>) {
-    assert!(
-        label
-            .style
-            .add_modifier
-            .contains(Modifier::DIM | Modifier::ITALIC)
-    );
+    assert!(label.style.add_modifier.contains(Modifier::ITALIC));
+    assert!(label.style.add_modifier.contains(Modifier::DIM));
     assert!(label.style.sub_modifier.contains(Modifier::BOLD));
 }
 
@@ -53,6 +49,7 @@ fn ag_nested_activity_refresh_keeps_the_job_link_and_thread_color() {
         (SubAgentActivityKind::Interrupted, "Interrupted"),
     ] {
         let item = ThreadItemPayload::SubAgentActivity {
+            message: None,
             model: Some("Neon xyz".into()),
             reasoning_effort: None,
             id: "item".into(),

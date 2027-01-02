@@ -5,6 +5,60 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_received_agent_activity_shows_only_plaintext_mail_once() {
+    use crate::agent::types::AgentMessage;
+    use crate::agent::types::MessageDeliveryMode;
+    use crate::agent_communication::AgentCommunicationContext;
+    use crate::agent_communication::AgentCommunicationKind;
+    use crate::agent_communication::MessageDelivery;
+    use codex_protocol::items::SubAgentActivityMessage;
+
+    let (session, turn, events) = make_session_and_context_with_rx().await;
+    let sender = ThreadId::new();
+    let author = AgentPath::root().join("reviewer").unwrap();
+    let context = AgentCommunicationContext::new(AgentCommunicationKind::Message, sender);
+    let text = "Reviewed\nPayload:\nOK";
+    for message in [
+        AgentMessage::Encrypted("opaque".into()),
+        AgentMessage::Plaintext(text.into()),
+    ] {
+        let mail = message.into_communication(
+            author.clone(),
+            AgentPath::root(),
+            MessageDeliveryMode::QueueOnly,
+        );
+        let delivery = MessageDelivery::publish(&context, &[], None);
+        session
+            .record_inter_agent_communication(
+                &turn,
+                turn.model_info(),
+                crate::PendingAgentMessage::new(mail, Some(delivery)),
+            )
+            .await;
+    }
+    let mut received = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EventMsg::ItemCompleted(event) = event.msg
+            && let TurnItem::SubAgentActivity(activity) = event.item
+        {
+            received.push((
+                activity.agent_thread_id,
+                activity.agent_path,
+                activity.message,
+            ));
+        }
+    }
+    assert_eq!(
+        received,
+        vec![(
+            sender,
+            author,
+            Some(SubAgentActivityMessage::Received(text.into()))
+        )]
+    );
+}
+
+#[tokio::test]
 async fn record_inter_agent_communication_sets_turn_id_in_rollout_and_resume() {
     let (mut session, turn_context) = make_session_and_context().await;
     let rollout_path = attach_thread_persistence(&mut session).await;

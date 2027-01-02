@@ -2621,20 +2621,28 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
                 event: EventMsg::ItemCompleted(completed),
                 ..
             } => match &completed.item {
-                TurnItem::SubAgentActivity(activity) if activity.id == SPAWN_CALL_ID => {
-                    Some((activity.model.clone(), activity.reasoning_effort.clone()))
-                }
+                TurnItem::SubAgentActivity(activity) if activity.id == SPAWN_CALL_ID => Some((
+                    activity.model.clone(),
+                    activity.reasoning_effort.clone(),
+                    activity.message.clone(),
+                )),
                 _ => None,
             },
             RolloutItem::EventMsg {
                 event: EventMsg::SubAgentActivity(activity),
                 ..
-            } if activity.event_id == SPAWN_CALL_ID => {
-                Some((activity.model.clone(), activity.reasoning_effort.clone()))
-            }
+            } if activity.event_id == SPAWN_CALL_ID => Some((
+                activity.model.clone(),
+                activity.reasoning_effort.clone(),
+                activity.message.clone(),
+            )),
             _ => None,
         })
         .expect("persisted spawn activity");
+    assert_eq!(
+        settings.2,
+        plaintext.then(|| codex_protocol::items::SubAgentActivityMessage::Sent(message.into()))
+    );
     let child_request = wait_for_child_request(&child_request_log).await?;
     let child_body = child_request.body_json();
     let expected_settings = (
@@ -3102,6 +3110,9 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
         assert_eq!(
             completed_item,
             &SubAgentActivityItem {
+                message: Some(codex_protocol::items::SubAgentActivityMessage::Received(
+                    "child done".into()
+                )),
                 model: None,
                 reasoning_effort: None,
                 id: format!("subagent-completed-{child_turn_id}"),
@@ -3415,6 +3426,9 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
             requester_thread_id,
             requester_turn_id,
             SubAgentActivityItem {
+                message: Some(codex_protocol::items::SubAgentActivityMessage::Received(
+                    "peer follow-up finished".into()
+                )),
                 model: None,
                 reasoning_effort: None,
                 id: format!("subagent-completed-{worker_followup_turn_id}"),

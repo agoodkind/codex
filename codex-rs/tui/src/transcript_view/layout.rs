@@ -470,7 +470,10 @@ impl TranscriptView {
                 });
         if let Some(row) = tool_row {
             // Keep tools compact under commentary.
-            presentation.separated = needs_gap;
+            presentation.separated = needs_gap
+                || (index > 0
+                    && crate::history_cell::thread_message::Message::from_cell(cell.as_ref())
+                        .is_some());
             return Some(self.cache.get(cell, width, presentation, || {
                 row.layout(
                     width,
