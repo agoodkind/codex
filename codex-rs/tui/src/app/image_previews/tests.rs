@@ -171,10 +171,47 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
         app.hovered_preview(Some(center(toolbar[1].area))),
         Some(tile)
     );
+    let highlighted = |buffer: &ratatui::buffer::Buffer| {
+        toolbar
+            .iter()
+            .filter(|hit| {
+                buffer[center(hit.area)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            })
+            .map(|hit| hit.action)
+            .collect::<Vec<_>>()
+    };
+    assert!(highlighted(hovered).is_empty());
+    for hit in &toolbar {
+        let point = center(hit.area);
+        app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, point.x, point.y));
+        app.render_owned_transcript(&mut tui, size)?;
+        assert_eq!(
+            highlighted(last_rendered_buffer(&tui.terminal)),
+            [hit.action]
+        );
+    }
     let gap = Position::new(tile.x, tile.bottom());
     assert_eq!(app.hovered_preview(Some(gap)), Some(tile));
     assert!(app.attachment_hit(gap.x, gap.y).is_none());
     let button = center(toolbar[0].area);
+    for (kind, point) in [
+        (MouseEventKind::Down(MouseButton::Left), button),
+        (MouseEventKind::Drag(MouseButton::Left), gap),
+        (MouseEventKind::Up(MouseButton::Left), gap),
+    ] {
+        let event = mouse(kind, point.x, point.y);
+        app.observe_pointer(&mut tui, &event);
+        app.preview_input(&tui, &event, |_, _| panic!("release outside the button"));
+        app.render_owned_transcript(&mut tui, size)?;
+        let active = highlighted(last_rendered_buffer(&tui.terminal));
+        if matches!(kind, MouseEventKind::Up(_)) {
+            assert!(active.is_empty());
+        } else {
+            assert_eq!(active, [Action::External]);
+        }
+    }
     let mut opened = Vec::new();
     for kind in [
         MouseEventKind::Moved,
@@ -376,6 +413,11 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
     assert!(lines[legend + 1].trim().is_empty());
     let controls = &app.chat_widget.fork.previews.controls;
     assert_eq!(controls.len(), 3);
+    assert!(controls.iter().all(|hit| {
+        !last_rendered_buffer(&tui.terminal)[center(hit.area)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    }));
     assert!(
         controls
             .iter()

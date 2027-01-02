@@ -120,6 +120,17 @@ impl App {
             .map(|hit| hit.hover)
     }
 
+    pub(super) fn hovered_image_button(&self, position: Option<Position>) -> Option<Rect> {
+        let point = position?;
+        self.chat_widget
+            .fork
+            .previews
+            .controls
+            .iter()
+            .find(|hit| hit.area.contains(point))
+            .map(|hit| hit.area)
+    }
+
     fn attachment_hit(&self, x: u16, y: u16) -> Option<Hit> {
         let point = Position::new(x, y);
         let viewer = &self.chat_widget.fork.previews;
@@ -214,7 +225,11 @@ impl App {
             _ => return false,
         };
         let viewer = &mut self.chat_widget.fork.previews;
+        let was_pressed = viewer.state.pressed_control().is_some();
         let effect = viewer.state.input(input, hit);
+        if was_pressed != viewer.state.pressed_control().is_some() {
+            tui.frame_requester().schedule_frame();
+        }
         if fullscreen != viewer.state.fullscreen.is_some() {
             viewer.image = FullscreenImage::default();
         }
@@ -339,16 +354,15 @@ impl App {
         frames: &FrameRequester,
         mouse: Option<crossterm::event::MouseEvent>,
     ) {
-        let hover = self
-            .hovered_preview(mouse.map(|mouse| Position::new(mouse.column, mouse.row)))
-            .or_else(|| {
-                self.chat_widget
-                    .fork
-                    .previews
-                    .state
-                    .pressed_control()
-                    .map(|hit| hit.hover)
-            });
+        let pointer = mouse.map(|mouse| Position::new(mouse.column, mouse.row));
+        let hover = self.hovered_preview(pointer).or_else(|| {
+            self.chat_widget
+                .fork
+                .previews
+                .state
+                .pressed_control()
+                .map(|hit| hit.hover)
+        });
         self.chat_widget.fork.previews.controls.clear();
         if self.overlay.is_some()
             || (!self.chat_widget.no_modal_or_popup_active()
@@ -445,8 +459,7 @@ impl App {
                     rect.x,
                     rect.y,
                     text,
-                    crate::style::footer_hint_label_style()
-                        .add_modifier(ratatui::style::Modifier::REVERSED),
+                    crate::style::footer_hint_label_style(),
                 );
                 self.chat_widget.fork.previews.controls.push(Hit {
                     action,
@@ -460,6 +473,24 @@ impl App {
             viewer.controls.extend(hits.into_iter().filter(|hit| {
                 hit.hover == area && !matches!(hit.action, Action::Toggle | Action::CollapseRow)
             }));
+        }
+        let viewer = &self.chat_widget.fork.previews;
+        let active = viewer
+            .state
+            .pressed_control()
+            .and_then(|pressed| {
+                viewer
+                    .controls
+                    .iter()
+                    .find(|button| pressed.same_image(button) && pressed.action == button.action)
+            })
+            .map(|hit| hit.area)
+            .or_else(|| self.hovered_image_button(pointer));
+        if let Some(button) = active {
+            frame.buffer.set_style(
+                button,
+                ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::REVERSED),
+            );
         }
     }
 }
