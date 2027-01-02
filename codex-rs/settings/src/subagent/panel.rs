@@ -22,7 +22,6 @@ pub struct Panel {
 pub enum Tools {
     Chat,
     Global,
-    Plan(ThreadId, Option<Team>),
     Setup(Team, CoordinationLevel),
 }
 
@@ -34,12 +33,7 @@ pub struct Permissions {
 impl Permissions {
     pub fn toggle(&self, index: usize, enabled: bool) -> Access {
         let mut access = self.access;
-        match index {
-            0 => access.inspect = enabled,
-            1 => access.web = enabled,
-            2 => access.commands = enabled,
-            _ => unreachable!("permission row"),
-        }
+        plan::Tool::ALL[index].set(&mut access, enabled);
         access
     }
 }

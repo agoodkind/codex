@@ -14,7 +14,7 @@ fn ag_team_setup_skips_supplied_preferences_and_returns_to_the_last_question() {
         interview.next_question(),
         Some(Question::Coordination)
     ));
-    interview.answer(Question::Coordination, "Verify and Review".into());
+    interview.answer(Question::Coordination, "Verify and Review Only".into());
     assert!(interview.next_question().is_none());
     assert!(matches!(interview.previous(), Some(Question::Coordination)));
     assert_eq!(interview.answers.providers.as_deref(), Some("Gemini"));

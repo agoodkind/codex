@@ -753,9 +753,13 @@ impl ModeKind {
                 crate::delegation::CoordinationLevel::Delegate => {
                     "Delegation (Delegate Everything)"
                 }
-                crate::delegation::CoordinationLevel::Review => "Delegation (Verify and Review)",
+                crate::delegation::CoordinationLevel::Review => {
+                    "Delegation (Verify and Review Only)"
+                }
                 crate::delegation::CoordinationLevel::Help => "Delegation (Help with the Work)",
-                crate::delegation::CoordinationLevel::Share => "Delegation (Share the Work)",
+                crate::delegation::CoordinationLevel::Share => {
+                    "Delegation (Share the Work Equally)"
+                }
             },
             Self::Default => "Default",
         }

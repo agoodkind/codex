@@ -175,30 +175,34 @@ async fn ag_team_validation_uses_the_server_catalog_for_a_local_daemon() -> Resu
 async fn ag_plan_delegation_waits_for_an_explicit_level() {
     let mut app = Box::pin(make_test_app()).await;
     let team = draft("first", "Everyday", "openai").team;
-    let menu = ui::plan(ThreadId::new(), Some(team), None, &Default::default(), 0);
+    let plan = ui::plan::Plan::new(ThreadId::new(), Some(team), None, &Default::default());
     app.chat_widget
-        .show_selection_view(fork::delegation_view(menu));
-    let popup = render_bottom_popup(&app.chat_widget, 106);
-    assert!(popup.contains("Choose a Level"), "{popup}");
-    assert!(
-        popup.contains("Choose a delegation level first."),
-        "{popup}"
-    );
-    assert!(
-        popup.contains("Work begins when you select Implement Plan."),
-        "{popup}"
-    );
-    app.chat_widget
-        .handle_key_event(crossterm::event::KeyCode::Down.into());
-    app.chat_widget
-        .handle_key_event(crossterm::event::KeyCode::Down.into());
-    let popup = render_bottom_popup(&app.chat_widget, 106);
-    assert!(
-        popup
-            .lines()
-            .any(|line| line.contains("›") && line.contains("Back")),
-        "{popup}"
-    );
+        .show_selection_view(crate::bottom_pane::plan_view(plan, 0));
+    let popup = render_bottom_popup(&app.chat_widget, 110);
+    for label in [
+        "Everyday",
+        "Coordinator",
+        "Subagents",
+        "Verify and Review Only",
+        "Share the Work Equally",
+        "Choose a delegation level first.",
+    ] {
+        assert!(popup.contains(label), "{popup}");
+    }
+    assert!(!popup.contains("Coordinator’s Role"));
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+        app.chat_widget.handle_key_event(key.into());
+    }
+    let popup = render_bottom_popup(&app.chat_widget, 110);
+    for label in [
+        "(x) Verify and Review Only",
+        "[x] Inspect Files",
+        "[ ] Search the Web",
+        "[ Implement Plan ]  [ Back ]",
+    ] {
+        assert!(popup.contains(label), "{popup}");
+    }
+    assert!(!popup.contains("Choose a delegation level first."));
 }
 
 #[tokio::test]

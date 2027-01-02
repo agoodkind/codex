@@ -168,6 +168,7 @@ mod footer;
 mod list_selection_view;
 pub(crate) use list_selection_view::delegation::Group as DelegationGroup;
 pub(crate) use list_selection_view::delegation::delegation_columns;
+pub(crate) use list_selection_view::delegation::plan_view; // [ag]
 mod memories_settings_view;
 mod mentions_v2;
 pub(crate) use mentions_v2::plugin_mention_name;

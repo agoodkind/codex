@@ -136,11 +136,14 @@ impl Interview {
             Question::Coordination => {
                 add("Delegate Everything", "Assign all work to subagents.");
                 add(
-                    "Verify and Review",
+                    CoordinationLevel::Review.label(),
                     "Check completed work and request corrections.",
                 );
                 add("Help with the Work", "Handle smaller tasks directly.");
-                add("Share the Work", "Work alongside subagents.");
+                add(
+                    CoordinationLevel::Share.label(),
+                    "Split the work evenly with subagents.",
+                );
             }
             Question::Providers => {
                 add("Recommend Models", "Choose from all available providers.");

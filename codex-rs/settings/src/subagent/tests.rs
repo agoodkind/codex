@@ -176,39 +176,30 @@ fn ag_provider_overrides_identify_the_inherited_team() {
 }
 
 #[test]
-fn ag_plan_requires_a_level_and_opens_allowed_tools_separately() {
+fn ag_plan_requires_a_team_and_preserves_custom_tools_until_the_level_changes() {
     let thread = ThreadId::new();
-    let team = team();
     let labels = TeamLabels::default();
-    let incomplete = plan(thread, Some(team.clone()), None, &labels, 0);
-    assert_eq!(
-        incomplete.items[2].disabled_reason.as_deref(),
-        Some("Choose a delegation level first.")
-    );
-    assert!(
-        matches!(&incomplete.on_cancel, Some(Event::Delegation(action)) if matches!(action.as_ref(), Action::ReopenPlan(owner) if *owner == thread))
-    );
-    assert!(
-        matches!(&incomplete.items[1].event, Event::Delegation(action) if matches!(action.as_ref(), Action::ChoosePlanAccess(owner, Some(selected), None) if *owner == thread && selected == &team))
-    );
-    let access = CoordinationLevel::Review.suggested();
-    let complete = plan(thread, Some(team.clone()), Some(access), &labels, 1);
-    assert!(
-        matches!(&complete.items[2].event, Event::Delegation(action) if matches!(action.as_ref(), Action::PlanAccess(owner, Some(selected), selected_access) if *owner == thread && selected == &team && *selected_access == access))
-    );
-    assert_eq!(complete.items[2].name, "Allowed Tools");
-    assert_eq!(complete.items[2].value.as_deref(), Some("Inspect Files"));
-    assert!(
-        matches!(&complete.items[3].event, Event::Delegation(action) if matches!(action.as_ref(), Action::LaunchPlan(owner, selected, confirmed_access) if *owner == thread && selected == &team && *confirmed_access == access))
-    );
-    assert_eq!(complete.items[3].name, "Implement Plan");
-    assert!(complete.items[3].disabled_reason.is_none());
-    assert_eq!(
-        plan(thread, None, Some(access), &labels, 1).items[3]
-            .disabled_reason
-            .as_deref(),
-        Some("Choose an agent team first.")
-    );
+    let mut selection = plan::Plan::new(thread, None, None, &labels);
+    assert!(!selection.change(5));
+    assert!(selection.change(2));
+    assert!(selection.change(6));
+    assert!(selection.change(2));
+    let incomplete = selection.menu(0);
+    assert!(incomplete.items[8].disabled_reason.is_some());
+    let Event::Delegation(action) = &incomplete.items[0].event else {
+        panic!("missing team picker")
+    };
+    let Action::Teams(TeamList::Plan(owner, None, Some(access)), 0) = action.as_ref() else {
+        panic!("expected plan access")
+    };
+    assert_eq!(*owner, thread);
+    assert!(access.inspect && access.web && !access.commands);
+    let mut selection = plan::Plan::new(thread, Some(team()), Some(*access), &labels);
+    assert!(selection.change(4));
+    let menu = selection.menu(4);
+    assert!(matches!(&menu.items[8].event, Event::Delegation(action)
+        if matches!(action.as_ref(), Action::LaunchPlan(id, _, selected)
+            if *id == thread && *selected == CoordinationLevel::Share.suggested())));
 }
 
 #[test]

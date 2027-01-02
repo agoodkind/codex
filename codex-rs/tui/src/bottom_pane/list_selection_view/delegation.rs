@@ -14,6 +14,7 @@ pub(crate) struct Group {
 }
 
 pub(crate) struct Tables {
+    plan: Option<Box<codex_settings::subagent::plan::Plan>>,
     main: Columns,
     search: Option<Columns>,
 }
@@ -34,6 +35,7 @@ pub(crate) fn delegation_columns(
     params.auto_number_shortcuts = false;
     let gutter = 2;
     params.delegation_columns = Some(Box::new(Tables {
+        plan: None,
         main: Columns::measure(&params.items, headings, gutter),
         search: (!params.search_items.is_empty()).then(|| {
             Columns::measure(
@@ -45,6 +47,19 @@ pub(crate) fn delegation_columns(
     }));
     params.row_display = SelectionRowDisplay::Wrapped;
     params.max_visible_rows = params.max_visible_rows.max(12);
+    params
+}
+
+pub(crate) fn plan_view(
+    plan: codex_settings::subagent::plan::Plan,
+    selected: usize,
+) -> SelectionViewParams {
+    let mut params = crate::config_panel::fork::delegation_view(plan.menu(selected));
+    let tables = params
+        .delegation_columns
+        .as_mut()
+        .expect("plan picker columns");
+    tables.plan = Some(Box::new(plan));
     params
 }
 
@@ -214,6 +229,28 @@ fn label_spans(
 }
 
 impl ListSelectionView {
+    // Update controls before accepting the next key or click. Only launching,
+    // choosing a team, and leaving the picker send events to the app.
+    pub(super) fn change_plan_choice(&mut self) -> bool {
+        let Some(row) = self.selected_actual_idx() else {
+            return false;
+        };
+        let Some(tables) = self.delegation_columns.as_mut() else {
+            return false;
+        };
+        let Some(plan) = tables.plan.as_mut() else {
+            return false;
+        };
+        if !plan.change(row) {
+            return false;
+        }
+        let params = crate::config_panel::fork::delegation_view(plan.menu(row));
+        self.items = params.items;
+        tables.main = Columns::measure(&self.items, None, 2);
+        self.filtered_indices = (0..self.items.len()).collect();
+        true
+    }
+
     pub(super) fn active_columns(&self) -> Option<Columns> {
         let tables = self.delegation_columns.as_ref()?;
         if self.search_items_active() {
@@ -294,6 +331,49 @@ impl ListSelectionView {
                         .into(),
                 );
                 row.leading_lines = row.wrapped_name.len();
+            }
+            if self
+                .delegation_columns
+                .as_ref()
+                .is_some_and(|tables| tables.plan.is_some())
+            {
+                let label_width = if index == 0 {
+                    display_width("Coordinator").min(layout.label)
+                } else {
+                    layout.label
+                };
+                let plan_layout = LayoutWidths {
+                    label: label_width,
+                    value: width
+                        .saturating_sub(columns.gutter + label_width + 3)
+                        .max(1),
+                    help: None,
+                    row_width: width,
+                };
+                let content = if index == 0 {
+                    styles.value_spans(value)
+                } else {
+                    vec![help]
+                };
+                row.wrapped_name.extend(plan_layout.row(
+                    prefix,
+                    label_spans(item, label, styles),
+                    content,
+                    Span::default(),
+                    false,
+                ));
+                if let Some(group) = group {
+                    for (role, target, _) in &group.details {
+                        row.wrapped_name.extend(plan_layout.row(
+                            Line::from(" ".repeat(columns.gutter)),
+                            vec![Span::styled(role.clone(), styles.label)],
+                            styles.value_spans(target),
+                            Span::default(),
+                            false,
+                        ));
+                    }
+                }
+                continue;
             }
             if let Some(group) = group.filter(|group| !group.details.is_empty()) {
                 prefix.spans.extend(label_spans(item, label.bold(), styles));
