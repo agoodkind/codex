@@ -81,7 +81,7 @@ fn ag_fullscreen_fits_a_reduced_decode_to_the_original_aspect_ratio() {
 }
 
 #[test]
-fn ag_oversized_attachments_respect_the_pixel_budget() {
+fn ag_fullscreen_preserves_large_originals_that_fit_the_display() {
     let area = Rect::new(0, 0, 250, 125);
     let cells = (20, 32);
     let source = solid(3300, 2640);
@@ -89,8 +89,7 @@ fn ag_oversized_attachments_respect_the_pixel_budget() {
         let tile = TileStyle::render(&source, protocol, cells, area, Surface::Lightbox).unwrap();
         let rendered = tile.centered_in(area);
         let (width, height) = tile.pixels.dimensions();
-        assert!(width * height <= 8_000_000);
-        assert!(width > 3000);
+        assert_eq!(content_size(&tile), (3300, 2640));
         if protocol == ImageProtocol::Sixel {
             assert_eq!(width, u32::from(rendered.width) * cells.0);
             assert_eq!(height, u32::from(rendered.height) * cells.1);
