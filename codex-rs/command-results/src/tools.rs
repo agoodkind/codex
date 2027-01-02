@@ -11,6 +11,7 @@ use regex_lite::Regex;
 use std::sync::LazyLock;
 
 const PROGRAMS: &[&str] = &[
+    "rg",
     "git",
     "gh",
     "gt",
@@ -92,6 +93,13 @@ pub(super) fn detect(
     let program = program.rsplit(['/', '\\']).next()?.trim_end_matches(".exe");
     if !PROGRAMS.contains(&program) {
         return Some(Vec::new());
+    }
+    if program == "rg" {
+        return Some(
+            super::activity::ripgrep::detect(args, exit, output)
+                .into_iter()
+                .collect(),
+        );
     }
     if program != "make"
         && args.iter().any(|w| {

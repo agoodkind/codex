@@ -29,6 +29,31 @@ fn summary(cells: &[Arc<dyn HistoryCell>]) -> String {
 }
 
 #[test]
+fn ag_ripgrep_rebuilds_grouped_headings_and_keeps_command_details() {
+    let calls = || {
+        [
+            run("rg 'foo|bar' src", "/app", "foo"),
+            run("rg baz src", "/app", "baz"),
+        ]
+    };
+    let cells = calls();
+    assert_eq!(summary(&cells), "▸ Searched src for foo or bar and baz");
+    assert_eq!(summary(&calls()), summary(&cells));
+    let mut view = TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    let narrow = text(&render(&mut view, &cells, 32, 8));
+    assert!(narrow.contains("+1 more"), "{narrow}");
+    let wide = text(&render(&mut view, &cells, 80, 8));
+    let row = wide
+        .lines()
+        .position(|line| line.contains("Searched src"))
+        .unwrap() as u16;
+    assert!(view.toggle_disclosure_at(&cells, 4, row));
+    let expanded = text(&render(&mut view, &cells, 80, 12));
+    assert!(expanded.contains("▸ Searched src for baz"), "{expanded}");
+}
+
+#[test]
 fn ag_finish_prioritizes_the_merge_and_links_each_command() {
     let url = "https://github.com/org/app/pull/1750";
     let mut cells = vec![
@@ -297,7 +322,7 @@ fn ag_group_by_tool_and_context() {
         (
             "rg first src",
             "rg second src",
-            "Searched for first and second in src",
+            "Searched src for first and second",
         ),
     ] {
         assert_eq!(

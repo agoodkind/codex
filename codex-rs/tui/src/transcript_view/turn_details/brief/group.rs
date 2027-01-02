@@ -7,6 +7,7 @@ use std::path::PathBuf;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Family {
     Files,
+    Search(String),
     Images,
     Tool,
     Program(String),
@@ -159,6 +160,11 @@ impl Phrase {
         } else {
             HyperlinkLine::from(format!("{heading} "))
         };
+        if let Family::Search(scope) = &self.family {
+            use ratatui::style::Stylize;
+            line.push_span(ratatui::text::Span::raw(scope.clone()).bold(), None);
+            line.push_span(" for ".into(), None);
+        }
         let review = self.family == Family::Review;
         let files = self.file_labels(compact);
         let targets = files.as_deref().unwrap_or(&self.targets);

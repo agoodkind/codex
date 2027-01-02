@@ -2409,12 +2409,13 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
     assert!(view.toggle_disclosure_at(cells, /*column*/ 4, /*row*/ 0));
     assert_eq!(
         parked_screen(&mut view, cells, /*active*/ None).trim(),
-        "▸ Search… in src, +1 more"
+        "▸ Searched for “TODO”, +1 more"
     );
     view.jump_to_latest();
     view.handle_key(KeyCode::F(4).into(), cells);
     view.handle_key(KeyCode::Enter.into(), cells);
-    assert!(parked_screen(&mut view, cells, /*active*/ None).contains("Searched for FIXME in src"));
+    let completed = parked_screen(&mut view, cells, /*active*/ None);
+    assert!(completed.contains("Searched for “FIXME” in src"), "{completed}");
     insta::assert_snapshot!(format!("{first}\n{grouped}\n{opened}"), @r"
         ⌕ Searching for TODO in src
         ⌕ Called rg 2 times · Searching for
