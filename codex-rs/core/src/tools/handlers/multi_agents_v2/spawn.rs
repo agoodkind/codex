@@ -106,11 +106,12 @@ async fn handle_spawn_agent(
         payload,
         call_id,
         source,
+        cancellation_token,
         ..
     } = invocation;
     let turn = &step_context.turn;
     let arguments = function_arguments(payload)?;
-    let args: SpawnAgentArgs = parse_arguments(&arguments)?;
+    let mut args: SpawnAgentArgs = parse_arguments(&arguments)?;
     if args.environment_ids.is_some()
         && !turn
             .config
@@ -137,9 +138,17 @@ async fn handle_spawn_agent(
         .map(str::trim)
         .filter(|role| !role.is_empty());
 
-    let spawned = crate::thread_spawn::spawn(
+    let (owner, owner_step) = super::side::spawn_context(
         &session,
         &step_context,
+        &mut args.task_name,
+        &message,
+        &cancellation_token,
+    )
+    .await?;
+    let spawned = crate::thread_spawn::spawn(
+        &owner,
+        &owner_step,
         &call_id,
         ThreadSpawnRequest {
             task_name: args.task_name,
@@ -150,7 +159,9 @@ async fn handle_spawn_agent(
                 SpawnRoute::Native
             },
             team_member: args.team_member,
-            fork_mode: fork_mode.clone(),
+            fork_mode: (owner.thread_id == session.thread_id)
+                .then(|| fork_mode.clone())
+                .flatten(),
             agent_type: args.agent_type.clone(),
             model: args.model,
             model_provider: args.model_provider,

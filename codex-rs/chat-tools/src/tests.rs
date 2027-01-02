@@ -150,10 +150,45 @@ fn ag_response_budget_preserves_the_latest_answer_and_cursor() {
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["page"]["nextCursor"], "token");
     let items = value["turns"][0]["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    assert!(items[0]["text"].as_str().unwrap().starts_with('字'));
-    assert_eq!(items[0]["truncated"], true);
+    assert_eq!(items.len(), 2);
+    assert!(items[1]["text"].as_str().unwrap().starts_with('字'));
+    assert_eq!(items[1]["truncated"], true);
     assert!(response::serialize(json!({"id":"a".repeat(8_001)})).is_err());
+}
+
+#[test]
+fn ag_oversized_worker_read_keeps_commands_and_worker_references() {
+    let input = json!({
+        "thread":{"id":"worker","status":"active"},
+        "turns":[{"id":"turn","status":"inProgress","nextItemCursor":{"turnId":"turn","cursor":"earlier"},"items":[
+            {"type":"subAgentActivity","agentThreadId":"child","kind":"started"},
+            {"type":"commandExecution","command":"make check","status":"completed",
+             "output":{"text":"📣".repeat(10000),"truncated":false}}
+        ]}]
+    });
+    let text = response::serialize(input).unwrap();
+    assert!(text.len() <= response::MAX_RESPONSE_BYTES);
+    let result: Value = serde_json::from_str(&text).unwrap();
+    let turn = &result["turns"][0];
+    assert_eq!(turn["nextItemCursor"]["cursor"], "earlier");
+    assert_eq!(turn["items"][0]["agentThreadId"], "child");
+    assert_eq!(turn["items"][1]["command"], "make check");
+    assert_eq!(turn["items"][1]["output"]["truncated"], true);
+}
+
+#[test]
+fn ag_oversized_worker_metadata_continues_before_the_first_visible_item() {
+    let items: Vec<_> = (0..20)
+        .map(|n| json!({"type":"commandExecution","id":format!("c{n}"),"cwd":"w".repeat(500)}))
+        .collect();
+    let text =
+        response::serialize(json!({"thread":{"id":"worker"},"turns":[{"id":"t","items":items}]}))
+            .unwrap();
+    let value: Value = serde_json::from_str(&text).unwrap();
+    let page = &value["turns"][0];
+    let shown = page["items"].as_array().unwrap();
+    assert_eq!(shown.as_slice(), &items[items.len() - shown.len()..]);
+    assert_eq!(page["nextItemCursor"]["cursor"], shown[0]["id"]);
 }
 
 #[test]

@@ -38,6 +38,7 @@ mod interrupt_agent;
 mod list_agents;
 mod message_tool;
 mod send_message;
+mod side; // [ag]
 mod spawn;
 pub(crate) mod wait;
 

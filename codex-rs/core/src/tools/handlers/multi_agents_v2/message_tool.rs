@@ -62,15 +62,27 @@ pub(super) async fn handle_agent_message(
         ..
     } = invocation;
     let turn = step_context.turn.clone();
-    let receiver_thread_id = resolve_agent_target(&session, &turn, &target).await?;
+    let (owner, receiver_thread_id) = super::side::target(&session, &turn, &target).await?;
     analytics.set_receiver(receiver_thread_id);
+    let owner_turn = if owner.thread_id == session.thread_id {
+        turn.clone()
+    } else {
+        owner.new_default_turn().await
+    };
     let resume_config =
-        build_agent_resume_config(&turn).map_err(FunctionCallError::RespondToModel)?;
-    let receipt = session
+        build_agent_resume_config(&owner_turn).map_err(FunctionCallError::RespondToModel)?;
+    if matches!(message, AgentMessage::Encrypted(_))
+        && turn.config.model_provider_id != owner_turn.config.model_provider_id
+    {
+        return Err(FunctionCallError::RespondToModel(
+            "The main chat uses another provider. Use a shared task for that provider.".into(),
+        ));
+    }
+    let receipt = owner
         .services
         .agent_control
         .send(SendRequest {
-            caller: session.thread_id,
+            caller: owner.thread_id,
             target: AgentTarget::Id(receiver_thread_id),
             resume_config,
             input: AgentInput::Message {
@@ -88,7 +100,7 @@ pub(super) async fn handle_agent_message(
                     .then(|| turn.sub_id.clone()),
                 root_turn_id: turn.turn_metadata_state.root_turn_id(),
                 turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                cyber_access_program: explicit_program_for_agent(&turn),
+                cyber_access_program: explicit_program_for_agent(&owner_turn),
                 ..Default::default()
             },
         })
@@ -111,5 +123,6 @@ pub(super) async fn handle_agent_message(
     )
     .await;
 
-    Ok(FunctionToolOutput::from_text(String::new(), Some(true)))
+    let response = super::side::delivery(&session, &owner, receiver_thread_id);
+    Ok(FunctionToolOutput::from_text(response, Some(true)))
 }

@@ -42,6 +42,13 @@ impl Handler {
         let turn = step_context.turn.clone();
         let arguments = function_arguments(payload)?;
         let args: ListAgentsArgs = parse_arguments(&arguments)?;
+        if let Some(prefix) = args
+            .path_prefix
+            .as_deref()
+            .and_then(|prefix| prefix.strip_prefix("main:"))
+        {
+            return super::side::list(&session, prefix).await;
+        }
         let agents = session
             .services
             .agent_control

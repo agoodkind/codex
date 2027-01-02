@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "multi_agents_side_tests.rs"]
+mod side; // [ag]
 use crate::StartThreadOptions;
 use crate::ThreadManager;
 use crate::ThreadStoreBuilder;
@@ -4032,23 +4035,17 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         .get_thread(agent_id)
         .await
         .expect("worker should remain resident");
-    manager
+    let child_thread = manager
         .get_thread(child_id)
         .await
         .expect("child should remain resident");
     let ops = manager.captured_ops();
-    assert!(
-        ops.iter()
-            .any(|(thread_id, op)| *thread_id == agent_id && matches!(op, Op::InterruptAgent))
-    );
+    // [ag] V2 workers acknowledge StopWorker directly through the session.
+    assert!(worker_session.received_worker_stop());
+    assert!(!child_thread.session.received_worker_stop());
     assert!(!ops.iter().any(|(thread_id, op)| {
         (*thread_id == agent_id || *thread_id == child_id) && matches!(op, Op::Shutdown)
     }));
-    assert!(
-        !ops.iter()
-            .any(|(thread_id, op)| *thread_id == child_id && matches!(op, Op::InterruptAgent))
-    );
-
     InterruptAgentHandler
         .handle(invocation(
             worker_session,
@@ -4058,6 +4055,7 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         ))
         .await
         .unwrap();
+    assert!(child_thread.session.received_worker_stop());
     assert!(
         InterruptAgentHandler
             .handle(invocation(

@@ -8,7 +8,7 @@ impl SideConversationPolicy {
         };
         if role == "user" {
             return !matches!(content.as_slice(), [ContentItem::InputText { text }]
-                if text.strip_prefix(SIDE_BOUNDARY_TITLE).and_then(|s| s.strip_prefix("\n\n")) == Some(SIDE_BOUNDARY_PROMPT));
+                if text.strip_prefix(SIDE_BOUNDARY_TITLE).and_then(|s| s.strip_prefix("\n\n")) .is_some_and(|body| body == SIDE_BOUNDARY_PROMPT || body == fork::previous(SIDE_BOUNDARY_PROMPT)));
         }
         if role != "developer" {
             return true;
@@ -18,9 +18,7 @@ impl SideConversationPolicy {
             return false;
         }
         for part in content.iter_mut() {
-            if let ContentItem::InputText { text } = part
-                && text.contains(SIDE_DEVELOPER_INSTRUCTIONS)
-            {
+            if let ContentItem::InputText { text } = part {
                 for policy in [Self::Temporary, Self::Attached] {
                     let instructions = policy.instructions(None);
                     if let Some(prefix) = fork::strip_policy(text, &instructions) {

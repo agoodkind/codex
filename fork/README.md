@@ -438,9 +438,15 @@ In Claude Code, type `@codex-` to choose an open Codex chat. Each main chat and 
 
 A message starts a turn in an idle chat or adds context to an active turn. Codex asks before delivering a message when only one chat skips permission prompts. A message cannot approve an action. A successful socket write does not confirm that the other model read the message.
 
-## Read or message the main chat from a side chat
+## Inspect the main chat and manage its workers from a side chat
 
-Ask a side chat to check the main chat for an update. Codex gives new saved and temporary side chats the parent chat ID. The side chat can read recent messages and status without sending a message or starting a turn in the main chat.
+Ask “status?” in a saved or temporary side chat. Codex instructs the model to check the main chat and its relevant workers unless the conversation establishes another subject. Reading activity does not start a turn or send a message.
+
+For large responses, `read_thread` shortens tool output and marks the response as truncated. To request earlier activity in a local turn, pass its `nextItemCursor` as `itemCursor` with the original turn selection.
+
+The side chat instructions require an explicit request for each action. For example, “Ask the main chat’s audit worker to rerun the tests” assigns work to that worker. “Stop the audit worker” interrupts its current task. A later assignment can start another turn.
+
+With multi-agent V2, `list_agents` accepts `main:` as a path prefix. The result identifies workers in the open parent chat and supplies a target for messages, assignments and interruptions. To start a new worker in the main chat, the model prefixes the task name with `main:`. That worker starts with a fresh assignment. Ordinary worker calls still use the side chat’s team.
 
 Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
 
@@ -1075,6 +1081,8 @@ Fork Rust tests:
 | Chat image previews | The tests check text labels at each width, space for controls below wrapped previews, independent expansion, wrapping, draft keyboard actions, and preview visibility while a question panel owns input. They also cover repeated files, split chats, and full-screen corner controls in narrow terminals. |
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
+| Main chat workers | `ag_side_chat_manages_only_workers_in_its_main_chat` checks ownership. `multi_agent_v2_interrupt_agent_accepts_task_name_target` checks which worker receives a stop request. |
+| Large thread reads | `ag_oversized_worker_read_keeps_commands_and_worker_references`, `ag_oversized_worker_metadata_continues_before_the_first_visible_item`, `read_thread_returns_the_newest_twenty_items_in_order` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |
 | Side chat sessions | `ag_session_command_matches_the_active_chat`, `ag_queued_side_chat_fork_with_title_shows_continue_hint`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `ag_failed_side_chat_fork_preserves_queued_input`, `ag_side_chat_fork_copies_the_transcript_across_compaction_at_the_original_cutoff` |
 | Fork instructions | `ag_regular_forks_instruct_only_the_new_chat`, `ag_side_chat_fork_opens_a_main_chat_and_closes_the_tab`, `exec_fork_creates_distinct_threads_with_and_without_a_prompt` |
