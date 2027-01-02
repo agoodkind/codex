@@ -7331,6 +7331,13 @@ class ThreadShellCommandParams(BaseModel):
             description="Shell command string evaluated by the thread's configured shell. Unlike `command/exec`, this intentionally preserves shell syntax such as pipes, redirects, and quoting. This runs unsandboxed with full access rather than inheriting the thread sandbox policy."
         ),
     ]
+    resume_agent: Annotated[
+        bool | None,
+        Field(
+            alias="resumeAgent",
+            description="[ag] Ask the agent to respond when the command finishes.",
+        ),
+    ] = None
     thread_id: Annotated[str, Field(alias="threadId")]
     timeout_ms: Annotated[
         int | None,

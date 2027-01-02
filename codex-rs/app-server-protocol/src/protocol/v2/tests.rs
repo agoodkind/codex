@@ -1443,6 +1443,7 @@ fn fs_copy_params_round_trip_with_recursive_directory_copy() {
 fn thread_shell_command_params_round_trip() {
     for timeout_ms in [None, Some(0), Some(28_800_000)] {
         let params = ThreadShellCommandParams {
+            resume_agent: None,
             thread_id: "thr_123".to_string(),
             command: "printf 'hello world\\n'".to_string(),
             timeout_ms,
@@ -1474,6 +1475,7 @@ fn thread_shell_command_params_without_timeout_remain_valid() {
     assert_eq!(
         decoded,
         ThreadShellCommandParams {
+            resume_agent: None,
             thread_id: "thr_123".to_string(),
             command: "echo hello".to_string(),
             timeout_ms: None,

@@ -78,6 +78,7 @@ async fn thread_shell_command_history_responses_exclude_persisted_command_execut
         .request(|request_id| ClientRequest::ThreadShellCommand {
             request_id,
             params: ThreadShellCommandParams {
+                resume_agent: None,
                 thread_id: thread.id.clone(),
                 command: shell_command,
                 timeout_ms: None,
@@ -192,6 +193,7 @@ async fn thread_shell_command_returns_error_when_local_environment_is_disabled()
         .await?;
     let shell_id = mcp
         .send_thread_shell_command_request(ThreadShellCommandParams {
+            resume_agent: None,
             thread_id: thread.id,
             command: "pwd".to_string(),
             timeout_ms: None,
@@ -305,6 +307,7 @@ async fn check_thread_shell_command_in_active_turn(timeout_ms: Option<i64>) -> R
         .request(|request_id| ClientRequest::ThreadShellCommand {
             request_id,
             params: ThreadShellCommandParams {
+                resume_agent: None,
                 thread_id: thread.id.clone(),
                 command: shell_command,
                 timeout_ms,

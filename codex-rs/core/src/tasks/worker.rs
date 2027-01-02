@@ -82,6 +82,12 @@ impl Session {
                 .await
                 .map(|()| AttemptOutcome::Finished),
             (Ok(input), None) => {
+                if !super::shell_reply::prepare(self, &ctx, &cancellation).await {
+                    let _ = self
+                        .finish_attempt(&ctx, Ok(AttemptOutcome::Finished), &cancellation)
+                        .await;
+                    return;
+                }
                 let run: BoxFuture<'_, ()> = Box::pin(regular::run(self, ctx, input, cancellation));
                 return run.await;
             }

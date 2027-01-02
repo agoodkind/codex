@@ -1329,6 +1329,10 @@ pub struct ThreadCompactStartResponse {}
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadShellCommandParams {
+    /// [ag] Ask the agent to respond when the command finishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resume_agent: Option<bool>,
     pub thread_id: String,
     /// Shell command string evaluated by the thread's configured shell.
     /// Unlike `command/exec`, this intentionally preserves shell syntax

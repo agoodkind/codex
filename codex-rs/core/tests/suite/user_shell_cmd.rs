@@ -1,3 +1,6 @@
+#[path = "user_shell_reply.rs"]
+mod shell_reply; // [ag]
+
 use anyhow::Context;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;

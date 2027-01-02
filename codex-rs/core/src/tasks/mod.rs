@@ -5,6 +5,7 @@ mod recovery; // [ag]
 pub(crate) use recovery::WorkerCompletion;
 mod regular;
 mod review;
+pub(crate) mod shell_reply; // [ag]
 mod user_shell;
 mod worker;
 

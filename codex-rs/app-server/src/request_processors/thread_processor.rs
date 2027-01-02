@@ -2659,6 +2659,7 @@ impl ThreadRequestProcessor {
         params: ThreadShellCommandParams,
     ) -> Result<ThreadShellCommandResponse, JSONRPCErrorError> {
         let ThreadShellCommandParams {
+            resume_agent,
             thread_id,
             command,
             timeout_ms,
@@ -2695,9 +2696,16 @@ impl ThreadRequestProcessor {
         self.submit_core_op(
             request_id,
             thread.as_ref(),
-            Op::RunUserShellCommand {
-                command,
-                timeout_ms,
+            if resume_agent == Some(true) {
+                Op::RunUserShellCommandAndRespond {
+                    command,
+                    timeout_ms,
+                }
+            } else {
+                Op::RunUserShellCommand {
+                    command,
+                    timeout_ms,
+                }
             },
         )
         .await
