@@ -165,7 +165,8 @@ pub struct Turn {
 }
 
 // Repeated updates can share a root. The daemon records the exact source ID.
-fn active_continuation(latest: &[Turn]) -> Option<(&str, &str)> {
+/// Match the newest turn to the exact update interruption that it continues.
+pub fn active_continuation(latest: &[Turn]) -> Option<(&str, &str)> {
     let [active, interrupted] = latest else {
         return None;
     };

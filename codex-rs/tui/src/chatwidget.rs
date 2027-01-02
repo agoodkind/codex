@@ -440,6 +440,7 @@ mod transcript_export;
 mod tui_mode_picker;
 mod usage_history;
 use self::transcript::TranscriptState;
+mod daemon_recovery; // [ag] Track the recovered turn independently of CLI installation.
 mod turn_lifecycle;
 mod turn_runtime;
 use self::turn_lifecycle::SteerHint;
@@ -637,6 +638,8 @@ pub(crate) struct ChatWidget {
     pub(crate) statusline_blocked_by_policy: bool,
     statusline_read: Option<statusline_reader::ActiveStatuslineRead>,
     pub(crate) statusline_disconnected: bool,
+    // [ag] Identify the chat awaiting update recovery.
+    pub(crate) update_timeout: Option<ThreadId>,
     /// Remote app servers cannot read image paths on the TUI host.
     pub(crate) snapshot_local_images: bool,
     pub(crate) thread_params_mode: crate::app_server_session::ThreadParamsMode,

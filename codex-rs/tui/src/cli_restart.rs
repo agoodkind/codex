@@ -12,6 +12,7 @@ pub(crate) enum RestartNotice {
     Header(String),
     Countdown(u64),
     Waiting,
+    Cancellable,
     Updating,
     Restarting,
     Preparing,

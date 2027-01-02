@@ -1,13 +1,7 @@
 //! [ag] Resolve keyboard ownership before the terminal updates the focused view.
 
-pub fn update_blocks_composer(
-    updating: bool,
-    disconnected: bool,
-    active_view: bool,
-    questions_expanded: bool,
-) -> bool {
-    // Offline chats keep a draft editor until the writer reconnects.
-    updating && !disconnected && !active_view && !questions_expanded
+pub fn update_blocks_composer(updating: bool, active_view: bool, questions_expanded: bool) -> bool {
+    updating && !active_view && !questions_expanded
 }
 
 pub struct TranscriptInput {

@@ -152,15 +152,17 @@ async fn ag_handoff_shows_the_update_notice_only_for_the_affected_writer() {
     }
 }
 
-// [ag] Exercise app-level key routing before the composer can consume a quit key.
+// [ag] A locked chat must not interpret a key as a command for another view.
 #[tokio::test]
-async fn ag_update_keeps_read_only_exit_keys_available() -> Result<()> {
+async fn ag_update_blocks_navigation_and_preserves_the_draft() -> Result<()> {
     use codex_app_server_client::AppServerClient;
     use codex_app_server_client::CloudClient;
     for offline in [false, true] {
         for key in [
             KeyEvent::from(KeyCode::Char('q')),
-            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            KeyEvent::from(KeyCode::Esc),
+            KeyEvent::from(KeyCode::Char('f')),
+            KeyEvent::from(KeyCode::Char('r')),
         ] {
             let (mut app, mut events, _ops) = make_test_app_with_channels().await;
             let owner = BackendId::new();
@@ -174,6 +176,9 @@ async fn ag_update_keeps_read_only_exit_keys_available() -> Result<()> {
             app.chat_widget.handle_paste("keep this draft".into());
             app.set_daemon_updating(owner, true);
             app.reconnect.offline = offline;
+            if offline {
+                app.chat_widget.pause_for_disconnect();
+            }
             let (client, _requests, _notices) = CloudClient::channel(1);
             let mut session = AppServerSession::new(
                 owner,
@@ -184,11 +189,12 @@ async fn ag_update_keeps_read_only_exit_keys_available() -> Result<()> {
             let control = app
                 .handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
                 .await?;
+            assert!(!matches!(control, AppRunControl::Exit(_)));
+            assert!(app.overview_selected_index().is_none());
+            assert!(!app.chat_widget.fork_in_progress);
             assert!(
-                matches!(control, AppRunControl::Exit(ExitReason::UserRequested))
-                    || std::iter::from_fn(|| events.try_recv().ok())
-                        .any(|event| matches!(event, AppEvent::Exit(ExitMode::Immediate))),
-                "offline={offline} key={key:?}"
+                !std::iter::from_fn(|| events.try_recv().ok())
+                    .any(|event| matches!(event, AppEvent::Exit(_)))
             );
             assert_eq!(
                 app.chat_widget.composer_text_with_pending(),

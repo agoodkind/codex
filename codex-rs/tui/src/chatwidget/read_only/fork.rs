@@ -34,8 +34,9 @@ impl ChatWidget {
 
     pub(crate) fn update_blocks_composer(&self) -> bool {
         codex_pane_policy::input::update_blocks_composer(
-            self.daemon_updating(),
-            self.statusline_disconnected,
+            self.daemon_updating()
+                || self.update_timeout.is_some()
+                || (self.statusline_disconnected && self.server_retiring()),
             self.bottom_pane.has_active_view(),
             self.bottom_pane
                 .questions

@@ -2333,7 +2333,7 @@ See the Codex keymap documentation for supported actions and examples."
                                 TuiEvent::Key(key)
                                     if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
                             ) || matches!(&event, TuiEvent::Paste(_));
-                            if restart.input(&event) {
+                            if restart.input(&mut app, &event) {
                                 continue;
                             }
                             if is_input {

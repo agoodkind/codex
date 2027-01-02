@@ -120,6 +120,91 @@ fn recorded_turn(id: &str, start: Option<u64>, end: u64) -> Turn {
     turn
 }
 
+#[tokio::test(start_paused = true)]
+async fn ag_recovery_notice_tracks_the_running_continuation() {
+    use crate::chatwidget::tests::render_bottom_popup;
+    let (mut app, _events, _) = crate::app::tests::make_test_app_with_channels().await;
+    let thread = ThreadId::new();
+    app.bind_thread_view(Some(thread));
+    let mut previous = recorded_turn("source", Some(1000), 5000);
+    previous.root_turn_id = Some("source".into());
+    previous.items_view = codex_app_server_protocol::TurnItemsView::NotLoaded;
+    let mut active = turn("continuation", TurnStatus::InProgress, &[]);
+    active.client_turn_id = Some("daemon_recovery:source".into());
+    active.root_turn_id = previous.root_turn_id.clone();
+    let owner = crate::backend_id::BackendId::new();
+    app.bind_test_backend(owner);
+    app.app_server_target = crate::AppServerTarget::LocalDaemon {
+        endpoint: crate::resolve_remote_addr("ws://127.0.0.1:9999").unwrap(),
+        allow_embedded_fallback: false,
+    };
+    let session = crate::app::tests::test_thread_session(thread, app.config.cwd.to_path_buf());
+    let turns = vec![previous.clone(), active.clone()];
+    let channel = crate::app::ThreadEventChannel::new_with_session(
+        crate::app::THREAD_EVENT_CHANNEL_CAPACITY,
+        session,
+        turns.clone(),
+    );
+    app.threads.thread_event_channels.insert(thread, channel);
+    app.chat_widget
+        .replay_thread_turns(turns, ReplayKind::ThreadSnapshot);
+    let (client, mut commands, _events) = codex_app_server_client::CloudClient::channel(2);
+    let server = crate::app_server_session::AppServerSession::new(
+        owner,
+        codex_app_server_client::AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Embedded,
+    );
+    let idle = ServerNotification::ThreadStatusChanged(
+        codex_app_server_protocol::ThreadStatusChangedNotification {
+            thread_id: thread.to_string(),
+            status: codex_app_server_protocol::ThreadStatus::Idle,
+        },
+    );
+    let event = codex_app_server_client::AppServerEvent::ServerNotification(Box::new(idle));
+    let response = crate::app::agents_overview::tests::overview_thread(
+        thread,
+        None,
+        "Recovered",
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![],
+        },
+    );
+    {
+        let handling = app.handle_app_server_event(&server, event);
+        tokio::pin!(handling);
+        let request = tokio::select! {
+            _ = &mut handling => panic!("The terminal accepted idle without checking the daemon"),
+            request = commands.recv() => request.unwrap(),
+        };
+        request
+            .response
+            .send(Ok(Ok(serde_json::json!({"thread": response}))))
+            .unwrap();
+        handling.await;
+    }
+    assert_eq!(
+        app.active_turn_id_for_thread(thread).await.as_deref(),
+        Some("continuation")
+    );
+    let chat = &mut app.chat_widget;
+    let completion = |turn| {
+        ServerNotification::TurnCompleted(TurnCompletedNotification {
+            thread_id: thread.to_string(),
+            turn,
+        })
+    };
+    chat.handle_server_notification(completion(previous), None);
+    tokio::time::advance(std::time::Duration::from_secs(130)).await;
+    let screen = render_bottom_popup(chat, 120);
+    assert!(screen.contains("Working"), "{screen}");
+    assert!(screen.contains("Codex daemon updated to version 0.180.0+ag.86 (took 4 seconds). Work resumed automatically."), "{screen}");
+    active.status = TurnStatus::Completed;
+    chat.handle_server_notification(completion(active), None);
+    let screen = render_bottom_popup(chat, 120);
+    assert!(!screen.contains("Work resumed automatically."), "{screen}");
+    assert!(!chat.is_agent_turn_running());
+}
+
 #[test]
 fn ag_update_interruption_replays_the_recorded_version() {
     use crate::history_cell::HistoryCell;

@@ -21,6 +21,34 @@ fn errors(events: &mut mpsc::UnboundedReceiver<AppEvent>) -> String {
         .collect()
 }
 
+#[tokio::test(start_paused = true)]
+async fn ag_update_controls_cancel_or_retry_without_editing_the_draft() {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    app.config.check_for_update_on_startup = false;
+    app.app_server_target = AppServerTarget::Embedded;
+    app.chat_widget.apply_external_edit("draft".into());
+    let mut updates = Updates::new(&app);
+    updates.countdown = Some(Countdown::start("automatic".into(), Instant::now()));
+    updates.open_window(&mut app);
+    assert!(updates.control_input(&mut app, &TuiEvent::Key(KeyCode::Esc.into())));
+    assert!(updates.cancel_until.is_some());
+    assert!(updates.control_input(
+        &mut app,
+        &TuiEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::CONTROL))
+    ));
+    assert!(updates.update(&mut app, false, true, true, None).is_none());
+    assert_eq!(app.chat_widget.composer_draft_snapshot().text, "draft");
+    assert!(!app.chat_widget.update_card_visible());
+    updates.open_window(&mut app);
+    assert!(updates.control_input(&mut app, &TuiEvent::Key(KeyCode::Char('r').into())));
+    assert!(errors(&mut events).contains("requires a connection to the local Codex daemon"));
+    let start = Instant::now();
+    updates.open_window(&mut app);
+    updates.tick().await;
+    assert_eq!(start.elapsed(), std::time::Duration::from_secs(3));
+    assert!(updates.finish_window(&app));
+}
+
 #[tokio::test]
 async fn ag_restart_requires_a_local_daemon() {
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;

@@ -3,6 +3,27 @@
 use super::*;
 
 impl App {
+    pub(in crate::app) fn handle_update_input(&mut self, event: &TuiEvent) -> bool {
+        if self.overlay.is_some() || !self.chat_widget.update_card_visible() {
+            return false;
+        }
+        match event {
+            TuiEvent::Paste(_) => true,
+            TuiEvent::Key(key) => {
+                if crate::key_hint::ctrl(KeyCode::Char('r')).is_press(*key)
+                    && self.can_retry_reconnect()
+                {
+                    self.retry_reconnect();
+                    return true;
+                }
+                !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+                    && !crate::key_hint::ctrl(KeyCode::Char('c')).is_press(*key)
+                    && !crate::text_selection::is_copy_key(*key)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) async fn handle_empty_queue_key(
         &mut self,
         tui: &mut tui::Tui,

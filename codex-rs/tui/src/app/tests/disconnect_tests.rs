@@ -727,7 +727,7 @@ async fn resume_during_update(disconnect_during_read: bool, refusal: ResumeRefus
         }
         let draft = app.chat_widget.composer_draft_snapshot();
         if refusal != ResumeRefusal::ExternalWriter {
-            assert!(draft.text.contains(" while offline"), "{}", draft.text);
+            assert!(!draft.text.contains(" while offline"), "{}", draft.text);
         }
         let connected = app.prepare_reconnect(&session).await?;
         app.finish_reconnect(
@@ -840,7 +840,9 @@ async fn ag_handoff_timeout_keeps_retrying_and_preserves_the_draft() -> Result<(
     let frame = render_bottom_popup(&app.chat_widget, 120);
     assert!(frame.contains("Reconnecting to Codex"), "{frame}");
     assert!(frame.contains(&id.to_string()), "{frame}");
-    assert!(frame.contains("keep editing"), "{frame}");
+    assert!(!frame.contains("keep editing"), "{frame}");
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "keep editing");
+    assert!(frame.contains("Ctrl+R"), "{frame}");
     app.retry_reconnect();
     assert!(futures::FutureExt::now_or_never(app.reconnect.fork.retry_now.notified()).is_some());
     assert!(
