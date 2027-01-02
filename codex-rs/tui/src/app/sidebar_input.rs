@@ -102,6 +102,9 @@ impl App {
             .sidebar()
             .and_then(sidebar::SidebarPane::visible_content)
         {
+            Some(SidebarContent::Preview) => {
+                self.mention_preview_input(tui, &base_command_copy.selection_event(event))
+            }
             Some(SidebarContent::Document(_)) => {
                 self.handle_document_input(tui, server, &base_command_copy.selection_event(event))
                     .await

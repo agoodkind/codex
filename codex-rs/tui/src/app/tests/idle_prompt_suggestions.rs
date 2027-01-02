@@ -19,7 +19,7 @@ enum Opening {
 
 #[test]
 fn ag_resume_shows_a_suggestion_after_mcp_startup() -> Result<()> {
-    crate::app::test_support::run_suggestion_test(move || check_opening(Opening::Resume))
+    crate::app::test_support::run_embedded_test(move || check_opening(Opening::Resume))
 }
 
 #[tokio::test(start_paused = true)]
@@ -159,24 +159,24 @@ async fn ag_interrupt_suppresses_automatic_suggestions_across_redraw_and_reconne
 
 #[test]
 fn ag_fork_shows_a_suggestion_from_inherited_history() -> Result<()> {
-    crate::app::test_support::run_suggestion_test(move || check_opening(Opening::Fork))
+    crate::app::test_support::run_embedded_test(move || check_opening(Opening::Fork))
 }
 
 #[test]
 fn ag_saved_side_chat_shows_a_suggestion_before_its_first_turn() -> Result<()> {
-    crate::app::test_support::run_suggestion_test(move || {
+    crate::app::test_support::run_embedded_test(move || {
         check_opening(Opening::Side(SideChatStorage::Attached))
     })
 }
 
 #[test]
 fn ag_fresh_side_chat_shows_progress_during_mcp_startup() -> Result<()> {
-    crate::app::test_support::run_suggestion_test(move || check_opening(Opening::FullscreenSide))
+    crate::app::test_support::run_embedded_test(move || check_opening(Opening::FullscreenSide))
 }
 
 #[test]
 fn ag_temporary_side_chat_shows_a_suggestion_before_its_first_turn() -> Result<()> {
-    crate::app::test_support::run_suggestion_test(move || {
+    crate::app::test_support::run_embedded_test(move || {
         check_opening(Opening::Side(SideChatStorage::Temporary))
     })
 }

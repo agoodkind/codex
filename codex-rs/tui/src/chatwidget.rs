@@ -1628,6 +1628,7 @@ impl ChatWidget {
                     display.local_images,
                     display.remote_image_urls,
                 )
+                .with_targets(display.targets)
                 .with_async_replies(display.replies, self.config.cwd.as_path())
                 .with_cloud_prompt_id(cloud_prompt_id),
             );

@@ -16,6 +16,63 @@ impl ThreadManager {
     }
 }
 
+impl ThreadManagerState {
+    /// Verify the saved version and owner when a child lacks a task path.
+    /// A session can contain both legacy V1 children and V2 workers.
+    pub(crate) async fn read_agent_identity(
+        &self,
+        thread_id: ThreadId,
+        root: Option<ThreadId>,
+    ) -> CodexResult<Option<StoredThread>> {
+        let thread = self
+            .read_stored_thread(ReadThreadParams {
+                thread_id,
+                include_archived: true,
+                include_history: false,
+            })
+            .await?;
+        if self.unified_agents.is_none()
+            || thread.agent_path.is_some()
+            || thread.source.get_agent_path().is_some()
+        {
+            return Ok(Some(thread));
+        }
+
+        let meta = self
+            .thread_store
+            .read_session_meta(LoadThreadHistoryParams {
+                thread_id,
+                include_archived: true,
+            })
+            .await
+            .map_err(|err| {
+                CodexErr::Fatal(format!(
+                    "failed to read agent metadata for {thread_id}: {err}"
+                ))
+            })?;
+        if !meta
+            .multi_agent_version
+            .is_some_and(MultiAgentVersion::uses_v2_runtime)
+        {
+            return Ok(None);
+        }
+        let Some(parent) = thread.parent_thread_id else {
+            return Err(CodexErr::ThreadNotFound(thread_id));
+        };
+        if meta.id != thread_id
+            || Some(meta.session_id) != root.map(SessionId::from)
+            || meta.source.parent_thread_id() != Some(parent)
+            || meta.parent_thread_id.is_some_and(|id| id != parent)
+            || thread.source.parent_thread_id() != Some(parent)
+        {
+            return Err(CodexErr::InvalidRequest(format!(
+                "inconsistent stored ownership for {thread_id}"
+            )));
+        }
+        Ok(Some(thread))
+    }
+}
+
 impl UnifiedAgents {
     pub(crate) fn for_turn(
         &self,

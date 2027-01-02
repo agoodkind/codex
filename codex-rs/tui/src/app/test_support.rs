@@ -16,8 +16,8 @@ use codex_models_manager::test_support::get_model_offline_for_tests;
 pub(crate) use super::cloud_switch_wait::ClipboardHandoff;
 pub(crate) use super::cloud_switch_wait::wait_for_cloud_switch;
 
-// [ag] The embedded server and terminal share a thread while the test controls Tokio time.
-pub(super) fn run_suggestion_test<F>(
+// [ag] The embedded server and terminal share a thread with room for both futures.
+pub(super) fn run_embedded_test<F>(
     test: impl FnOnce() -> F + Send + 'static,
 ) -> color_eyre::Result<()>
 where
@@ -32,7 +32,7 @@ where
                 .block_on(crate::boxed_future!(test()))
         })?
         .join()
-        .expect("prompt suggestion test thread panicked")
+        .expect("embedded test thread panicked")
 }
 
 impl App {

@@ -500,7 +500,8 @@ impl App {
                 return Ok(());
             }
             let thread_link = t.pending_thread_link.take();
-            let close_overlay = t.is_done() || thread_link.is_some();
+            let mention = t.pending_mention.take();
+            let close_overlay = t.is_done() || thread_link.is_some() || mention.is_some();
             let select_mode_closed = was_select_mode && (!t.is_select_mode() || close_overlay);
             let pending_follow_id = t.pending_follow_id();
             if let Some(thread_id) = thread_link {
@@ -534,6 +535,9 @@ impl App {
             if close_overlay {
                 let dot_exchange = t.is_dot_exchange();
                 self.close_transcript_overlay(tui);
+                if let Some((id, cloud)) = mention {
+                    self.preview_mention(id, cloud);
+                }
                 // In press-only terminals the next Esc exits room message navigation.
                 if dot_exchange
                     && self.dot_action_view().has_dot_focus()

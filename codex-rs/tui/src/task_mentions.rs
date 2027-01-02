@@ -27,6 +27,8 @@ use crate::dynamic_tools_mcp::ThreadToolTransport;
 use crate::thread_label::ThreadLabelStyle;
 use crate::user_prompt::REQUEST_HEADING;
 
+// [ag] Preserve selected chat identities in transcript cells.
+pub(crate) mod targets;
 pub(crate) const CLOUD_THREAD_PREFIX: &str = "thread://cloud/";
 
 // [ag] See fork.rs.
@@ -467,6 +469,15 @@ pub(crate) fn decode_mention_links_omitting_spans(
     elements: Vec<codex_protocol::user_input::TextElement>,
     unassigned: &HashSet<usize>,
 ) -> (String, Vec<codex_protocol::user_input::TextElement>) {
+    decode_targets(text, elements, unassigned, &mut targets::Targets::default())
+}
+
+pub(crate) fn decode_targets(
+    text: &str,
+    elements: Vec<codex_protocol::user_input::TextElement>,
+    unassigned: &HashSet<usize>,
+    targets: &mut targets::Targets,
+) -> (String, Vec<codex_protocol::user_input::TextElement>) {
     if elements.is_empty() || (unassigned.is_empty() && !text.contains("](")) {
         return (text.to_string(), elements);
     }
@@ -494,6 +505,9 @@ pub(crate) fn decode_mention_links_omitting_spans(
                 decoded.push_str(&inert_title(placeholder));
             } else {
                 decoded.push_str(placeholder);
+            }
+            if !unassigned.contains(&range.start) {
+                targets.push(start..decoded.len(), binding);
             }
         } else {
             decoded.push_str(value);

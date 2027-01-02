@@ -431,7 +431,38 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
 }
 
 #[tokio::test]
-async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_eyre::Result<()> {
+async fn ag_replay_only_agent_explains_why_the_transcript_is_static() -> color_eyre::Result<()> {
+    let (mut app, mut events, _ops) = crate::app::tests::make_test_app_with_channels().await;
+    let tui = crate::tui::test_support::make_test_tui()?;
+    let child = ThreadId::new();
+    crate::app::owned_transcript::tests::attach_thread(&mut app, child);
+    app.ensure_thread_channel(child).mark_replay_only();
+    // Discard the session header before checking the notice for this selection.
+    while events.try_recv().is_ok() {}
+    app.finish_thread_selection(
+        &tui,
+        None,
+        child,
+        crate::app::thread_attachment::SelectionMode::ReplayOnly,
+    )
+    .await;
+
+    let notice = crate::app::tests::next_history_message(&mut events);
+    let text = notice.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains(&format!("Agent thread {child} could not be resumed live")),
+        "{text}"
+    );
+    assert!(text.contains("saved transcript"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_eyre::Result<()> {
+    crate::app::test_support::run_embedded_test(agent_transcript_scenario)
+}
+
+async fn agent_transcript_scenario() -> color_eyre::Result<()> {
     use crate::app::side_focus::SidebarTarget;
     use crate::app::test_support::enable_side_retention;
     use crate::app::test_support::side_frame;
@@ -717,6 +748,14 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
     }
     assert_eq!(app.current_displayed_thread_id(), Some(child));
     assert_eq!(app.docked_agent(), Some((root, child)));
+    // [ag] The parent controls input while the sidebar receives live updates.
+    assert!(app.agents().is_parent_owned(child));
+    assert_eq!(
+        app.threads.thread_event_channels[&child].attachment(),
+        crate::app::thread_events::ThreadEventAttachment::Live
+    );
+    let loaded = server.thread_loaded_list(Default::default()).await?;
+    assert!(loaded.data.contains(&child.to_string()));
     let screen = side_frame(&mut app, &mut tui, Size::new(180, 20))?;
     assert!(app.sidebar_has_focus());
     // [ag] Compare the agent rows independently of the CLI version and update banner.

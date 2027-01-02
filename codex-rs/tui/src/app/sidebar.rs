@@ -32,6 +32,7 @@ pub(super) enum SidebarContent {
     Chat(ThreadId),
     Document(uuid::Uuid),
     Subagents,
+    Preview,
 }
 
 impl SidebarContent {
@@ -40,6 +41,7 @@ impl SidebarContent {
             Self::Chooser => None,
             Self::Chat(id) => Some(SidebarTab::Chat(id)),
             Self::Document(id) => Some(SidebarTab::Document(id)),
+            Self::Preview => Some(SidebarTab::Preview),
             Self::Subagents => Some(SidebarTab::Subagents),
         }
     }
@@ -100,8 +102,14 @@ pub(super) struct SidebarInputState {
     file_path_scroll: usize,
 }
 
+pub(super) enum TranscriptSource {
+    Agent(ThreadId),
+    Mention(Box<super::mention_preview::Preview>),
+}
+
 #[derive(Default)]
 pub(super) struct SidebarPane {
+    pub(super) preview: Option<Box<super::mention_preview::Preview>>,
     pub(super) creation: Option<SideCreation>,
     pub(super) close: Option<super::sidebar_close::Confirmation>,
     pub(super) files: Option<super::sidebar_files::Files>,
@@ -221,12 +229,13 @@ impl SidebarPane {
                 self.add_document_tab(id);
                 self.visit(tab);
             }
-            SidebarContent::Subagents => {
-                if !self.tabs.contains(&SidebarTab::Subagents) {
-                    self.tabs.push(SidebarTab::Subagents);
+            SidebarContent::Preview | SidebarContent::Subagents => {
+                let tab = content.tab().expect("transcript tab");
+                if !self.tabs.contains(&tab) {
+                    self.tabs.push(tab);
                     self.tabs_revision += 1;
                 }
-                self.visit(SidebarTab::Subagents);
+                self.visit(tab);
             }
             SidebarContent::Chooser => {}
         }
@@ -259,6 +268,7 @@ impl SidebarPane {
             ids: &self.tabs,
             choices: &self.choices,
             agents: &self.agents.rows,
+            mention_title: self.preview.as_ref().map(|p| p.title.as_str()),
             agent_title: self.agents.detail.and_then(|id| {
                 self.agents
                     .rows
@@ -419,7 +429,7 @@ impl SidebarPane {
     pub(super) fn selected_chat(&self) -> Option<ThreadId> {
         self.visits.iter().rev().find_map(|tab| match *tab {
             SidebarTab::Chat(id) => Some(id),
-            SidebarTab::Document(_) | SidebarTab::Subagents => None,
+            SidebarTab::Preview | SidebarTab::Document(_) | SidebarTab::Subagents => None,
         })
     }
 
@@ -608,6 +618,45 @@ impl SidebarPane {
         self.focus.is_some() || self.focus_document_request.is_some()
     }
 
+    /// Open the split only after the caller validates the source. Mentions never join the agent tree.
+    pub(super) fn open_transcript(&mut self, source: TranscriptSource) {
+        let content = match source {
+            TranscriptSource::Agent(id) => {
+                self.agents.detail = Some(id);
+                SidebarContent::Subagents
+            }
+            TranscriptSource::Mention(mut mention) => {
+                mention.previous = match self.visible_content() {
+                    Some(SidebarContent::Preview) => self.preview.as_ref().and_then(|p| p.previous),
+                    Some(content) => self.focus.map(|focus| (content, focus)),
+                    None => None,
+                };
+                self.preview = Some(mention);
+                SidebarContent::Preview
+            }
+        };
+        self.show(content, PaneFocus::Sidebar);
+    }
+    pub(super) fn remove_preview(&mut self) {
+        self.tabs.retain(|t| *t != SidebarTab::Preview);
+        self.visits.retain(|t| *t != SidebarTab::Preview);
+        self.tabs_revision += 1;
+        if let Some(preview) = self.preview.take()
+            && self.content == SidebarContent::Preview
+        {
+            if let Some((content, focus)) = preview.previous.filter(|(c, _)| self.has_content(*c)) {
+                self.restore_content(content, focus);
+            } else {
+                self.dismiss(None);
+            }
+        }
+    }
+    pub(super) fn preview_mut(&mut self) -> Option<&mut super::mention_preview::Preview> {
+        if self.visible_content() != Some(SidebarContent::Preview) {
+            return None;
+        }
+        self.preview.as_deref_mut()
+    }
     pub(super) fn hide(&mut self) {
         self.link_history.clear();
         self.hidden |= self.focus.is_some();
@@ -650,6 +699,7 @@ impl SidebarPane {
         if self.content == SidebarContent::Chat(id) {
             self.content = match self.recent_tab(/*excluding*/ None) {
                 Some(SidebarTab::Chat(child)) => SidebarContent::Chat(child),
+                Some(SidebarTab::Preview) => SidebarContent::Preview,
                 Some(SidebarTab::Subagents) => SidebarContent::Subagents,
                 Some(SidebarTab::Document(doc)) => SidebarContent::Document(doc),
                 None => {
@@ -886,14 +936,20 @@ pub(super) enum SidebarLayout {
         sidebar: Rect,
         focus: PaneFocus,
     },
-    Chat(SidePaneLayout),
+    Split {
+        main: Rect,
+        body: Rect,
+        tab_strip: Rect,
+        focus: PaneFocus,
+        peer: Option<SidePaneLayout>,
+    },
 }
 
 impl SidebarLayout {
     pub(super) fn divider_area(&self) -> Option<Rect> {
         let (x, pane) = match self {
             Self::Panel { main, .. } => (main.right(), *main),
-            Self::Chat(panes) => (panes.divider, panes.focused.union(panes.tab_strip)),
+            Self::Split { main, .. } => (main.right(), *main),
         };
         (!pane.is_empty()).then(|| Rect::new(x, pane.y, side_pane::GAP, pane.height))
     }
@@ -946,12 +1002,17 @@ pub(super) fn content_layout(
     [main, sidebar]: [Rect; 2],
 ) -> Option<SidebarLayout> {
     match content {
-        SidebarContent::Subagents if app.docked_agent().is_some() => {
-            let (_, agent) = app.docked_agent()?;
-            side_pane::pair_layout(app, agent, [main, sidebar]).map(SidebarLayout::Chat)
+        SidebarContent::Subagents | SidebarContent::Preview => {
+            let child = app.docked_agent().map(|(_, id)| id);
+            if child.is_none()
+                && !(app.sidebar_chooser_available()
+                    && (focus == PaneFocus::Main || app.chat_widget.completion_can_yield_focus()))
+            {
+                return None;
+            }
+            side_pane::transcript_split(app, child, focus, [main, sidebar])
         }
-        SidebarContent::Chooser | SidebarContent::Document(_) | SidebarContent::Subagents => (app
-            .sidebar_chooser_available()
+        SidebarContent::Chooser | SidebarContent::Document(_) => (app.sidebar_chooser_available()
             && (focus == PaneFocus::Main || app.chat_widget.completion_can_yield_focus()))
         .then_some(SidebarLayout::Panel {
             main,
@@ -959,7 +1020,7 @@ pub(super) fn content_layout(
             focus,
         }),
         SidebarContent::Chat(child) => {
-            side_pane::pair_layout(app, child, [main, sidebar]).map(SidebarLayout::Chat)
+            side_pane::transcript_split(app, Some(child), focus, [main, sidebar])
         }
     }
 }

@@ -372,7 +372,9 @@ impl TerminalHyperlink {
         if self.destination_kind == DestinationKind::DotExchange {
             return Some(self.destination.clone());
         }
-        if crate::thread_links::thread_id(&self.destination).is_some() {
+        if crate::thread_links::thread_id(&self.destination).is_some()
+            || crate::task_mentions::targets::target(&self.destination).is_some()
+        {
             return Some(self.destination.clone());
         }
         self.terminal_destination()

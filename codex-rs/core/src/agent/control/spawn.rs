@@ -155,19 +155,16 @@ impl LocalAgentControl {
         descendant_ids: Vec<ThreadId>,
     ) {
         let registry = &self.runtime.registry;
+        // [ag] The registry knows the root before session startup assigns the control ID.
+        let root = registry.agent_id_for_path(&AgentPath::root());
         // Overlap storage reads, but reserve paths and nicknames in graph order.
         let mut stored_threads = stream::iter(
             descendant_ids
                 .into_iter()
                 .filter(|thread_id| registry.agent_metadata_for_thread(*thread_id).is_none())
                 .map(|thread_id| async move {
-                    let stored_thread = state
-                        .read_stored_thread(ReadThreadParams {
-                            thread_id,
-                            include_archived: true,
-                            include_history: false,
-                        })
-                        .await;
+                    // [ag] Check saved ownership for children without a task path.
+                    let stored_thread = state.read_agent_identity(thread_id, root).await;
                     (thread_id, stored_thread)
                 }),
         )
@@ -178,6 +175,9 @@ impl LocalAgentControl {
                 continue;
             }
             let restore_result = stored_thread.and_then(|stored_thread| {
+                let Some(stored_thread) = stored_thread else {
+                    return Ok(());
+                };
                 let stored_agent_path = stored_thread
                     .agent_path
                     .as_deref()
@@ -186,13 +186,6 @@ impl LocalAgentControl {
                     .map_err(|err| {
                         CodexErr::InvalidRequest(format!("invalid stored agent path: {err}"))
                     })?;
-                // [ag] A V1 transcript can also contain workers created after the upgrade.
-                if state.unified_agents.is_some()
-                    && stored_agent_path.is_none()
-                    && stored_thread.source.get_agent_path().is_none()
-                {
-                    return Ok(());
-                }
                 let mut reservation = registry.reserve_spawn_slot(/*max_threads*/ None)?;
                 let mut metadata = self.prepare_agent_metadata(
                     &mut reservation,

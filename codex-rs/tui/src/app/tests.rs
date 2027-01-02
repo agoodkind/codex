@@ -3033,6 +3033,16 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
                 app.agents().is_parent_owned(child_thread_id),
                 multi_agent_version == MultiAgentVersion::V2
             );
+            // [ag] Both snapshots include the optional agent label.
+            use crate::bottom_pane::StatusLineItem;
+            app.chat_widget.setup_status_line(
+                vec![
+                    StatusLineItem::ModelWithReasoning,
+                    StatusLineItem::CurrentDir,
+                    StatusLineItem::AgentLabel,
+                ],
+                /*use_theme_colors*/ true,
+            );
             let composer = normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, /*width*/ 80));
             let exit = app
                 .exit_info(ExitReason::UserRequested).await

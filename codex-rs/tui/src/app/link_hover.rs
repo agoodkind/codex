@@ -171,7 +171,9 @@ impl App {
                     .find(|row| row.positions().all(|p| frame.buffer[p].symbol() == " "))
                     .or(main_footer)
             }
-            Some(SidebarLayout::Chat(panes)) if panes.passive.contains(point) => row(Rect {
+            Some(SidebarLayout::Split {
+                peer: Some(panes), ..
+            }) if panes.passive.contains(point) => row(Rect {
                 width: self.local_settings.conversation_width(panes.passive.width),
                 ..panes.passive
             }),

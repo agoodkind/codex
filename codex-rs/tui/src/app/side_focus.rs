@@ -131,6 +131,12 @@ impl App {
         server: &mut AppServerSession,
         tab: SidebarTab,
     ) -> Result<()> {
+        if tab == SidebarTab::Preview {
+            self.sidebar_mut()
+                .show(SidebarContent::Preview, PaneFocus::Sidebar);
+            tui.frame_requester().schedule_frame();
+            return Ok(());
+        }
         if tab == SidebarTab::Subagents {
             if let Some(agent) = self.sidebar().and_then(|pane| pane.agents.detail) {
                 return Box::pin(self.open_sidebar_agent(tui, server, agent)).await;
@@ -184,6 +190,11 @@ impl App {
         tab: SidebarTab,
     ) -> Result<()> {
         match tab {
+            SidebarTab::Preview => {
+                self.sidebar_mut().remove_preview();
+                tui.frame_requester().schedule_frame();
+                Ok(())
+            }
             SidebarTab::Chat(id) => sidebar_close::request(self, tui, server, id).await,
             SidebarTab::Document(_) | SidebarTab::Subagents => {
                 let closing_focus = self.focused_pane();
@@ -210,7 +221,7 @@ impl App {
                         active
                     }
                     SidebarTab::Subagents => self.close_sidebar_agent(),
-                    SidebarTab::Chat(_) => unreachable!(),
+                    SidebarTab::Preview | SidebarTab::Chat(_) => unreachable!(),
                 };
                 if active
                     && !self

@@ -307,6 +307,10 @@ mod side;
 mod side_focus;
 mod side_pane;
 mod sidebar;
+// [ag] Preview chat references without resuming them.
+mod mention_preview;
+// [ag] Share the read-only transcript layout and pager.
+mod sidebar_reader;
 mod sidebar_close;
 mod sidebar_document;
 mod sidebar_files;

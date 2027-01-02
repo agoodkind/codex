@@ -235,6 +235,7 @@ pub(crate) struct ChatTabs<'a> {
     // Chooser index zero is reserved for New side chat.
     pub(crate) choices: &'a [SideChat],
     pub(crate) agents: &'a [AgentRow],
+    pub(crate) mention_title: Option<&'a str>,
     pub(crate) agent_title: Option<&'a str>,
     pub(crate) latest_prompts: &'a HashMap<ThreadId, String>,
     pub(crate) selected: Option<SidebarTab>,
@@ -341,8 +342,12 @@ pub(crate) fn tab_strip(
         let width = usize::from(area.width.saturating_sub(1));
         let mut title = match id {
             SidebarTab::Document(id) => Line::from(document_title(id, width)),
-            SidebarTab::Subagents => Line::from(middle_label(
-                tabs.agent_title.unwrap_or("Agent transcript"),
+            SidebarTab::Preview | SidebarTab::Subagents => Line::from(middle_label(
+                if id == SidebarTab::Preview {
+                    tabs.mention_title.unwrap_or("Chat transcript")
+                } else {
+                    tabs.agent_title.unwrap_or("Agent transcript")
+                },
                 width.saturating_sub(1),
             )),
             SidebarTab::Chat(id) => {

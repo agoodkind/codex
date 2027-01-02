@@ -367,8 +367,9 @@ impl App {
                 self.queue_document_open(server, source, link);
             }
         } else if matches!(action, ChooserAction::Back)
-            && let Some(tab @ (SidebarTab::Document(_) | SidebarTab::Subagents)) =
-                pane.recent_tab(/*excluding*/ None)
+            && let Some(
+                tab @ (SidebarTab::Document(_) | SidebarTab::Subagents | SidebarTab::Preview),
+            ) = pane.recent_tab(/*excluding*/ None)
         {
             if let Err(err) = self.activate_sidebar_tab(tui, server, tab).await {
                 self.chat_widget.add_error_message(err.to_string());

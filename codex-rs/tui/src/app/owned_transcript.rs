@@ -68,17 +68,23 @@ impl ConversationFrame {
 
     pub(super) fn side_pane(&self) -> Option<&side_pane::SidePaneLayout> {
         match &self.sidebar {
-            Some(sidebar::SidebarLayout::Chat(panes)) => Some(panes),
+            Some(sidebar::SidebarLayout::Split { peer, .. }) => peer.as_ref(),
             _ => None,
         }
     }
 
     pub(super) fn panel_covers_transcript(&self) -> bool {
-        matches!(self.sidebar, Some(sidebar::SidebarLayout::Panel { main, .. }) if main.is_empty())
+        matches!(self.sidebar, Some(sidebar::SidebarLayout::Panel { main, .. } | sidebar::SidebarLayout::Split {main,peer:None,..}) if main.is_empty())
     }
 
     pub(super) fn panel_area(&self) -> Option<Rect> {
         match self.sidebar {
+            Some(sidebar::SidebarLayout::Split {
+                body,
+                tab_strip,
+                peer: None,
+                ..
+            }) => Some(tab_strip.union(body)),
             Some(sidebar::SidebarLayout::Panel { sidebar, .. }) => Some(sidebar),
             _ => None,
         }
@@ -393,15 +399,34 @@ impl App {
         let content = available.unwrap_or_default();
         let layout = available.and_then(|area| sidebar::paint_layout(self, tui, area));
         let displayed = self.current_displayed_thread_id();
-        let chat = match displayed.and_then(|id| self.side_pair_key(id)) {
-            Some(child) if Some(child) == displayed => TabState::Active,
-            Some(_) => TabState::Inactive,
-            None => TabState::Absent,
+        let chat = match &layout {
+            Some(sidebar::SidebarLayout::Split {
+                peer: None, focus, ..
+            }) => {
+                if *focus == PaneFocus::Sidebar {
+                    TabState::Active
+                } else {
+                    TabState::Inactive
+                }
+            }
+            _ => match displayed.and_then(|id| self.side_pair_key(id)) {
+                Some(child) if Some(child) == displayed => TabState::Active,
+                Some(_) => TabState::Inactive,
+                None => TabState::Absent,
+            },
         };
         let (live, strip) = match &layout {
-            Some(sidebar::SidebarLayout::Chat(panes)) => {
-                (Some(panes.focused), Some(panes.tab_strip))
-            }
+            Some(sidebar::SidebarLayout::Split {
+                peer,
+                main,
+                tab_strip,
+                ..
+            }) => (
+                peer.as_ref()
+                    .map(|panes| panes.focused)
+                    .or_else(|| (!main.is_empty()).then_some(*main)),
+                Some(*tab_strip),
+            ),
             Some(sidebar::SidebarLayout::Panel { main, .. }) => {
                 ((!main.is_empty()).then_some(*main), None)
             }
@@ -539,7 +564,26 @@ impl App {
                     }
                 }
             }
-            painted = self.paint_conversation(frame, &prepared);
+            if let Some(sidebar::SidebarLayout::Split {
+                peer: None,
+                main,
+                focus: PaneFocus::Sidebar,
+                ..
+            }) = self.conversation_frame.sidebar
+            {
+                if !main.is_empty() {
+                    side_pane::SidePaneLayout::paint_passive(
+                        main,
+                        self.thread_views.current_mut(),
+                        frame,
+                        &self.local_settings,
+                        &self.keymap,
+                        false,
+                    );
+                }
+            } else {
+                painted = self.paint_conversation(frame, &prepared);
+            }
             let owner = parent
                 .and_then(|id| self.backend_registry.owner(id))
                 .unwrap_or_else(|| self.selected_backend_id());
@@ -566,7 +610,9 @@ impl App {
                     });
             }
             match &self.conversation_frame.sidebar {
-                Some(sidebar::SidebarLayout::Chat(panes)) => {
+                Some(sidebar::SidebarLayout::Split {
+                    peer: Some(panes), ..
+                }) => {
                     let watch_only = self.docked_agent().is_some_and(|(_, id)| {
                         id == panes.passive_thread && self.agents().is_parent_owned(id)
                     });
@@ -618,6 +664,48 @@ impl App {
                         let width = self.local_settings.conversation_width(area.width);
                         self.agent_footer(width)
                             .render(Rect::new(area.x, area.bottom() - 1, width, 1), frame.buffer);
+                    }
+                }
+                Some(sidebar::SidebarLayout::Split {
+                    peer: None,
+                    body,
+                    focus,
+                    ..
+                }) => {
+                    frame
+                        .image_placements
+                        .retain(|image| !body.intersects(image.area));
+                    if *focus == PaneFocus::Sidebar {
+                        frame.cursor_position = None;
+                    }
+                    if let Some(mention) = self
+                        .threads
+                        .sidebars
+                        .get_mut(&sidebar_parent)
+                        .and_then(|pane| pane.preview_mut())
+                    {
+                        let model = crate::multi_agents::identity::model_footer(
+                            mention
+                                .model
+                                .as_deref()
+                                .map(|id| self.model_catalog.display_name(id).to_owned()),
+                            body.width,
+                            self.local_settings.tui.status_line_use_colors,
+                        );
+                        mention.update_reader(&frames);
+                        mention.paint(
+                            frame,
+                            sidebar_reader::Layout {
+                                area: *body,
+                                width: body.width,
+                                motion: sidebar_motion,
+                                hint_focus,
+                                resizing: self.pane_resize.is_some(),
+                                now: prepared.now,
+                                model,
+                            },
+                            &self.keymap,
+                        );
                     }
                 }
                 Some(sidebar::SidebarLayout::Panel { sidebar, focus, .. }) => {
@@ -772,18 +860,12 @@ impl App {
                         && (pane.creation.is_none()
                             || matches!(
                                 pane.visible_content(),
-                                Some(
-                                    sidebar::SidebarContent::Document(_)
-                                        | sidebar::SidebarContent::Subagents
-                                )
+                                Some(sidebar::SidebarContent::Document(_))
                             ))
                     {
                         let content_tab = matches!(
                             pane.visible_content(),
-                            Some(
-                                sidebar::SidebarContent::Document(_)
-                                    | sidebar::SidebarContent::Subagents
-                            )
+                            Some(sidebar::SidebarContent::Document(_))
                         );
                         let chooser = if content_tab {
                             TabState::Absent
@@ -1052,10 +1134,16 @@ impl App {
         let unfocused = self.workspace_center_owns_input()
             || matches!(
                 self.conversation_frame.sidebar,
-                Some(sidebar::SidebarLayout::Panel {
-                    focus: PaneFocus::Sidebar,
-                    ..
-                })
+                Some(
+                    sidebar::SidebarLayout::Split {
+                        peer: None,
+                        focus: PaneFocus::Sidebar,
+                        ..
+                    } | sidebar::SidebarLayout::Panel {
+                        focus: PaneFocus::Sidebar,
+                        ..
+                    }
+                )
             );
         let mut offer = (!unfocused && prompt_footer.is_none())
             .then(|| self.model_offer(composer, /*owned*/ true))
@@ -1269,115 +1357,34 @@ impl App {
         frame: &mut Frame<'_>,
         prepared: &PreparedConversation,
     ) -> PaintedConversation {
-        use crate::keymap::ListAction;
-        use ratatui::widgets::Paragraph;
-
         let area = prepared.area;
-        ratatui::widgets::Clear.render(area, frame.buffer);
-        let hint_focus = prepared.hint_focus;
-        let back = self
-            .keymap
-            .list
-            .primary_hint(ListAction::Cancel)
-            .filter(|_| hint_focus.is_active() && !self.transcript_view.has_active_interaction());
-        let heading = back.map_or_else(
-            || "Watch only".to_owned(),
-            |hint| {
-                let action = if self.has_sidebar_link_history() {
-                    "close"
-                } else {
-                    "back to agents"
-                };
-                format!("{} {action} · Watch only", hint.display_label())
-            },
-        );
-        Line::from(heading).dim().render(
-            Rect {
-                height: area.height.min(1),
-                ..area
-            },
-            frame.buffer,
-        );
-        let mut body = Rect {
-            y: area.y.saturating_add(1),
-            height: area.height.saturating_sub(1),
-            ..area
-        };
-        let mut model = self.agent_footer(body.width);
+        let model = self.agent_footer(area.width);
+        let close = self.has_sidebar_link_history();
         let thread_view = self.thread_views.current_mut();
         let view = &mut thread_view.transcript_view;
-        let footer = hint_focus
-            .is_active()
-            .then(|| view.footer_with_navigation(body.width, prepared.motion, "end latest"))
-            .flatten();
-        let text = if self.pane_resize.is_some() {
-            crate::sidebar_chooser::resize_hint(side_pane::RESIZE_HINT, body.width).into()
-        } else if let Some(footer) = &footer {
-            footer.text.clone()
-        } else if !hint_focus.is_active()
-            && let Some((query, _)) = view.search_footer(body.width)
-        {
-            query.into()
-        } else {
-            let hints = sidebar_document::footer::reading_hints::<()>(
-                &self.keymap,
-                sidebar_document::footer::PagerHints::SingleKeys,
-                /*link*/ None,
-            );
-            let width = if model.width() == 0 {
-                body.width
-            } else {
-                body.width
-                    .saturating_sub(model.width() as u16)
-                    .saturating_sub(2)
-            };
-            let hints = hint_focus.render_row(hints, width).line;
-            if model.width() == 0 {
-                hints.into()
-            } else {
-                if hints.width() > 0 {
-                    model.push_span("  ");
-                    model.spans.extend(hints.spans);
-                }
-                model.into()
-            }
+        let reader = sidebar_reader::SidebarReader {
+            view,
+            cells: &thread_view.transcript_cells,
         };
-        let footer_height = body.height.saturating_sub(1).min(text.height() as u16);
-        body.height -= footer_height;
-        let gap = if body.height > 1 {
-            body.height -= 1;
-            Some(Rect {
-                y: body.bottom(),
-                height: 1,
-                ..body
-            })
-        } else {
-            None
-        };
-        let bottom_area = Rect {
-            y: area.bottom() - footer_height,
-            height: footer_height,
-            ..area
-        };
-        body.width = prepared.transcript_width;
-        view.render_with_turn_tip_space(
-            body,
-            frame.buffer,
-            &thread_view.transcript_cells,
-            /*tip*/ None,
+        let sidebar_reader::PaintedReader {
+            bottom_area,
+            feedback_tick,
+            ..
+        } = reader.paint(
+            frame,
+            sidebar_reader::Layout {
+                area,
+                width: prepared.transcript_width,
+                motion: prepared.motion,
+                hint_focus: prepared.hint_focus,
+                resizing: self.pane_resize.is_some(),
+                now: prepared.now,
+                model,
+            },
+            &self.keymap,
+            close,
+            None,
         );
-        view.finish_collapse_layout(&thread_view.transcript_cells);
-        // Escape returns to the agent list, so the transcript's Escape hint would be misleading.
-        let show_follow_control = std::mem::replace(&mut view.show_follow_control, false);
-        let feedback_tick =
-            view.render_composer_gap(gap, /*hint*/ None, frame.buffer, prepared.now);
-        view.show_follow_control = show_follow_control;
-        Paragraph::new(text).render(bottom_area, frame.buffer);
-        if footer_height > 0
-            && let Some(column) = footer.and_then(|footer| footer.cursor_column)
-        {
-            frame.set_cursor_position((bottom_area.x + column, bottom_area.y));
-        }
         thread_view
             .chat_widget
             .rendered_selection

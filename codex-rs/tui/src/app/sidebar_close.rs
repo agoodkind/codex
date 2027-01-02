@@ -252,7 +252,7 @@ pub(super) async fn execute(
         };
         let destination_thread = match next {
             SidebarTab::Chat(id) => Some(id),
-            SidebarTab::Document(_) => Some(parent),
+            SidebarTab::Preview | SidebarTab::Document(_) => Some(parent),
             SidebarTab::Subagents => app.sidebar().and_then(|pane| pane.agents.detail),
         };
         let Some(destination_thread) = destination_thread else {
