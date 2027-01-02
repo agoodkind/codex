@@ -2832,7 +2832,8 @@ impl BottomPane {
             }
             let mut steer_status = None;
             let has_stop_hint = fork::push_notice(&mut flex, stop_hint);
-            if let Some(status) = status_row {
+            if let Some(mut status) = status_row {
+                status.update = options.update;
                 if self.pending_input_preview.pending_steers.is_empty() {
                     flex.push(/*flex*/ 0, RenderableItem::Owned(Box::new(status)));
                 } else {
@@ -2858,7 +2859,11 @@ impl BottomPane {
                     RenderableItem::Borrowed(&self.unified_exec_footer),
                 );
             }
-            let has_update = fork::push_notice(&mut flex, self.update_activity());
+            let has_update = if let Some(update) = options.update {
+                status_row.is_some() || fork::push_notice(&mut flex, Some(update))
+            } else {
+                fork::push_notice(&mut flex, self.update_activity())
+            };
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
             // [ag] The draft can change without a queue update.
             self.update_empty_queue_hints();

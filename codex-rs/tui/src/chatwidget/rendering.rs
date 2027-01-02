@@ -452,10 +452,7 @@ impl ChatWidget {
             return options.separate_from_transcript(pane);
         }
         // [ag] Reserve the waiting notice above the composer while /continue is pending.
-        if let Some(notice) = self
-            .recovery_notice()
-            .or_else(|| self.continuation_notice())
-        {
+        if let Some(notice) = self.continuation_notice() {
             let mut column = FlexRenderable::new();
             column.push(0, RenderableItem::Owned(Box::new(notice)));
             column.push(1, self.composer_pane_renderable(options));
@@ -575,6 +572,7 @@ impl ChatWidget {
                     .queue_on_submit
                     .set(self.should_queue_question_answer());
             }
+            options.update = super::daemon_recovery::StatusUpdate::for_chat(self);
             let bottom_pane = self.bottom_pane.backdrop_with_options(options, None);
             let above_composer = if self.quick_dial_menu && !options.floating_shortcuts {
                 RenderableItem::Owned(Box::new(self.quick_dial_hud()))

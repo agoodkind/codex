@@ -37,7 +37,7 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(start[0], "");
     assert_eq!(
         start[1],
-        "◉ Codex will restart to install updates in 10 seconds · F6 to postpone"
+        "◉ Codex will restart to install updates in 10 seconds (F6 to postpone)"
     );
     assert_eq!(colors, [crate::style::accent_color()]);
     assert!(start.join(" ").contains("Unsent draft"));
@@ -46,7 +46,7 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(last[0], "");
     assert_eq!(
         last[1..3].join(" "),
-        "◉ Codex will restart to install updates in 1 second · F6 to postpone"
+        "◉ Codex will restart to install updates in 1 second (F6 to postpone)"
     );
     let (waiting, _, _) = render(Some(RestartNotice::Waiting), 90, Some(&gap));
     assert_eq!(waiting[..2], ["", "◉ F6 to postpone update"]);
@@ -76,6 +76,19 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(restarting.join(" ").trim(), "◉ Restarting Codex…");
     assert_eq!(cursor, None);
     assert_eq!(render(None, 90, Some(&gap)), original);
+}
+
+#[tokio::test]
+async fn ag_countdown_follows_working_on_the_same_row() {
+    let (mut widget, _sender, _events, _ops) = make_chatwidget_manual_with_sender().await;
+    widget.on_task_started();
+    set_restart_notice(Some(RestartNotice::Countdown(10)));
+    let frame = crate::chatwidget::tests::render_bottom_popup(&widget, 120);
+    let countdown = "◉ Codex will restart to install updates in 10 seconds (F6 to postpone)";
+    let row = frame.lines().find(|line| line.contains("Working")).unwrap();
+    assert!(row.ends_with(&format!(") · {countdown}")), "{frame}");
+    assert_eq!(frame.matches(countdown).count(), 1);
+    set_restart_notice(None);
 }
 
 #[tokio::test(start_paused = true)]

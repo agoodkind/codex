@@ -120,6 +120,91 @@ fn recorded_turn(id: &str, start: Option<u64>, end: u64) -> Turn {
     turn
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[tokio::test(start_paused = true)]
+async fn ag_combined_update_waits_for_focus_after_the_resumed_turn() {
+    use crate::chatwidget::tests::render_bottom_popup;
+    use crate::fork_update;
+    use std::time::Duration;
+
+    for (start, end, duration, away) in [(4000, 6000, 5, true), (8000, 10000, 6, false)] {
+        let (mut app, _, _) = crate::app::tests::make_test_app_with_channels().await;
+        let id = ThreadId::new();
+        app.configure_test_session_quiet(crate::app::tests::test_thread_session(
+            id,
+            app.config.cwd.to_path_buf(),
+        ));
+        let mut previous = recorded_turn("source", Some(1000), 5000);
+        previous.root_turn_id = Some("source".into());
+        let mut active = turn("continuation", TurnStatus::InProgress, &[]);
+        active.client_turn_id = Some("daemon_recovery:source".into());
+        active.root_turn_id = previous.root_turn_id.clone();
+        fork_update::begin_restart(id, Some(previous.id.clone()), Some(start));
+        let chat = &mut app.chat_widget;
+        let app_frames = chat.frame_requester();
+        let finish = || {
+            if let Some(notice) = fork_update::finish_restart(Some(id), || end) {
+                fork_update::show_completion(notice, &app_frames);
+            }
+        };
+        if away {
+            finish();
+        }
+        chat.replay_thread_turns(vec![previous, active.clone()], ReplayKind::ThreadSnapshot);
+        if !away {
+            finish();
+        }
+        let expected = format!(
+            "✓ Codex updated to version {} (took {duration} seconds)",
+            codex_build_info::runtime_version()
+        );
+        let check = |widget: &crate::chatwidget::ChatWidget, focused| {
+            let frame = render_bottom_popup(widget, 130);
+            assert!(frame.contains(&expected), "{frame}");
+            assert_eq!(frame.matches("updated to version").count(), 1);
+            let row = frame.lines().find(|line| line.contains(&expected)).unwrap();
+            assert!(row.ends_with(&expected), "{row}");
+            assert!(!frame.contains("Work resumed automatically"));
+            if widget.is_agent_turn_running() {
+                assert!(row.contains("Working") && row.contains(") · ✓"), "{row}");
+            } else {
+                assert_eq!(row.trim(), expected);
+            }
+            widget.update_frame(focused);
+        };
+        check(chat, true);
+        tokio::time::advance(Duration::from_secs(120)).await;
+        check(chat, !away);
+        active.status = TurnStatus::Completed;
+        if away {
+            active.items_view = codex_app_server_protocol::TurnItemsView::NotLoaded;
+            chat.replay_thread_turns(vec![active], ReplayKind::ThreadSnapshot);
+            check(chat, false);
+            let (other, _, _) = crate::app::tests::make_test_app_with_channels().await;
+            assert!(!render_bottom_popup(&other.chat_widget, 130).contains(&expected));
+            other.chat_widget.update_frame(true);
+            tokio::time::advance(Duration::from_secs(5 * 3600)).await;
+        } else {
+            chat.handle_server_notification(
+                ServerNotification::TurnCompleted(TurnCompletedNotification {
+                    thread_id: id.to_string(),
+                    turn: active,
+                }),
+                None,
+            );
+        }
+        check(chat, true);
+        tokio::time::advance(Duration::from_secs(59)).await;
+        check(chat, false);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let expired = render_bottom_popup(chat, 130);
+        assert!(
+            !expired.contains("updated to version"),
+            "away={away}: {expired}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn ag_recovery_notice_tracks_the_running_continuation() {
     use crate::chatwidget::tests::render_bottom_popup;
@@ -197,11 +282,11 @@ async fn ag_recovery_notice_tracks_the_running_continuation() {
     tokio::time::advance(std::time::Duration::from_secs(130)).await;
     let screen = render_bottom_popup(chat, 120);
     assert!(screen.contains("Working"), "{screen}");
-    assert!(screen.contains("Codex daemon updated to version 0.180.0+ag.86 (took 4 seconds). Work resumed automatically."), "{screen}");
+    assert!(screen.contains(") · Codex daemon updated to version 0.180.0+ag.86 (took 4 seconds)"), "{screen}");
     active.status = TurnStatus::Completed;
     chat.handle_server_notification(completion(active), None);
     let screen = render_bottom_popup(chat, 120);
-    assert!(!screen.contains("Work resumed automatically."), "{screen}");
+    assert!(!screen.contains("Codex daemon updated"), "{screen}");
     assert!(!chat.is_agent_turn_running());
 }
 
