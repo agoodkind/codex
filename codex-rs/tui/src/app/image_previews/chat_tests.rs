@@ -75,7 +75,7 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
         } else {
             app.paint_attachment_controls(&mut frame, &frames, None);
         }
-        if let [image] = frame.image_placements.as_slice() {
+        if let [image, close, open] = frame.image_placements.as_slice() {
             let area = image.area;
             {
                 let viewport = frame.area();
@@ -100,8 +100,10 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                 }
                 assert_eq!(pixels[(pixels.width() / 2, 0)].0, [0, 0, 0, 255]);
                 let controls = buffer_text(frame.buffer);
-                assert!(controls.contains("← Close"));
-                assert!(controls.contains("Open externally (O) →"));
+                assert_eq!(close.area.y, viewport.y);
+                assert_eq!(open.area.y, viewport.y);
+                assert!(controls.contains("Close (Esc)"));
+                assert!(controls.contains("Open externally (O)"));
                 assert!(!controls.contains("Remove"));
                 return area;
             }

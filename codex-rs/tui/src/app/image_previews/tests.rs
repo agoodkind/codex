@@ -239,7 +239,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     };
     assert!(click(&mut app, &tui, tile, Action::Fullscreen).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
-    while tui.retained_images.is_empty() {
+    while tui.retained_images.len() < 4 {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }
@@ -248,9 +248,17 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let original = Arc::clone(&tui.retained_images[0].image);
     assert_eq!(modal, Rect::new(0, 1, size.width, size.height - 2));
     let controls = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert!(controls.contains("← Close"));
-    assert!(controls.contains("Open externally (O) →"));
-    assert!(controls.contains("X Remove"));
+    assert!(controls.contains("Close (Esc)"));
+    assert!(controls.contains("Open externally (O)"));
+    assert!(controls.contains("Remove (Del)"));
+    let close = &tui.retained_images[1];
+    let x = close.area.x;
+    let y = close.area.y;
+    let icon = Arc::clone(&close.image);
+    app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, x, y));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(Arc::ptr_eq(&icon, &tui.retained_images[1].image));
+    assert_eq!(controls, buffer_text(last_rendered_buffer(&tui.terminal)));
     let (width, height) = original.pixels.dimensions();
     let x = (width - 230) / 2;
     assert_eq!(original.pixels[(x, height / 2)].0, [0, 128, 192, 255]);
@@ -290,7 +298,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     hover_draft(&mut app, &mut tui, wide)?;
     assert!(click(&mut app, &tui, wide, Action::Fullscreen).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
-    while tui.retained_images.is_empty() {
+    while tui.retained_images.len() < 4 {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }
@@ -320,7 +328,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     hover_draft(&mut app, &mut tui, tile)?;
     assert!(click(&mut app, &tui, tile, Action::Fullscreen).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
-    while tui.retained_images.is_empty() {
+    while tui.retained_images.len() < 4 {
         frames.recv().await.unwrap();
         app.render_owned_transcript(&mut tui, size)?;
     }

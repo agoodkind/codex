@@ -19,6 +19,7 @@ use crate::tui::TuiEvent;
 use codex_image_preview::Effect;
 use codex_image_preview::Event;
 use codex_image_preview::Fullscreen;
+use codex_image_preview::ICON_COLUMNS;
 use codex_image_preview::Lightbox;
 use crossterm::event::KeyEventKind;
 use crossterm::event::MouseButton;
@@ -64,6 +65,7 @@ type FullscreenFrame = (FullscreenSize, Option<ImagePlacement>);
 
 #[derive(Default)]
 struct FullscreenImage {
+    buttons: Overlay,
     loading: ImageLoader<FullscreenFrame>,
     ready: Option<FullscreenFrame>,
 }
@@ -499,20 +501,46 @@ impl FullscreenImage {
             self.ready = Some(result);
         }
         let mut hint = "Loading image";
-        for (rect, label, _) in layout.buttons() {
-            frame.buffer.set_string(
-                rect.x,
-                rect.y,
-                label,
-                crate::style::footer_hint_label_style(),
-            );
+        let cells = cell_size.or_else(|| (protocol != ImageProtocol::Sixel).then_some((8, 16)));
+        for (rect, label, action) in layout.buttons() {
+            let columns = ICON_COLUMNS.min(rect.width);
+            let (x, label_x) = if action == Action::External {
+                (rect.right() - columns, rect.x)
+            } else {
+                (rect.x, rect.x + columns)
+            };
+            let style = crate::style::footer_hint_label_style();
+            if !label.is_empty() {
+                frame.buffer.set_string(label_x, rect.y, label, style);
+            }
+            if let Some(cells) = cells
+                && columns == ICON_COLUMNS
+            {
+                let background = crate::terminal_palette::default_bg().unwrap_or((48, 48, 48));
+                frame.image_placements.push(ImagePlacement {
+                    area: Rect::new(x, rect.y, columns, 1),
+                    image: self
+                        .buttons
+                        .icon(protocol, cells, action, false, background),
+                    first_row: 0,
+                    file: None,
+                    terminal_id: None,
+                });
+            } else {
+                let symbol = match action {
+                    Action::External => "→",
+                    Action::Remove => TRASH,
+                    _ => "←",
+                };
+                frame.buffer.set_string(x, rect.y, symbol, style);
+            }
         }
         view.lightbox = Some(layout);
         if let Some((size, loaded)) = &self.ready
             && *size == requested
         {
             if let Some(placement) = loaded {
-                frame.image_placements.push(placement.registration());
+                frame.image_placements.insert(0, placement.registration());
                 return;
             } else {
                 hint = "Cannot load image";
