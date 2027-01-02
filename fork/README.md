@@ -626,7 +626,7 @@ Codex asks the model to show existing local images inline with Markdown and to a
 
 When only some attachments load, Codex shows a single-line label in each failed slot. In a narrow pane, it shortens the label to the image number. If every preview fails, only the message text shows the numbered references. When reopening a conversation, Codex can display available local files and embedded images. It does not download remote images.
 
-Codex fits each preview to the available screen pixels and preserves the image’s proportions. Small images keep their original size. If a preview would exceed 8 million pixels, Codex trims unused margins before reducing the image. Large files can show less detail when the decoder needs to limit memory use.
+Codex fits each preview to the available screen pixels and preserves the image’s proportions. Small images keep their original size. If a preview exceeds 8 million pixels, Codex trims unused margins. It limits inline previews to 8 million pixels. Large files can show less detail when the decoder needs to limit memory use.
 
 The full-screen viewer reuses the preview until the terminal changes its size, graphics protocol, or character dimensions. Windows Terminal must support Sixel graphics and report the pixel dimensions of each character cell.
 
@@ -660,7 +660,7 @@ Each image keeps its size when another image changes. Click the empty space to t
 
 Only the full-screen viewer offers **Open externally**. Click it or press **O** or **Right Arrow** to open the image in the system viewer. Click **Close** or press **Left Arrow** or **Esc** to return to the conversation or unfinished answer. Draft images also offer **Remove** in the lower left.
 
-Codex reads large PNG screenshots one row at a time for previews. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
+The full-screen viewer fits the original image to the terminal’s pixel dimensions and preserves smaller images at their native size. It allows up to 192 MiB per pixel buffer. When a PNG exceeds the thumbnail decoder’s memory limit, Codex reads it one row at a time and limits the longest edge to 768 pixels. For HEIF photos with a `.heic`, `.heiv`, or `.heif` extension, Codex converts the primary image to PNG for the model and leaves the original file intact.
 
 ## Take back or send queued messages
 
@@ -1089,7 +1089,7 @@ Fork Rust tests:
 | Saved goals and presets | `ag_sol_goal_stays_editable_when_astra_supports_persistent_mode`, `ag_goal_preset_creates_a_goal_with_persistent_models_available` |
 | [Delegation footer](../codex-rs/tui/src/chatwidget/tests/delegation_goal.rs) | `ag_delegation_keeps_the_goal_visible` |
 | Image drops in split chats | `ag_image_drop_focuses_the_chat_under_the_pointer`, `ag_only_a_terminal_reply_enables_image_drops`, `ag_fragmented_drop_reports_preserve_keyboard_input_and_paste`, `ag_drop_copies_local_files_before_acknowledging_the_release`, `ag_drop_cancels_invalid_releases_and_ignores_late_data`, `ag_drop_rejects_remote_urls_and_corrupt_images` |
-| Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
+| Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, fine detail in large screenshots, cache reuse, and separate thumbnail and full-screen pixel limits for Kitty and Sixel. |
 | [Terminal input framing](../codex-rs/terminal-drop/src/framing/tests.rs) | The tests distinguish partial drop reports from keyboard input. |
 | [Terminal transfers](../codex-rs/terminal-drop/src/tests.rs) | The tests check chunk completion, cancellation and local file limits. |
 | Chat image previews | The tests check icon size, transparent backgrounds, selection colors, arrow navigation across rows, keyboard hints, and image actions during questions. They also cover repeated files, split chats, and full-screen controls in narrow terminals. |

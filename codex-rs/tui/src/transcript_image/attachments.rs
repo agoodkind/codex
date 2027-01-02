@@ -17,10 +17,18 @@ use ratatui::layout::Rect;
 use std::sync::Arc;
 
 pub(crate) fn preview(source: &Attachment) -> Option<Preview> {
+    crate::image_decode::preview_bytes(&attachment_bytes(source)?).ok()
+}
+
+pub(crate) fn fullscreen(source: &Attachment) -> Option<Preview> {
+    crate::image_decode::fullscreen_bytes(&attachment_bytes(source)?).ok()
+}
+
+fn attachment_bytes(source: &Attachment) -> Option<Vec<u8>> {
     match source {
-        Attachment::Draft(image) => ImageFile::at(&image.path)?.read_attachment(),
-        Attachment::File(path) => ImageFile::at(path)?.read_attachment(),
-        Attachment::Data(_) => crate::image_decode::preview_bytes(&source.embedded_bytes()?).ok(),
+        Attachment::Draft(image) => ImageFile::at(&image.path)?.bytes(),
+        Attachment::File(path) => ImageFile::at(path)?.bytes(),
+        Attachment::Data(_) => source.embedded_bytes(),
     }
 }
 

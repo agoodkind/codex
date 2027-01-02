@@ -26,6 +26,26 @@ pub(crate) struct Preview {
     pub(crate) size: (u32, u32),
 }
 
+pub(crate) fn fullscreen_bytes(bytes: &[u8]) -> ImageResult<Preview> {
+    if heif::has_header(bytes) {
+        return preview_bytes(bytes);
+    }
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(codex_image_preview::MAX_PIXEL_BYTES as u64);
+    let reader = ImageReader::with_format(Cursor::new(bytes), image::guess_format(bytes)?);
+    match decode_oriented(reader, limits) {
+        Ok(image) => {
+            let size = (image.width(), image.height());
+            Ok(Preview { image, size })
+        }
+        // Keep the bounded scanline and JPEG block decoders for exceptionally large sources.
+        Err(ImageError::Limits(error)) if error.kind() == LimitErrorKind::InsufficientMemory => {
+            preview_bytes(bytes)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) const MAX_PREVIEW_EDGE: u32 = 768;
 
 impl Preview {

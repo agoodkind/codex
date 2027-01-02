@@ -205,8 +205,14 @@ impl Tile {
 
     pub fn fit_tile(&mut self, source: (u32, u32), surface: Surface) -> Option<(u32, u32)> {
         let (width, height) = self.native_size()?;
-        let budget = u64::from(MAX_ATTACHMENT_PIXELS);
-        if surface == Surface::Lightbox && u64::from(width) * u64::from(height) <= budget {
+        let max_pixels = match surface {
+            Surface::Inline => MAX_ATTACHMENT_PIXELS,
+            Surface::Lightbox => (crate::MAX_PIXEL_BYTES / 4) as u32,
+        };
+        let budget = u64::from(max_pixels);
+        if surface == Surface::Lightbox
+            && u64::from(width) * u64::from(height) <= u64::from(MAX_ATTACHMENT_PIXELS)
+        {
             return Some((width, height));
         }
 
@@ -227,9 +233,9 @@ impl Tile {
             return Some((width, height));
         }
 
-        let ratio = (f64::from(MAX_ATTACHMENT_PIXELS) / count as f64).sqrt();
-        let width = ((f64::from(width) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / 3);
-        let height = ((f64::from(height) * ratio) as u32).clamp(3, MAX_ATTACHMENT_PIXELS / width);
+        let ratio = (f64::from(max_pixels) / count as f64).sqrt();
+        let width = ((f64::from(width) * ratio) as u32).clamp(3, max_pixels / 3);
+        let height = ((f64::from(height) * ratio) as u32).clamp(3, max_pixels / width);
         // Kitty scales a placement. Sixel needs an exact number of cells.
         if self.sixel {
             self.extent = ((width / cell_width) as u16, (height / cell_height) as u16);

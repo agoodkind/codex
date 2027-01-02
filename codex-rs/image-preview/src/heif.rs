@@ -2,8 +2,6 @@
 use std::path::Path;
 
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
-// A 48 megapixel camera image can include an alpha channel.
-const MAX_PIXEL_BYTES: usize = 192 * 1024 * 1024;
 
 pub fn has_extension(path: &Path) -> bool {
     path.extension().is_some_and(|extension| {
@@ -22,5 +20,5 @@ pub fn has_header(bytes: &[u8]) -> bool {
 }
 
 pub fn accepts_buffer(size: Option<usize>) -> bool {
-    matches!(size, Some(1..=MAX_PIXEL_BYTES))
+    matches!(size, Some(1..=crate::MAX_PIXEL_BYTES))
 }

@@ -50,6 +50,18 @@ fn check_orientation(orientation: Option<u8>, display: fn(&DynamicImage) -> Dyna
 }
 
 #[test]
+fn ag_fullscreen_preserves_photo_orientation_and_heif_pixels() {
+    let mut jpeg = Vec::new();
+    write_fixture(JpegEncoder::new(&mut jpeg), Some(6));
+    let photo = include_bytes!("../assets/attachment-test.heic");
+    for data in [jpeg.as_slice(), photo.as_slice()] {
+        let expected = super::preview_bytes(data).unwrap();
+        let actual = super::fullscreen_bytes(data).unwrap();
+        assert_eq!(actual.image, expected.image);
+    }
+}
+
+#[test]
 fn decodes_images_in_display_orientation() {
     check_orientation(/*orientation*/ None, DynamicImage::clone);
     check_orientation(Some(1), DynamicImage::clone);

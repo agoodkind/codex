@@ -521,7 +521,7 @@ impl FullscreenImage {
             let source = view.source.clone();
             self.loading.start(frames, async { true }, move || {
                 let image =
-                    crate::transcript_image::attachments::preview(&source).and_then(|preview| {
+                    crate::transcript_image::attachments::fullscreen(&source).and_then(|preview| {
                         crate::transcript_image::attachments::render_attachment(
                             &preview,
                             protocol,

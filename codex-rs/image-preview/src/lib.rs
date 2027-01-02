@@ -14,6 +14,9 @@ mod sizing;
 mod tests;
 mod viewer;
 
+/// A full-screen or HEIF pixel buffer can contain a 48 megapixel image with alpha.
+pub const MAX_PIXEL_BYTES: usize = 192 * 1024 * 1024;
+
 pub use controls::Corners;
 pub use controls::ICON_COLUMNS;
 pub use controls::Lightbox;

@@ -38,7 +38,7 @@ impl ImageFile {
         image_decode::preview_bytes(&self.bytes()?).ok()
     }
 
-    fn bytes(&self) -> Option<Vec<u8>> {
+    pub(super) fn bytes(&self) -> Option<Vec<u8>> {
         let mut options = File::options();
         options.read(true);
         #[cfg(unix)]

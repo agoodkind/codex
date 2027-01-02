@@ -13,6 +13,30 @@ use crossterm::event::MouseEventKind;
 use ratatui::layout::Rect;
 
 #[test]
+fn ag_fullscreen_fits_an_8k_display_and_bounds_larger_rasters() {
+    for sixel in [true, false] {
+        let mut tile = super::Tile {
+            extent: (480, 135),
+            cell_size: (16, 32),
+            sixel,
+        };
+        let source = (16000, 9000);
+        assert_eq!(
+            tile.fit_tile(source, super::Surface::Lightbox),
+            Some((7680, 4320))
+        );
+        for (surface, limit) in [
+            (super::Surface::Inline, 8_000_000),
+            (super::Surface::Lightbox, super::MAX_PIXEL_BYTES / 4),
+        ] {
+            tile.extent = (1000, 300);
+            let (width, height) = tile.fit_tile(source, surface).unwrap();
+            assert!(width as usize * height as usize <= limit);
+        }
+    }
+}
+
+#[test]
 fn ag_lightbox_keeps_compact_controls_separate_from_the_photo() {
     for draft in [false, true] {
         for width in [4, 26, 27, 100] {
