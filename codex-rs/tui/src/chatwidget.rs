@@ -441,6 +441,7 @@ mod tui_mode_picker;
 mod usage_history;
 use self::transcript::TranscriptState;
 mod daemon_recovery; // [ag] Track the recovered turn independently of CLI installation.
+pub(crate) use daemon_recovery::StatusUpdate;
 mod turn_lifecycle;
 mod turn_runtime;
 use self::turn_lifecycle::SteerHint;

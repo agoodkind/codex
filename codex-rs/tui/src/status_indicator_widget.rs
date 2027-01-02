@@ -258,6 +258,7 @@ impl StatusIndicatorWidget {
             interrupt_binding: self.interrupt_binding.filter(|_| self.show_interrupt_hint),
             escape_leaves_insert_mode: false,
             show_working: false,
+            update: None,
         }
     }
 
@@ -294,6 +295,7 @@ pub(crate) struct StatusIndicator<'a> {
     pub(crate) interrupt_binding: Option<ShortcutHint>,
     escape_leaves_insert_mode: bool,
     pub(crate) show_working: bool, // [ag]
+    pub(crate) update: Option<crate::chatwidget::StatusUpdate<'a>>, // [ag]
     row: &'a StatusIndicatorWidget,
     timer: &'a StatusTimer,
 }
@@ -414,6 +416,9 @@ impl StatusIndicator<'_> {
             header,
             usize::from(width),
         ));
+        if let Some(update) = self.update {
+            update.append(&mut lines, width);
+        }
         lines.extend(hook_overflow);
         lines.extend(row.wrapped_details_lines(width));
         lines
@@ -443,7 +448,11 @@ impl Renderable for StatusIndicator<'_> {
         if let Some(delay) = delay {
             self.row.frame_requester.schedule_frame_in(delay);
         }
-        Paragraph::new(Text::from(self.lines(area.width))).render(area, buf);
+        let lines = self.lines(area.width);
+        if let Some(update) = self.update {
+            update.note_visible(area, &lines);
+        }
+        Paragraph::new(Text::from(lines)).render(area, buf);
     }
 }
 

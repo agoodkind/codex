@@ -712,7 +712,10 @@ fn snapshot(
         // Only the final snapshot that passes the input and focus checks starts a restart.
         restart_started_ms: Some(chrono::Utc::now().timestamp_millis() as u64),
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        interrupted_turn: crate::fork_update::reconnecting_turn(thread),
+        interrupted_turn: app
+            .chat_widget
+            .resumed_source()
+            .or_else(|| crate::fork_update::reconnecting_turn(thread)),
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         interrupted_turn: None,
         keep_screen: !inline,

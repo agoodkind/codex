@@ -41,9 +41,20 @@ impl ChatWidget {
 
     pub(super) fn remember_daemon_recovery(&mut self, turns: &[Turn]) {
         let Some(active) = Self::daemon_continuation(turns) else {
+            // A parked chat can return with completed turns before their items load.
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            if let Some(thread) = self.thread_id() {
+                crate::fork_update::check_resumed_history(thread, turns);
+            }
             return;
         };
         let previous = &turns[turns.len() - 2];
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(thread) = self.thread_id()
+            && let Some(notice) = history_cell::InterruptionNotice::update(previous)
+        {
+            crate::fork_update::remember_resumed_update(thread, active, notice);
+        }
         if let Some(notice) = history_cell::InterruptionNotice::update(previous) {
             self.turn_lifecycle.fork.recovery = Some(Recovery {
                 source: previous.id.clone(),
@@ -71,13 +82,122 @@ impl ChatWidget {
                 .is_some_and(|recovery| self.last_turn_id() == Some(recovery.active.as_str()))
     }
 
-    pub(super) fn recovery_notice(&self) -> Option<Paragraph<'static>> {
+    pub(crate) fn resumed_source(&self) -> Option<String> {
+        let recovery = self.turn_lifecycle.fork.recovery.as_ref()?;
+        self.running_recovery().then(|| recovery.source.clone())
+    }
+
+    pub(crate) fn update_frame(&self, focused: bool) {
+        let painted = self.turn_lifecycle.fork.update_painted.replace(false);
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if focused
+            && painted
+            && let Some(thread) = self.thread_id()
+        {
+            crate::fork_update::viewed_update(thread, &self.frame_requester);
+        }
+    }
+
+    fn recovery_notice(&self) -> Option<Line<'static>> {
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(thread) = self.thread_id()
+            && let Some(line) = crate::fork_update::resumed_update(thread, &self.frame_requester)
+        {
+            return Some(line);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(line) = crate::fork_update::completion(&self.frame_requester) {
+            return Some(line);
+        }
         let recovery = self.turn_lifecycle.fork.recovery.as_ref()?;
         if !self.running_recovery() {
             return None;
         }
-        let mut line = recovery.notice.daemon_line()?;
-        line.push_span(" Work resumed automatically.");
-        Some(Paragraph::new(line).wrap(Wrap { trim: true }))
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if self
+            .thread_id()
+            .is_some_and(|thread| crate::fork_update::combined_source(thread, &recovery.source))
+        {
+            return None;
+        }
+        recovery.notice.daemon_line()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StatusUpdate<'a> {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    Countdown(u64),
+    Recovery(&'a ChatWidget),
+}
+
+impl<'a> StatusUpdate<'a> {
+    pub(super) fn for_chat(chat: &'a ChatWidget) -> Option<Self> {
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(crate::cli_restart::RestartNotice::Countdown(seconds)) =
+            crate::fork_update::restart_notice()
+        {
+            return Some(Self::Countdown(seconds));
+        }
+        chat.recovery_notice().map(|_| Self::Recovery(chat))
+    }
+
+    fn line(self) -> Option<Line<'static>> {
+        match self {
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            Self::Countdown(seconds) => Some(super::rendering::update_notice::countdown(seconds)),
+            Self::Recovery(chat) => {
+                let mut line = chat.recovery_notice()?;
+                if let Some(last) = line.spans.last_mut()
+                    && let Some(text) = last.content.strip_suffix('.')
+                {
+                    last.content = text.to_owned().into();
+                }
+                Some(line)
+            }
+        }
+    }
+
+    pub(crate) fn append(self, lines: &mut Vec<Line<'static>>, width: u16) {
+        let Some(line) = self.line() else { return };
+        let header = &mut lines[0];
+        if header.width() + 3 + line.width() <= usize::from(width) {
+            header.push_span(" · ".dim());
+            for span in line.spans {
+                header.push_span(span.patch_style(line.style));
+            }
+        } else {
+            lines.extend(crate::wrapping::word_wrap_lines(
+                &[line],
+                usize::from(width),
+            ));
+        }
+    }
+
+    pub(crate) fn note_visible(self, area: ratatui::layout::Rect, lines: &[Line<'_>]) {
+        if let Self::Recovery(chat) = self
+            && !area.is_empty()
+            && usize::from(area.height) >= lines.len()
+        {
+            chat.turn_lifecycle.fork.update_painted.set(true);
+        }
+    }
+}
+
+impl Renderable for StatusUpdate<'_> {
+    fn render(&self, area: ratatui::layout::Rect, buffer: &mut ratatui::buffer::Buffer) {
+        if let Some(line) = self.line() {
+            let lines = crate::wrapping::word_wrap_lines(&[line], usize::from(area.width));
+            self.note_visible(area, &lines);
+            Renderable::render(&Paragraph::new(lines), area, buffer);
+        }
+    }
+
+    fn desired_height(&self, width: u16) -> u16 {
+        self.line().map_or(0, |line| {
+            Paragraph::new(line)
+                .wrap(Wrap { trim: true })
+                .desired_height(width)
+        })
     }
 }

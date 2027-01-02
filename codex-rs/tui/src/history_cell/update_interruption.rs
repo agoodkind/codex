@@ -18,6 +18,24 @@ pub(super) enum InterruptionKind {
 }
 
 impl InterruptionNotice {
+    pub(crate) fn resumed_line(
+        &self,
+        started: Option<u64>,
+        end: u64,
+    ) -> Option<ratatui::text::Line<'static>> {
+        let InterruptionKind::Update {
+            start_ms,
+            elapsed_ms,
+            ..
+        } = &self.1
+        else {
+            return None;
+        };
+        let total =
+            codex_restart_policy::interruption_duration(started, end, *start_ms, *elapsed_ms);
+        Some(line(Some(codex_build_info::runtime_version()), total))
+    }
+
     pub(crate) fn daemon_line(&self) -> Option<ratatui::text::Line<'static>> {
         let InterruptionKind::Update {
             version,

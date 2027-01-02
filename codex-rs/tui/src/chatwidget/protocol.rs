@@ -615,6 +615,14 @@ impl ChatWidget {
         notification: TurnCompletedNotification,
         replay_kind: Option<ReplayKind>,
     ) {
+        // [ag] Only the resumed turn can release its update notice.
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Some(thread) = self.thread_id() {
+            crate::fork_update::check_resumed_history(
+                thread,
+                std::slice::from_ref(&notification.turn),
+            );
+        }
         // [ag] A delayed interruption belongs to the previous turn.
         if self.recovery_source(&notification.turn.id) && self.running_recovery() {
             return;

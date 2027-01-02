@@ -12,14 +12,24 @@ pub(super) struct Notice {
     pub(super) updating: bool,
 }
 
+pub(in crate::chatwidget) fn countdown(seconds: u64) -> Line<'static> {
+    let unit = if seconds == 1 { "second" } else { "seconds" };
+    Line::from(format!(
+        "◉ Codex will restart to install updates in {seconds} {unit} (F6 to postpone)"
+    ))
+    .fg(crate::style::accent_color())
+}
+
 pub(super) fn current() -> Option<Notice> {
     let notice = crate::fork_update::restart_notice()?;
     let text = match notice {
         RestartNotice::Header(_) => return None,
         RestartNotice::Waiting => "F6 to postpone update".to_owned(),
         RestartNotice::Countdown(seconds) => {
-            let unit = if seconds == 1 { "second" } else { "seconds" };
-            format!("Codex will restart to install updates in {seconds} {unit} · F6 to postpone")
+            return Some(Notice {
+                message: Paragraph::new(countdown(seconds)).wrap(Wrap { trim: true }),
+                updating: false,
+            });
         }
         RestartNotice::Cancellable | RestartNotice::Updating => return None,
         RestartNotice::Preparing => "Preparing to restart Codex…".to_owned(),

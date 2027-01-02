@@ -1858,6 +1858,25 @@ impl App {
         screen_size: Size,
         preserve_pet: bool,
     ) -> Result<Rect> {
+        // [ag] Only a visible frame can start the recovery notice timer.
+        self.chat_widget.update_frame(false);
+        let result = self.draw_chat_frame(tui, screen_size, preserve_pet);
+        let focused = result.is_ok()
+            && tui.is_terminal_focused()
+            && self.overlay.is_none()
+            && !self.agents_overview_has_focus()
+            && self.panel_focus() != Some(sidebar::PaneFocus::Sidebar)
+            && !self.chat_widget.has_active_view();
+        self.chat_widget.update_frame(focused);
+        result
+    }
+
+    fn draw_chat_frame(
+        &mut self,
+        tui: &mut tui::Tui,
+        screen_size: Size,
+        preserve_pet: bool,
+    ) -> Result<Rect> {
         self.chat_widget.begin_prompt_draw();
         self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
         self.chat_widget

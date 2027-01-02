@@ -20,13 +20,21 @@ struct State {
     pending: bool,
     deferred: Option<(InterruptionNotice, FrameRequester)>,
     activity: Option<(Instant, Line<'static>)>,
+    showing_completion: bool,
     last_status: Option<Line<'static>>,
     last_turn: Option<String>,
     turns: HashMap<ThreadId, String>,
     restart: Option<Restart>,
 }
 
+struct Resumed {
+    running: Option<String>,
+    notice: InterruptionNotice,
+    deadline: Option<Instant>,
+}
+
 struct Restart {
+    resumed: Option<Resumed>,
     thread: ThreadId,
     turn: Option<String>,
     started_ms: Option<u64>,
@@ -37,6 +45,7 @@ struct Restart {
 pub(crate) fn begin_restart(thread: ThreadId, turn: Option<String>, started_ms: Option<u64>) {
     access(|state| {
         state.restart = Some(Restart {
+            resumed: None,
             thread,
             turn,
             started_ms,
@@ -81,6 +90,10 @@ pub(crate) fn finish_restart(
         }
         let end = now();
         restart.finished_ms = Some(end);
+        if restart.resumed.is_some() {
+            state.last_turn = restart.turn.clone();
+            return None;
+        }
         let notice = restart
             .receipt
             .take()
@@ -91,15 +104,110 @@ pub(crate) fn finish_restart(
 
 const NOTICE_DURATION: Duration = Duration::from_secs(60);
 
+pub(crate) fn remember_resumed_update(thread: ThreadId, active: &str, notice: InterruptionNotice) {
+    access(|state| {
+        let Some(restart) = &mut state.restart else {
+            return;
+        };
+        if !codex_restart_policy::matches_receipt(
+            restart.thread,
+            Some(thread),
+            restart.turn.as_deref(),
+            notice.0.as_deref(),
+        ) || restart.resumed.is_some()
+        {
+            return;
+        }
+        restart.resumed = Some(Resumed {
+            running: Some(active.to_owned()),
+            notice,
+            deadline: None,
+        });
+        if restart.finished_ms.is_some() && state.showing_completion {
+            state.activity = None;
+            state.showing_completion = false;
+        }
+    });
+}
+
+pub(crate) fn combined_source(thread: ThreadId, source: &str) -> bool {
+    access(|state| {
+        state.restart.as_ref().is_some_and(|restart| {
+            restart.thread == thread
+                && restart.turn.as_deref() == Some(source)
+                && restart.resumed.is_some()
+        })
+    })
+}
+
+pub(crate) fn resumed_update(thread: ThreadId, frames: &FrameRequester) -> Option<Line<'static>> {
+    access(|state| {
+        let restart = state.restart.as_ref().filter(|r| r.thread == thread)?;
+        let resumed = restart.resumed.as_ref()?;
+        if let Some(deadline) = resumed.deadline {
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            if remaining.is_zero() {
+                return None;
+            }
+            frames.schedule_frame_in(remaining);
+        }
+        resumed
+            .notice
+            .resumed_line(restart.started_ms, restart.finished_ms?)
+    })
+}
+
+pub(crate) fn check_resumed_history(thread: ThreadId, turns: &[codex_app_server_protocol::Turn]) {
+    access(|state| {
+        if let Some(restart) = &mut state.restart
+            && restart.thread == thread
+            && let Some(resumed) = &mut restart.resumed
+            && let Some(running) = &resumed.running
+            && turns.iter().any(|turn| {
+                turn.id == *running
+                    && turn.status != codex_app_server_protocol::TurnStatus::InProgress
+            })
+        {
+            resumed.running = None;
+        }
+    });
+}
+
+pub(crate) fn viewed_update(thread: ThreadId, frames: &FrameRequester) {
+    access(|state| {
+        let Some(restart) = state
+            .restart
+            .as_mut()
+            .filter(|r| r.thread == thread && r.finished_ms.is_some())
+        else {
+            return;
+        };
+        let Some(resumed) = &mut restart.resumed else {
+            return;
+        };
+        if resumed.deadline.is_none() && resumed.running.is_none() {
+            resumed.deadline = Some(Instant::now() + NOTICE_DURATION);
+            frames.schedule_frame_in(NOTICE_DURATION);
+        }
+    });
+}
+
 pub(crate) fn show_result(line: Line<'static>, frames: &FrameRequester) {
-    access(|state| state.activity = Some((Instant::now() + NOTICE_DURATION, line)));
+    access(|state| {
+        state.showing_completion = false;
+        state.activity = Some((Instant::now() + NOTICE_DURATION, line));
+    });
     frames.schedule_frame();
 }
 
 pub(crate) fn show_completion(notice: InterruptionNotice, frames: &FrameRequester) {
     if let Some(line) = notice.display_lines(u16::MAX).pop() {
-        access(|state| state.last_turn = notice.0);
-        show_result(line, frames);
+        access(|state| {
+            state.last_turn = notice.0;
+            state.showing_completion = true;
+            state.activity = Some((Instant::now() + NOTICE_DURATION, line));
+        });
+        frames.schedule_frame();
     }
 }
 
@@ -168,6 +276,13 @@ pub(crate) fn update_result(notice: &ForkNotice, frames: &FrameRequester) {
     if changed && let Some(line) = result {
         show_result(line, frames);
     }
+}
+
+pub(crate) fn completion(frames: &FrameRequester) -> Option<Line<'static>> {
+    if access(|state| state.showing_completion) {
+        return activity(frames);
+    }
+    None
 }
 
 pub(crate) fn activity(frames: &FrameRequester) -> Option<Line<'static>> {
