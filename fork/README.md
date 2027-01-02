@@ -8,6 +8,12 @@ This fork adds MCP prompts and skills to the Codex CLI picker, suggests prompts,
 
 Open `/mcp` in a main chat or a saved or temporary side chat. Press **/** to search. Select a server to inspect its tools, prompts, skills, resources, and configuration. The **Actions** tab includes bulk changes and retries.
 
+The server menu groups actions by purpose. Blank lines separate tools and diagnostics from connection controls and project settings. The arrow keys skip these lines.
+
+When Codex saves a change, reconnects a server, or refreshes its status, a progress screen blocks repeat selections. Codex returns to the menu after it checks the settings and tools. **Enabled** means the setting permits a connection. **Connected** means the server has connected.
+
+If a request fails, **Try Again** shows what Codex can retry. If Codex saved the settings but could not check the result, it checks the status again. **Back** or **Esc** returns to the previous menu.
+
 | Command | Behavior |
 | --- | --- |
 | `/mcp enable <name>` or `/mcp disable <name>` | Codex changes the private setting for this project. Use `all` to change all eligible servers. |
@@ -1088,7 +1094,8 @@ Fork Rust tests:
 | [MCP request identity](../codex-rs/app-server-protocol/src/protocol/common/tests/fork.rs) | `ag_mcp_command_requests_keep_thread_and_skill_identity` |
 | [MCP picker and history](../codex-rs/tui/src/bottom_pane/chat_composer/mcp_picker.rs) | `ag_mcp_mentions_preserve_server_and_history`, `ag_mcp_entries_only_appear_in_the_dollar_picker`, `ag_mcp_refresh_keeps_the_selected_server` |
 | [MCP invocation and replay](../codex-rs/tui/src/chatwidget/tests/mcp_commands.rs) | `ag_mcp_prompt_arguments_and_bound_skill_select_the_correct_target`, `ag_mcp_missing_argument_restores_the_draft`, `ag_mcp_replay_restores_only_the_original_draft`, `ag_mcp_replay_keeps_quoted_guides`, `ag_mcp_ide_context_keeps_the_command_editable` |
-| [MCP menu and reload commands](../codex-rs/tui/src/chatwidget/tests/mcp_menu_tests.rs) | `ag_mcp_commands_work_in_main_and_side_chats` |
+| [MCP menu and reload commands](../codex-rs/tui/src/chatwidget/tests/mcp_menu_tests.rs) | The tests cover main and side chats, delayed saves, repeat input, stale replies, spacing when Search opens and closes, focus after refresh, and retries after a timeout. |
+| [Picker layout and colors](../codex-rs/tui/src/bottom_pane/list_selection_view/ag_picker_tests.rs) | The tests check spacing, filtering, keyboard navigation, pointer input, and the contrast between the Search label and the query across terminal palettes. |
 | [MCP project settings and reconnects](../codex-rs/app-server/tests/suite/v2/mcp_server_status/management.rs) | `ag_mcp_menu_applies_project_overrides_and_reconnects_exact_servers` |
 | [MCP prompt submission](../codex-rs/tui/src/app/tests/mcp_commands.rs) | `ag_mcp_picker_submits_prompt_instructions` |
 | [Suggestion policy](../codex-rs/suggestion-policy/src/tests.rs) | The tests cover provider overrides, sampling and stale responses. |

@@ -2037,8 +2037,11 @@ impl Renderable for ListSelectionView {
                 self.search_cursor.set(editor.cursor_pos(field));
             } else if self.on_demand_search_active() {
                 let label = "Search › ";
-                buf.set_style(search_area, crate::bottom_pane::active_tab_style());
-                Line::from(vec![label.cyan().bold(), query_span]).render(search_area, buf);
+                let field = crate::bottom_pane::active_tab_style();
+                buf.set_style(search_area, field);
+                ForkPickerStyles::new(field.bg, /*focus*/ None)
+                    .search_line(label, query_span, self.search_query.is_empty())
+                    .render(search_area, buf);
                 let cursor_offset = (label.width() + self.search_query.width())
                     .min(usize::from(search_area.width.saturating_sub(/*rhs*/ 1)));
                 self.search_cursor.set(Some((

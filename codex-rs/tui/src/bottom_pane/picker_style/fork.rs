@@ -49,6 +49,20 @@ impl ForkPickerStyles {
         self.secondary.italic()
     }
 
+    pub(crate) fn search_line(
+        self,
+        label: &'static str,
+        query: Span<'static>,
+        is_placeholder: bool,
+    ) -> Line<'static> {
+        let text = if is_placeholder {
+            self.placeholder()
+        } else {
+            self.label.bold()
+        };
+        Line::from(vec![Span::styled(label, self.secondary), query.style(text)])
+    }
+
     pub(crate) fn hint<'a>(self, mut line: Line<'a>) -> Line<'a> {
         line.style = line.style.not_dim();
         for span in &mut line.spans {

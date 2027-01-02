@@ -289,6 +289,83 @@ fn ag_back_uses_an_unnumbered_row_with_a_blank_line_above_it() {
 }
 
 #[test]
+fn ag_picker_active_tab_tracks_the_terminal_tint() {
+    let fill = |bg| {
+        with_test_palette_for_level(
+            Some(DefaultColors {
+                fg: Some((235, 235, 235)),
+                bg,
+            }),
+            StdoutColorLevel::TrueColor,
+            || crate::bottom_pane::active_tab_style().bg,
+        )
+    };
+    assert_ne!(fill((15, 20, 50)), fill((50, 20, 15)));
+}
+
+#[test]
+fn ag_picker_search_uses_the_field_palette_for_label_query_and_placeholder() {
+    for (fg, bg) in [
+        ((32, 32, 32), (255, 255, 255)),
+        ((230, 230, 230), (18, 20, 30)),
+    ] {
+        for level in [
+            StdoutColorLevel::TrueColor,
+            StdoutColorLevel::Ansi256,
+            StdoutColorLevel::Ansi16,
+            StdoutColorLevel::Unknown,
+        ] {
+            with_test_palette_for_level(Some(DefaultColors { fg: Some(fg), bg }), level, || {
+                let (sender, _events) = unbounded_channel();
+                let mut view = ListSelectionView::new(
+                    SelectionViewParams {
+                        is_searchable: true,
+                        search_mode: SearchMode::OnDemand(crate::key_hint::plain(KeyCode::Char(
+                            '/',
+                        ))),
+                        search_placeholder: Some("Filter servers".into()),
+                        ..SelectionViewParams::picker()
+                    },
+                    AppEventSender::new(sender),
+                    crate::keymap::RuntimeKeymap::default_list(),
+                );
+                view.handle_key_event(KeyCode::Char('/').into());
+                let empty = render_picker(&view, 48, view.desired_height(48));
+                let placeholder = cell_at_text(&empty, "Filter servers");
+                assert!(placeholder.modifier.contains(Modifier::ITALIC));
+                view.handle_key_event(KeyCode::Char('x').into());
+                let buffer = render_picker(&view, 48, view.desired_height(48));
+                let label = cell_at_text(&buffer, "Search › x");
+                let query = cell_at_text(&buffer, "x");
+                assert_eq!(label.bg, query.bg);
+                assert_eq!(label.fg, placeholder.fg);
+                assert!(!label.modifier.intersects(Modifier::BOLD | Modifier::DIM));
+                assert!(query.modifier.contains(Modifier::BOLD));
+                assert_eq!(
+                    query.fg,
+                    crate::style::readable_color_on(Color::Reset, Some(query.bg))
+                );
+                if matches!(
+                    level,
+                    StdoutColorLevel::TrueColor | StdoutColorLevel::Ansi256
+                ) {
+                    assert_ne!(label.fg, query.fg);
+                    assert_eq!(
+                        label.fg,
+                        crate::style::secondary_text_style_on(Color::Reset, Some(label.bg))
+                            .fg
+                            .unwrap()
+                    );
+                } else {
+                    assert_eq!(label.fg, Color::Reset);
+                    assert!(label.modifier.contains(Modifier::UNDERLINED));
+                }
+            });
+        }
+    }
+}
+
+#[test]
 fn ag_delegation_picker_preserves_roles_in_light_dark_and_ansi_palettes() {
     for (fg, bg) in [
         ((32, 32, 32), (255, 255, 255)),

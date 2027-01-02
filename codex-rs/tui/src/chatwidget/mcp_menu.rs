@@ -22,6 +22,7 @@ use codex_app_server_protocol::SkillsListResponse;
 use codex_protocol::ThreadId;
 use uuid::Uuid;
 
+mod operation;
 mod render;
 mod selection; // [ag] Resolve server targets before sending a management request.
 use selection::needs_attention;
@@ -39,7 +40,8 @@ pub(super) struct Menu {
     notice: Option<String>,
     pending: Option<Uuid>,
     refresh_again: bool,
-    busy: bool,
+    operation: Option<operation::Operation>,
+    confirmation: Option<String>,
     skills: Option<Uuid>,
 }
 
@@ -50,6 +52,7 @@ pub(crate) enum Intent {
     Confirm(Action, Vec<Target>),
     Run(Action, Vec<Target>),
     Refresh,
+    RefreshStatus,
     Typed(Action, String),
     Reload(bool),
 }
@@ -72,7 +75,7 @@ pub(crate) enum Event {
         Result<Vec<McpServerStatus>, String>,
         Result<Vec<McpCommand>, String>,
     ),
-    Completed(Result<McpManageResponse, String>),
+    Completed(Uuid, Result<McpManageResponse, String>),
     Skills(Uuid, std::path::PathBuf, Result<SkillsListResponse, String>),
 }
 
@@ -119,6 +122,7 @@ impl ChatWidget {
     pub(super) fn open_mcp_menu(&mut self, args: &str) {
         let intent = if args.is_empty() {
             self.fork.mcp_menu.selected = None;
+            self.fork.mcp_menu.confirmation = None;
             self.fork.mcp_menu.notice = Some("Loading servers...".into());
             self.bottom_pane
                 .show_selection_view(self.fork.mcp_menu.panel());
@@ -164,22 +168,23 @@ impl ChatWidget {
         }
     }
 
-    fn menu_message(&mut self, text: String, error: bool) {
-        self.fork.mcp_menu.notice = Some(text.clone());
-        if error {
-            self.add_error_message(text)
-        } else {
-            self.add_info_message(text, None)
-        }
-        self.redraw_mcp_menu();
-    }
-
     pub(crate) fn handle_mcp_menu(&mut self, event: Event, handle: AppServerRequestHandle) {
         let Some(thread) = self.thread_id() else {
             self.add_error_message("MCP management requires an active chat.".into());
             return;
         };
         let tx = self.app_event_tx.clone();
+        if self.fork.mcp_menu.operation.is_some()
+            && let Event::Intent(intent) = &event
+            && !matches!(intent, Intent::Reload(true))
+        {
+            if matches!(intent, Intent::Refresh) {
+                self.fork.mcp_menu.refresh_again = true;
+            } else if matches!(intent, Intent::Typed(..) | Intent::Reload(false)) {
+                self.add_error_message("Wait for the MCP operation to finish.".into());
+            }
+            return;
+        }
         match event {
             Event::Names(request_id) => {
                 tokio::spawn(async move {
@@ -202,22 +207,45 @@ impl ChatWidget {
                 });
             }
             Event::Intent(Intent::Refresh) => {
-                let menu = &mut self.fork.mcp_menu;
-                if menu.pending.is_some() {
-                    menu.refresh_again = true;
+                if self.fork.mcp_menu.pending.is_some() {
+                    self.fork.mcp_menu.refresh_again = true;
                     return;
                 }
-                let request = Uuid::new_v4();
-                menu.pending = Some(request);
-                tokio::spawn(async move {
-                    let rows = manage(&handle, thread, Action::List, vec![])
-                        .await
-                        .map(|response| response.servers);
-                    let failed = rows.is_err();
-                    send(&tx, Event::Listed(request, rows));
-                    if failed {
+                self.request_mcp_list(handle, thread);
+            }
+            Event::Listed(request, result) => {
+                if self.fork.mcp_menu.pending != Some(request) {
+                    return;
+                }
+                let focus = self.mcp_focus(thread);
+                let menu = &mut self.fork.mcp_menu;
+                let mut rows = match result {
+                    Ok(rows) => rows,
+                    Err(error) => {
+                        menu.pending = None;
+                        menu.refresh_again = false;
+                        if menu.operation.is_some() {
+                            self.finish_mcp_operation(Some(error));
+                        } else {
+                            menu.confirmation = None;
+                            menu.notice = Some(format!(
+                                "Could not refresh MCP servers: {error}. Use /mcp verbose for the inventory."
+                            ));
+                            self.redraw_mcp_menu(focus);
+                        }
                         return;
                     }
+                };
+                rows.sort_by(|a, b| {
+                    (&a.source, &a.target.name, &a.target.environment_id).cmp(&(
+                        &b.source,
+                        &b.target.name,
+                        &b.target.environment_id,
+                    ))
+                });
+                menu.rows = rows;
+                menu.notice = Some("Checking tools and authentication...".into());
+                tokio::spawn(async move {
                     let inventory = crate::app::background_requests::fetch_all_mcp_server_statuses(
                         handle.clone(),
                         McpServerStatusDetail::Full,
@@ -231,54 +259,25 @@ impl ChatWidget {
                             },
                         },
                     );
-                    let (statuses, commands) = tokio::join!(inventory, catalog);
+                    let (statuses, commands) =
+                        tokio::join!(operation::bounded(inventory), operation::bounded(catalog));
                     send(
                         &tx,
-                        Event::Inventory(
-                            request,
-                            statuses.map_err(|e| e.to_string()),
-                            commands.map(|c| c.commands).map_err(|e| e.to_string()),
-                        ),
+                        Event::Inventory(request, statuses, commands.map(|c| c.commands)),
                     );
                 });
-            }
-            Event::Listed(request, result) => {
-                let menu = &mut self.fork.mcp_menu;
-                if menu.pending != Some(request) {
-                    return;
-                }
-                match result {
-                    Ok(mut rows) => {
-                        rows.sort_by(|a, b| {
-                            (&a.source, &a.target.name, &a.target.environment_id).cmp(&(
-                                &b.source,
-                                &b.target.name,
-                                &b.target.environment_id,
-                            ))
-                        });
-                        menu.rows = rows;
-                        menu.statuses.clear();
-                        menu.commands.clear();
-                        menu.notice = Some("Checking tools and authentication...".into());
-                    }
-                    Err(e) => {
-                        menu.pending = None;
-                        menu.refresh_again = false;
-                        menu.rows.clear();
-                        menu.notice = Some(format!(
-                            "Cannot manage MCP servers: {e}. Use /mcp verbose for the inventory."
-                        ));
-                    }
-                }
-                self.redraw_mcp_menu();
+                self.redraw_mcp_menu(focus);
             }
             Event::Inventory(request, statuses, commands) => {
+                let focus = self.mcp_focus(thread);
                 let menu = &mut self.fork.mcp_menu;
                 if menu.pending != Some(request) {
                     return;
                 }
                 menu.pending = None;
                 menu.notice = None;
+                menu.statuses.clear();
+                menu.commands.clear();
                 match statuses {
                     Ok(statuses) => {
                         menu.statuses = statuses;
@@ -300,13 +299,21 @@ impl ChatWidget {
                         menu.notice = Some(format!("Could not list prompts and skills: {error}"))
                     }
                 }
+                if menu.notice.is_some() {
+                    menu.confirmation = None;
+                }
                 let refresh = std::mem::take(&mut menu.refresh_again);
-                self.redraw_mcp_menu();
+                if menu.operation.is_some() {
+                    let error = menu.notice.take();
+                    self.finish_mcp_operation(error);
+                }
+                self.redraw_mcp_menu(focus);
                 if refresh {
                     self.refresh_open_mcp_menu();
                 }
             }
             Event::Intent(Intent::Open(target)) => {
+                self.fork.mcp_menu.confirmation = None;
                 self.fork.mcp_menu.selected = Some(target);
                 self.bottom_pane
                     .show_selection_view(self.fork.mcp_menu.detail(thread));
@@ -371,32 +378,9 @@ impl ChatWidget {
                     Err(e) => self.add_error_message(format!("Could not reload skills: {e}")),
                 }
             }
-            Event::Intent(intent) => {
-                if self.fork.mcp_menu.busy {
-                    self.add_error_message("Wait for the MCP operation to finish.".into());
-                    return;
-                }
-                self.fork.mcp_menu.busy = true;
-                tokio::spawn(async move {
-                    let result = run(intent, &handle, thread).await;
-                    send(&tx, Event::Completed(result));
-                });
-            }
-            Event::Completed(result) => {
-                self.fork.mcp_menu.busy = false;
-                match result {
-                    Ok(response) => {
-                        for message in response.messages {
-                            self.menu_message(message, false);
-                        }
-                        for error in response.errors {
-                            self.menu_message(error, true);
-                        }
-                    }
-                    Err(e) => self.menu_message(format!("MCP operation failed: {e}"), true),
-                }
-                tx.send(AppEvent::RefreshMcpCommands);
-                self.refresh_open_mcp_menu();
+            Event::Intent(intent) => self.begin_mcp_operation(intent, handle, thread),
+            Event::Completed(request, result) => {
+                self.mcp_operation_response(request, result, handle, thread);
             }
         }
     }

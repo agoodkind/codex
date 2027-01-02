@@ -5,13 +5,24 @@ use crate::bottom_pane::SearchMode;
 use crate::bottom_pane::SelectionItem as Item;
 use crate::bottom_pane::SelectionTab;
 use crate::bottom_pane::SelectionViewParams as Panel;
+use crate::bottom_pane::picker_style::ForkPickerStyles;
+use crate::style::StatusTone;
+use crate::style::status_style;
+use crate::style::user_message_style;
 use codex_app_server_protocol::McpAuthStatus;
 use crossterm::event::KeyCode;
+use ratatui::style::Style;
+use ratatui::style::Stylize;
+use ratatui::text::Line;
+use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
+use ratatui::widgets::Wrap;
 
 fn button(name: impl Into<String>, intent: Intent) -> Item {
+    let name = name.into();
     Item {
-        name: name.into(),
+        search_value: Some(name.clone()),
+        name,
         actions: vec![Box::new(move |tx| send(tx, Event::Intent(intent.clone())))],
         ..Default::default()
     }
@@ -28,17 +39,38 @@ fn info(name: impl Into<String>, description: impl Into<String>) -> Item {
     }
 }
 
-fn panel(title: &str, subtitle: String, items: Vec<Item>) -> Panel {
+fn styles() -> ForkPickerStyles {
+    ForkPickerStyles::new(user_message_style().bg, /*focus*/ None)
+}
+
+fn menu_panel() -> Panel {
     Panel {
-        title: Some(title.to_string()),
-        subtitle: Some(subtitle),
-        items,
+        fork_style: true,
         picker_surface: PickerSurface::Panel,
         max_visible_rows: 16,
         is_searchable: true,
         search_mode: SearchMode::OnDemand(crate::key_hint::plain(KeyCode::Char('/'))),
-        footer_hint: Some("Enter Select   / Search   Esc Back".into()),
+        footer_hint: Some(Line::from(vec![
+            "enter".bold(),
+            " select · ".into(),
+            "/".bold(),
+            " search · ".into(),
+            "esc".bold(),
+            " back".into(),
+        ])),
         ..Default::default()
+    }
+}
+
+fn panel(title: &str, subtitle: Line<'static>, mut items: Vec<Item>) -> Panel {
+    items.push(Item::back());
+    Panel {
+        header: Box::new(
+            Paragraph::new(vec![Line::from(title.to_owned().bold()), subtitle])
+                .wrap(Wrap { trim: false }),
+        ),
+        items,
+        ..menu_panel()
     }
 }
 
@@ -58,7 +90,54 @@ fn state(row: &Server) -> &'static str {
     }
 }
 
-fn label(t: &Target) -> String {
+fn state_style(row: &Server) -> Style {
+    if !row.enabled {
+        return styles().secondary;
+    }
+    match row.status {
+        Some(Status::Connected) => status_style(StatusTone::Success),
+        Some(Status::Failed) => status_style(StatusTone::Failure),
+        Some(Status::AuthenticationRequired | Status::Cancelled | Status::Starting) => {
+            status_style(StatusTone::Attention)
+        }
+        _ => styles().secondary,
+    }
+}
+
+pub(super) fn failure(summary: String, errors: Vec<String>, retry: Intent) -> Panel {
+    let hint = match retry {
+        Intent::RefreshStatus => "Refresh status without repeating the previous action.",
+        Intent::Reload(false) => "Reload the MCP configuration for all loaded chats.",
+        Intent::Run(Action::Reconnect, _) => "Retry the connection in this chat.",
+        _ => "Retry the failed changes.",
+    };
+    let mut again = button("Try Again", retry);
+    again.description = Some(hint.into());
+    again.dismiss_on_select = true;
+    let mut lines = vec![Line::styled(
+        "MCP needs attention",
+        status_style(StatusTone::Failure),
+    )];
+    if !summary.is_empty() {
+        lines.push(Line::styled(summary, styles().secondary));
+    }
+    lines.extend(errors.into_iter().map(Line::from));
+    Panel {
+        header: Box::new(Paragraph::new(lines).wrap(Wrap { trim: false })),
+        items: vec![again, Item::back()],
+        allow_input_when_disconnected: true,
+        footer_hint: Some(Line::from(vec![
+            "enter".bold(),
+            " select · ".into(),
+            "esc".bold(),
+            " back".into(),
+        ])),
+        fork_style: true,
+        ..Panel::picker()
+    }
+}
+
+pub(super) fn label(t: &Target) -> String {
     if let Some(env) = &t.environment_id {
         format!("{} ({env})", t.name)
     } else {
@@ -75,26 +154,29 @@ fn policy(enabled: Option<bool>) -> &'static str {
 }
 
 impl Menu {
+    fn visible(&self, tab: &str) -> impl Iterator<Item = &Server> {
+        self.rows.iter().filter(move |row| match tab {
+            "Connected" => row.status == Some(Status::Connected) && row.enabled,
+            "Needs attention" => needs_attention(row.status) || row.restriction.is_some(),
+            "Disabled" => !row.enabled,
+            _ => true,
+        })
+    }
+
     fn rows_for(&self, tab: &str) -> Vec<Item> {
         let mut items = vec![];
-        for row in &self.rows {
+        for row in self.visible(tab) {
             let t = &row.target;
-            if match tab {
-                "Connected" => row.status != Some(Status::Connected) || !row.enabled,
-                "Needs attention" => !needs_attention(row.status) && row.restriction.is_none(),
-                "Disabled" => row.enabled,
-                _ => false,
-            } {
-                continue;
-            }
             let count = self
                 .status(t)
                 .filter(|_| row.enabled)
                 .map(|s| format!("   {} tools", s.tools.len()))
                 .unwrap_or_default();
             let mut item = button(label(t), Intent::Open(t.clone()));
-            item.category_tag = Some(row.source.clone());
-            item.description = Some(format!("{}{count}", state(row)));
+            item.name_prefix_spans
+                .push(Span::styled("● ", state_style(row)));
+            item.category_tag = Some(state(row).into());
+            item.description = Some(format!("{}{count}", row.source));
             item.search_value = Some(format!(
                 "{} {} {} {}",
                 label(t),
@@ -109,15 +191,26 @@ impl Menu {
     }
 
     pub(super) fn panel(&self) -> Panel {
-        let mut params = panel("MCP servers", String::new(), vec![]);
-        params.view_id = Some(ROOT);
+        let mut params = Panel {
+            view_id: Some(ROOT),
+            ..menu_panel()
+        };
         params.search_items = self.rows_for("All");
-        params.footer_hint = Some("Left/Right Switch   Enter Manage   / Search   Esc Close".into());
+        params.footer_hint = Some(Line::from(vec![
+            "←/→".bold(),
+            " switch · ".into(),
+            "enter".bold(),
+            " manage · ".into(),
+            "/".bold(),
+            " search · ".into(),
+            "esc".bold(),
+            " close".into(),
+        ]));
         for title in ["All", "Connected", "Needs attention", "Disabled", "Actions"] {
             let mut items = self.rows_for(title);
             if title == "Actions" {
                 items = vec![
-                    button("Refresh status", Intent::Refresh),
+                    button("Refresh status", Intent::RefreshStatus),
                     button(
                         "Reload MCP configuration for all loaded chats",
                         Intent::Reload(false),
@@ -138,21 +231,38 @@ impl Menu {
                 }
             }
             if items.is_empty() {
-                items.push(button("Refresh status", Intent::Refresh))
+                items.push(button("Refresh status", Intent::RefreshStatus))
             }
             params.tabs.push(SelectionTab {
                 id: title.into(),
                 label: title.into(),
-                header: Box::new(Paragraph::new(format!(
-                    "MCP servers   {}",
-                    self.notice
-                        .clone()
-                        .unwrap_or_else(|| { format!("{} configured", self.rows.len()) })
-                ))),
+                header: Box::new(
+                    Paragraph::new(Line::from(vec![
+                        "MCP servers   ".bold(),
+                        self.notice_line().unwrap_or_else(|| {
+                            Span::styled(
+                                format!("{} configured", self.rows.len()),
+                                styles().secondary,
+                            )
+                        }),
+                    ]))
+                    .wrap(Wrap { trim: false }),
+                ),
                 items,
             });
         }
         params
+    }
+
+    fn notice_line(&self) -> Option<Span<'static>> {
+        self.confirmation
+            .as_ref()
+            .map(|text| Span::styled(format!("✓ {text}"), styles().label))
+            .or_else(|| {
+                self.notice
+                    .as_ref()
+                    .map(|text| Span::styled(text.clone(), styles().secondary))
+            })
     }
 
     pub(super) fn detail(&self, thread: ThreadId) -> Panel {
@@ -173,7 +283,7 @@ impl Menu {
         let t = &row.target;
         let status = self.status(t);
         let auth = status.map(|s| s.auth_status.clone());
-        let mut items = vec![];
+        let mut inspection = vec![];
         for (title, page) in [
             ("View tools", Page::Tools),
             ("View prompts and skills", Page::Commands),
@@ -181,15 +291,16 @@ impl Menu {
             ("Configuration and diagnostics", Page::Diagnostics),
         ] {
             if row.enabled || matches!(page, Page::Diagnostics) {
-                items.push(button(title, Intent::Browse(t.clone(), page)));
+                inspection.push(button(title, Intent::Browse(t.clone(), page)));
             }
         }
+        let mut connection = vec![];
         if row.enabled && !row.enterprise {
-            items.push(button(
+            connection.push(button(
                 "Reconnect in this chat",
                 Intent::Run(Action::Reconnect, vec![t.clone()]),
             ));
-            items.push(button(
+            connection.push(button(
                 "Reconnect in all loaded chats",
                 Intent::Confirm(Action::ReconnectLoaded, vec![t.clone()]),
             ));
@@ -202,7 +313,7 @@ impl Menu {
         {
             let signed_in = matches!(auth, Some(McpAuthStatus::OAuth));
             let target = t.clone();
-            items.push(Item {
+            connection.push(Item {
                 name: if signed_in {
                     "Re-authenticate"
                 } else {
@@ -219,14 +330,15 @@ impl Menu {
                 ..Default::default()
             });
             if signed_in || row.status == Some(Status::AuthenticationRequired) {
-                items.push(button(
+                connection.push(button(
                     "Clear authentication",
                     Intent::Confirm(Action::ClearAuthentication, vec![t.clone()]),
                 ));
             }
         }
+        let mut settings = vec![];
         if let Some(reason) = &row.restriction {
-            items.push(info("Settings", reason.clone()));
+            settings.push(info("Settings", reason.clone()));
         } else {
             for (name, action, value) in [
                 ("Enable in this project", Action::EnableProject, Some(true)),
@@ -238,7 +350,7 @@ impl Menu {
                 ("Inherit settings in this project", Action::Inherit, None),
             ] {
                 if row.project_enabled != value {
-                    items.push(button(name, Intent::Run(action, vec![t.clone()])))
+                    settings.push(button(name, Intent::Run(action, vec![t.clone()])))
                 }
             }
             if row.source != "Project" && (row.user_enabled.is_some() || t.plugin_id.is_some()) {
@@ -247,7 +359,7 @@ impl Menu {
                 } else {
                     ("Enable for all projects", Action::EnableUser)
                 };
-                items.push(button(name, Intent::Confirm(action, vec![t.clone()])));
+                settings.push(button(name, Intent::Confirm(action, vec![t.clone()])));
             }
         }
         let auth = match auth {
@@ -259,16 +371,20 @@ impl Menu {
         };
         let mut params = panel(
             &label(t),
-            format!(
-                "{}   {auth}   Project: {}   User: {}",
-                state(row),
-                policy(row.project_enabled),
-                policy(row.user_enabled)
-            ),
-            items,
+            Line::from(vec![
+                Span::styled("● ", state_style(row)),
+                Span::styled(state(row), styles().label.bold()),
+                Span::styled(format!("   {auth}"), styles().secondary),
+                Span::styled("   Project  ", styles().heading()),
+                Span::styled(policy(row.project_enabled), styles().value),
+                Span::styled("   User  ", styles().heading()),
+                Span::styled(policy(row.user_enabled), styles().value),
+            ]),
+            Item::grouped([inspection, connection, settings]),
         );
+        params.header_gap = 0;
         params.view_id = Some(DETAIL);
-        params.footer_note = self.notice.clone().map(Into::into);
+        params.footer_note = self.notice_line().map(Line::from);
         params
     }
 
@@ -307,6 +423,7 @@ impl Menu {
                 },
                 confirm,
             ],
+            fork_style: true,
             ..Panel::picker()
         }
     }
@@ -399,24 +516,108 @@ impl Menu {
         if !matches!(page, Page::Diagnostics) {
             items.sort_by(|a, b| a.name.cmp(&b.name));
         }
-        panel(&label(t), format!("{page:?}"), items)
+        let heading = match page {
+            Page::Tools => "Tools",
+            Page::Commands => "Prompts and skills",
+            Page::Resources => "Resources",
+            Page::Diagnostics => "Configuration and diagnostics",
+        };
+        panel(&label(t), Line::styled(heading, styles().heading()), items)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Focus {
+    target: Option<Target>,
+    tab_action: Option<String>,
+    detail: Option<String>,
+}
+
+fn action_key(name: &str) -> &str {
+    match name {
+        "Disable for all projects" => "Enable for all projects",
+        "Disable in this project" => "Enable in this project",
+        "Re-authenticate" => "Authenticate",
+        _ => name,
     }
 }
 
 impl ChatWidget {
-    pub(super) fn redraw_mcp_menu(&mut self) {
+    pub(super) fn mcp_focus(&self, thread: ThreadId) -> Focus {
+        let menu = &self.fork.mcp_menu;
+        let mut focus = Focus::default();
+        if let Some((Some(index), search)) = self.bottom_pane.selection_state_for_present_view(ROOT)
+        {
+            let tab = if search {
+                "All"
+            } else {
+                self.bottom_pane.present_tab(ROOT).unwrap_or("All")
+            };
+            if tab == "Actions" {
+                focus.tab_action = menu
+                    .panel()
+                    .tabs
+                    .into_iter()
+                    .find(|t| t.id == tab)
+                    .and_then(|t| t.items.get(index).map(|item| item.name.clone()));
+            } else {
+                focus.target = menu.visible(tab).nth(index).map(|row| row.target.clone());
+            }
+        }
+        if let Some(index) = self.bottom_pane.selected_index_for_present_view(DETAIL) {
+            focus.detail = menu
+                .detail(thread)
+                .items
+                .get(index)
+                .map(|item| item.name.clone());
+        }
+        focus
+    }
+
+    pub(super) fn redraw_mcp_menu(&mut self, focus: Focus) {
         let Some(thread) = self.thread_id() else {
+            return;
+        };
+        let Some((index, search)) = self.bottom_pane.selection_state_for_present_view(ROOT) else {
             return;
         };
         let menu = &self.fork.mcp_menu;
         let mut root = menu.panel();
         root.initial_tab_id = self.bottom_pane.present_tab(ROOT).map(str::to_owned);
-        root.initial_selected_idx = self.bottom_pane.selected_index_for_present_view(ROOT);
+        let tab = if search {
+            "All"
+        } else {
+            root.initial_tab_id.as_deref().unwrap_or("All")
+        };
+        root.initial_selected_idx = if let Some(target) = focus.target {
+            menu.visible(tab)
+                .position(|row| row.target == target)
+                .or(index)
+        } else if let Some(name) = focus.tab_action {
+            root.tabs
+                .iter()
+                .find(|t| t.id == tab)
+                .and_then(|t| t.items.iter().position(|item| item.name == name))
+        } else {
+            index
+        };
         self.bottom_pane
             .replace_selection_view_if_present(ROOT, root);
         if menu.selected.is_some() {
             let mut detail = menu.detail(thread);
-            detail.initial_selected_idx = self.bottom_pane.selected_index_for_present_view(DETAIL);
+            if let Some(name) = focus.detail {
+                detail.initial_selected_idx = detail
+                    .items
+                    .iter()
+                    .position(|item| item.name == name)
+                    .or_else(|| {
+                        detail
+                            .items
+                            .iter()
+                            .position(|item| action_key(&item.name) == action_key(&name))
+                    })
+                    .or_else(|| detail.items.iter().position(|item| item.cancel_on_select));
+            }
             self.bottom_pane
                 .replace_selection_view_if_present(DETAIL, detail);
         }

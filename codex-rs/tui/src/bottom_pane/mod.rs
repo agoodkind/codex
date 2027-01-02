@@ -175,6 +175,8 @@ mod picker_presets;
 mod picker_rows;
 pub(crate) mod picker_style; // [ag] Share picker styles with settings screens.
 mod picker_usage;
+mod progress; // [ag] Block input while a picker operation runs.
+pub(crate) use progress::ProgressView;
 mod shortcut_hud;
 mod shortcut_overlay;
 pub(crate) use picker_style::active_tab_style;
