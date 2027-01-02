@@ -66,10 +66,10 @@ fn ag_lightbox_keeps_compact_controls_separate_from_the_photo() {
                 assert_eq!(buttons[2].0.x, left.x);
             }
             if width == 100 {
-                assert_eq!(*close, "[← Close (Esc)]");
-                assert_eq!(*open, "[Open externally (O) →]");
+                assert_eq!(*close, " Close (Esc)");
+                assert_eq!(*open, "Open externally (O) ");
                 if draft {
-                    assert_eq!(buttons[2].1, "[X Remove (Del)]");
+                    assert_eq!(buttons[2].1, " Remove (Del)");
                 }
             }
         }

@@ -100,36 +100,44 @@ impl Lightbox {
         let width = area.width - 2 * inset;
         let left = area.x + inset;
         let header = self.image.y > area.y;
+        let button_width = |label: &str| ICON_COLUMNS + label.width() as u16;
         let (close, open) = [
-            ("[← Close (Esc)]", "[Open externally (O) →]"),
-            ("[Esc Close]", "[O Open]"),
-            ("[Esc]", "[O]"),
+            (" Close (Esc)", "Open externally (O) "),
+            (" Close", "Open "),
+            (" Esc", "O "),
         ]
         .into_iter()
-        .find(|(a, b)| a.width() + b.width() < usize::from(width))
-        .unwrap_or(("←", "→"));
-        let remove = ["[X Remove (Del)]", "[Del Remove]", "[Del]"]
+        .find(|(a, b)| button_width(a) + button_width(b) < width)
+        .unwrap_or(("", ""));
+        let remove = [" Remove (Del)", " Remove", " Del"]
             .into_iter()
-            .find(|label| label.width() <= usize::from(width))
-            .unwrap_or("×");
+            .find(|label| button_width(label) <= width)
+            .unwrap_or("");
+        let close_width = button_width(close).min(width / 2);
+        let open_width = button_width(open).min(width - close_width);
         [
             (header && width >= 2).then_some((
-                Rect::new(left, area.y, close.width() as u16, 1),
+                Rect::new(left, area.y, close_width, 1),
                 close,
                 Action::Toggle,
             )),
             (header && width >= 1).then_some((
                 Rect::new(
-                    area.right().saturating_sub(inset + open.width() as u16),
+                    area.right().saturating_sub(inset + open_width),
                     area.y,
-                    open.width() as u16,
+                    open_width,
                     1,
                 ),
                 open,
                 Action::External,
             )),
             (self.draft && width > 0 && self.image.bottom() < area.bottom()).then_some((
-                Rect::new(left, self.image.bottom(), remove.width() as u16, 1),
+                Rect::new(
+                    left,
+                    self.image.bottom(),
+                    button_width(remove).min(width),
+                    1,
+                ),
                 remove,
                 Action::Remove,
             )),

@@ -1,8 +1,9 @@
-//! [ag] Keep inline controls in terminal cells at the corners of the preview.
+//! [ag] Draw icon buttons for inline and full-screen images.
 use super::Action;
 use super::Corners;
 use super::TranscriptImage;
 use crate::custom_terminal::Frame;
+use crate::pets::ImageProtocol;
 use crate::transcript_image::ImagePlacement;
 use codex_image_preview::ICON_COLUMNS;
 use image::Rgba;
@@ -113,7 +114,13 @@ impl Overlay {
             }
             pieces.push(ImagePlacement {
                 area: Rect::new(x, button.y, ICON_COLUMNS, 1),
-                image: self.icon(image, action, active == Some(button), background),
+                image: self.icon(
+                    image.protocol,
+                    (image.cell_width, image.cell_height),
+                    action,
+                    active == Some(button),
+                    background,
+                ),
                 first_row: 0,
                 file: None,
                 terminal_id: None,
@@ -131,20 +138,26 @@ impl Overlay {
         frame.image_placements.splice(index..index, pieces);
     }
 
-    fn icon(
+    pub(crate) fn icon(
         &mut self,
-        source: &TranscriptImage,
+        protocol: ImageProtocol,
+        (cell_width, cell_height): (u32, u32),
         action: Action,
         selected: bool,
         bg: (u8, u8, u8),
     ) -> Arc<TranscriptImage> {
         if let Some(cached) = self.icons.iter().find(|icon| {
-            icon.action == action && icon.selected == selected && icon.background == bg
+            icon.image.protocol == protocol
+                && icon.image.cell_width == cell_width
+                && icon.image.cell_height == cell_height
+                && icon.action == action
+                && icon.selected == selected
+                && icon.background == bg
         }) {
             return Arc::clone(&cached.image);
         }
-        let width = source.cell_width * u32::from(ICON_COLUMNS);
-        let height = source.cell_height;
+        let width = cell_width * u32::from(ICON_COLUMNS);
+        let height = cell_height;
         let light = crate::color::is_light(bg);
         let ink = match (selected, light) {
             (true, false) => [62, 181, 255],
@@ -157,10 +170,10 @@ impl Overlay {
             columns: ICON_COLUMNS,
             rows: 1,
             pixels,
-            protocol: source.protocol,
-            survives_history_insertion: source.survives_history_insertion,
-            cell_width: source.cell_width,
-            cell_height: source.cell_height,
+            protocol,
+            survives_history_insertion: protocol.survives_history_insertion(),
+            cell_width,
+            cell_height,
         });
         // Cache at most the resting and highlighted forms of each corner.
         if self.icons.len() >= 6 {
@@ -230,6 +243,7 @@ impl Overlay {
 fn icon_pixels(action: Action, width: u32, height: u32, bg: [u8; 3], ink: [u8; 3]) -> RgbaImage {
     let scale = 24.0 / width.min(height).max(1) as f32;
     let inside = |x: f32, y: f32| {
+        let signed_x = x;
         let x = x.abs();
         let y = y.abs();
         match action {
@@ -239,7 +253,15 @@ fn icon_pixels(action: Action, width: u32, height: u32, bg: [u8; 3], ink: [u8; 3
                 (0.875..=10.5).contains(&x) && y <= 1.125
                     || (x + y - 10.5).abs() <= 1.6 && x - y >= 3.0 && x <= 11.5
             }
-            _ => unreachable!("only inline controls have corner icons"),
+            Action::Toggle | Action::External => {
+                let tip = if action == Action::Toggle {
+                    -signed_x
+                } else {
+                    signed_x
+                };
+                x <= 9.0 && y <= 1.125 || (tip + y - 9.0).abs() <= 1.6 && tip >= 1.5 && tip <= 10.0
+            }
+            Action::CollapseRow => unreachable!("collapsing a row has no button"),
         }
     };
     RgbaImage::from_fn(width, height, |px, py| {
