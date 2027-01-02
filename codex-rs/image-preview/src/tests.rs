@@ -156,16 +156,18 @@ fn ag_draft_preview_keys_enter_from_the_last_attachment_and_leave_the_last_row()
 #[test]
 fn ag_small_preview_toolbar_fits_beside_larger_siblings() {
     for (width, expected) in [
-        (6, ["Open", "Full", "Remove"]),
-        (11, ["Open", "Full", "Remove"]),
-        (12, ["Open", "Full screen", "Remove"]),
-        (19, ["Open", "Full screen", "Remove"]),
+        (6, ["[Open]", "[Full]", "[Del]"]),
+        (11, ["[Open]", "[Full]", "[Remove]"]),
+        (12, ["[Open]", "[Full]", "[Remove]"]),
+        (19, ["[Open externally]", "[Full screen]", "[Remove]"]),
         (20, ["[Open externally]", "[Full screen]", "[Remove]"]),
         (30, ["[Open externally]", "[Full screen]", "[Remove]"]),
     ] {
         let image = Rect::new(43, 10, width, 6);
         for (corners, count) in [(super::Corners::Draft, 3), (super::Corners::Preview, 2)] {
-            let buttons = corners.below(image).collect::<Vec<_>>();
+            let buttons = corners
+                .below(image, Rect::new(43, 0, 20, 30))
+                .collect::<Vec<_>>();
             assert_eq!(buttons.len(), count);
             for (index, (area, label, action)) in buttons.into_iter().enumerate() {
                 assert_eq!(
@@ -181,8 +183,34 @@ fn ag_small_preview_toolbar_fits_beside_larger_siblings() {
         }
     }
     let image = Rect::new(43, 10, 31, 4);
-    assert_eq!(super::Corners::Draft.below(image).count(), 0);
+    assert_eq!(
+        super::Corners::Draft
+            .below(image, Rect::new(43, 0, 20, 30))
+            .count(),
+        0
+    );
     assert_eq!(super::Corners::Draft.buttons(image).count(), 3);
+}
+
+#[test]
+fn ag_draft_buttons_share_the_gap_between_rows() {
+    let mut rows = super::PreviewRows::new(22);
+    let draft = super::Corners::Draft;
+    rows.place_preview(12, 3, draft);
+    let right = rows.place_preview(6, 3, draft);
+    let next = rows.place_preview(12, 3, draft);
+    assert_eq!(next.y, right.bottom() + 1);
+    let buttons = draft
+        .below(right, Rect::new(0, 0, 22, 10))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        buttons,
+        [
+            (Rect::new(0, 3, 6, 1), "[Open]", Action::External),
+            (Rect::new(7, 3, 6, 1), "[Full]", Action::Fullscreen),
+            (Rect::new(14, 3, 8, 1), "[Remove]", Action::Remove),
+        ]
+    );
 }
 
 #[test]

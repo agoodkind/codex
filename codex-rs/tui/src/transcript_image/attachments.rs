@@ -80,12 +80,21 @@ impl Draft {
         }
     }
 
-    pub(super) fn image_budget(&self, available: u16) -> u16 {
-        // Layout reserves one trailing row. Keep room for the other two draft actions.
-        if self.interactive && available >= 6 {
-            available - 2
+    pub(super) fn legend_height(&self, available: u16) -> u16 {
+        if self.focus.is_some() && available >= 7 {
+            3
         } else {
-            available
+            0
+        }
+    }
+
+    pub(super) fn image_budget(&self, width: u16, available: u16) -> u16 {
+        let remaining = available - self.legend_height(available);
+        let extra = self.corners().extra_rows(width);
+        if remaining >= 4 + extra {
+            remaining - extra
+        } else {
+            remaining
         }
     }
 

@@ -94,7 +94,7 @@ impl ComposerImages {
         available: u16,
         images: &[LocalImageAttachment],
     ) -> u16 {
-        let budget = self.draft.image_budget(available);
+        let budget = self.draft.image_budget(width, available);
         self.available.set(budget);
         let mut rows = codex_image_preview::PreviewRows::new(width);
         let cache = self.cache.borrow();
@@ -113,7 +113,7 @@ impl ComposerImages {
         if rows.height() == 0 {
             return 0;
         }
-        let hint = u16::from(self.draft.focus.is_some());
+        let hint = self.draft.legend_height(available);
         // The composer measures again with the allocated height. A two-row raster
         // still needs the smallest thumbnail budget on that second measurement.
         rows.height()
@@ -209,9 +209,9 @@ impl ComposerImages {
             rendered.push((image, failed));
         }
         cache.retain(|key, _| valid_keys.contains(key));
-        let hint = u16::from(draft.focus.is_some() && area.height > 2);
+        let hint = draft.legend_height(area.height);
         let viewport = Rect {
-            height: area.height.saturating_sub(1),
+            height: area.height.saturating_sub(1 + hint),
             ..area
         };
         draft.viewport.set(viewport);
@@ -327,7 +327,7 @@ impl ComposerImages {
             };
             buf.set_stringn(
                 area.x,
-                viewport.bottom(),
+                area.bottom() - 2,
                 label,
                 usize::from(area.width),
                 crate::style::secondary_text_style(),

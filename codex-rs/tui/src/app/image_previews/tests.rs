@@ -162,8 +162,9 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     assert!(buffer_text(hovered).contains("Full screen"));
     let toolbar = app.chat_widget.fork.previews.controls.clone();
     assert_eq!(toolbar.len(), 3);
-    for (i, hit) in toolbar.iter().enumerate() {
-        assert_eq!(hit.area.y, tile.bottom() + i as u16);
+    assert!(buffer_text(hovered).contains("[Open externally] [Full screen] [Remove]"));
+    for hit in &toolbar {
+        assert_eq!(hit.area.y, tile.bottom());
         assert_eq!(app.hovered_preview(Some(center(hit.area))), Some(tile));
     }
     assert_eq!(
@@ -363,7 +364,13 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
     assert!(press(&mut app, &tui, KeyCode::Left));
     app.render_owned_transcript(&mut tui, size)?;
     let hints = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert!(hints.contains("Enter Enlarge"));
+    let lines = hints.lines().collect::<Vec<_>>();
+    let legend = lines
+        .iter()
+        .position(|line| line.contains("Enter Enlarge"))
+        .unwrap();
+    assert!(lines[legend - 1].trim().is_empty());
+    assert!(lines[legend + 1].trim().is_empty());
     let controls = &app.chat_widget.fork.previews.controls;
     assert_eq!(controls.len(), 3);
     assert!(

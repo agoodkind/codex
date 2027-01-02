@@ -53,11 +53,45 @@ impl Corners {
         }
     }
 
-    pub fn below(self, image: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let labels = match image.width {
-            0..=11 => ["Open", "Full", "Remove"],
-            12..=19 => ["Open", "Full screen", "Remove"],
-            _ => ["[Open externally]", "[Full screen]", "[Remove]"],
+    fn draft_buttons(width: u16) -> Option<([&'static str; 3], u16)> {
+        [
+            ["[Open externally]", "[Full screen]", "[Remove]"],
+            ["[Open]", "[Full screen]", "[Remove]"],
+            ["[Open]", "[Full]", "[Remove]"],
+        ]
+        .into_iter()
+        .find_map(|labels| {
+            let needed = labels.iter().map(|label| label.len() as u16).sum::<u16>() + 2;
+            (needed <= width).then_some((labels, needed))
+        })
+    }
+
+    pub fn extra_rows(self, width: u16) -> u16 {
+        match self {
+            Self::Draft if Self::draft_buttons(width).is_some() => 0,
+            Self::Draft => 2,
+            Self::Preview => 1,
+            Self::Hidden => 0,
+        }
+    }
+
+    pub fn below(
+        self,
+        image: Rect,
+        bounds: Rect,
+    ) -> impl Iterator<Item = (Rect, &'static str, Action)> {
+        let row = Self::draft_buttons(bounds.width).filter(|_| self == Self::Draft);
+        let mut left = image.x;
+        let labels = if let Some((labels, width)) = row {
+            left = left.min(bounds.right().saturating_sub(width));
+            labels
+        } else {
+            match image.width {
+                0..=7 => ["[Open]", "[Full]", "[Del]"],
+                8..=12 => ["[Open]", "[Full]", "[Remove]"],
+                13..=16 => ["[Open]", "[Full screen]", "[Remove]"],
+                _ => ["[Open externally]", "[Full screen]", "[Remove]"],
+            }
         };
         let actions = [Action::External, Action::Fullscreen, Action::Remove];
         labels
@@ -66,12 +100,19 @@ impl Corners {
             .take(usize::from(self.control_rows(image)))
             .enumerate()
             .map(move |(index, (label, action))| {
-                let area = Rect::new(
-                    image.x,
-                    image.bottom().saturating_add(index as u16),
-                    image.width,
-                    1,
-                );
+                let width = label.len() as u16;
+                let area = if row.is_some() {
+                    let button = Rect::new(left, image.bottom(), width, 1);
+                    left = button.right().saturating_add(1);
+                    button
+                } else {
+                    Rect::new(
+                        image.x,
+                        image.bottom().saturating_add(index as u16),
+                        image.width,
+                        1,
+                    )
+                };
                 (area, label, action)
             })
     }

@@ -106,8 +106,13 @@ impl App {
     pub(super) fn hovered_preview(&self, position: Option<Position>) -> Option<Rect> {
         let point = position?;
         let controls = &self.chat_widget.fork.previews.controls;
-        if let Some(hit) = controls.iter().find(|hit| hit.area.contains(point)) {
-            return Some(hit.hover);
+        if let (Some(first), Some(last)) = (controls.first(), controls.last())
+            && first.area.y >= first.hover.bottom()
+            && (first.area.union(last.area).contains(point)
+                || (first.hover.left()..first.hover.right()).contains(&point.x)
+                    && (first.hover.bottom()..first.area.y).contains(&point.y))
+        {
+            return Some(first.hover);
         }
         self.preview_targets()
             .into_iter()
@@ -413,7 +418,20 @@ impl App {
                     ..viewport
                 }
             };
-            for (rect, label, action) in corners.below(area) {
+            let mut anchor = area;
+            if corners == Corners::Draft && corners.extra_rows(bounds.width) == 0 {
+                // Align the controls below the tallest sibling in this row.
+                for sibling in hits.iter().filter(|other| {
+                    other.owner.is_none()
+                        && other.hover.y == area.y
+                        && other.action == Action::Toggle
+                }) {
+                    anchor.y = anchor
+                        .y
+                        .max(sibling.hover.bottom().saturating_sub(area.height));
+                }
+            }
+            for (rect, label, action) in corners.below(anchor, bounds) {
                 if !toolbar_space(frame, rect, bounds) {
                     break;
                 }
