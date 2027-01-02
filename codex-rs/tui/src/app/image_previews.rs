@@ -414,7 +414,13 @@ impl App {
         } else {
             Corners::Preview
         };
-        let placement = &frame.image_placements[index];
+        let placement = &mut frame.image_placements[index];
+        placement.image = self
+            .chat_widget
+            .fork
+            .previews
+            .overlay
+            .highlighted(&placement.image);
         let image_area = Rect::new(0, 0, placement.image.columns, placement.image.rows);
         if Corners::small(image_area) {
             if placement.first_row + usize::from(area.height) != usize::from(image_area.height) {
@@ -432,20 +438,7 @@ impl App {
                     ..viewport
                 }
             };
-            let mut anchor = area;
-            if corners.horizontal(bounds.width) {
-                // Align the controls below the tallest sibling in this row.
-                for sibling in hits.iter().filter(|other| {
-                    other.owner.is_none() == hit.owner.is_none()
-                        && other.hover.y == area.y
-                        && other.action == Action::Toggle
-                }) {
-                    anchor.y = anchor
-                        .y
-                        .max(sibling.hover.bottom().saturating_sub(area.height));
-                }
-            }
-            for (rect, label, action) in corners.below(anchor, bounds) {
+            for (rect, label, action) in corners.below(area) {
                 if !toolbar_space(frame, rect, bounds) {
                     break;
                 }

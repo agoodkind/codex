@@ -72,7 +72,7 @@ impl Corners {
         })
     }
 
-    pub fn horizontal(self, width: u16) -> bool {
+    fn horizontal(self, width: u16) -> bool {
         self.button_row(width).is_some()
     }
 
@@ -90,16 +90,12 @@ impl Corners {
         buttons + u16::from(self == Self::Preview)
     }
 
-    pub fn below(
-        self,
-        image: Rect,
-        bounds: Rect,
-    ) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let row = self.button_row(bounds.width);
+    pub fn below(self, image: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
+        let row = self.button_row(image.width);
         let top = image.bottom().saturating_add(1);
         let mut left = image.x;
         let labels = if let Some((labels, width)) = row {
-            left = left.min(bounds.right().saturating_sub(width));
+            left += (image.width - width) / 2;
             labels
         } else {
             match image.width {

@@ -25,11 +25,11 @@ pub(crate) fn preview(source: &Attachment) -> Option<Preview> {
 }
 
 impl TranscriptImage {
-    pub(crate) fn rows_with_controls(&self, interactive: bool, width: u16) -> u16 {
+    pub(crate) fn rows_with_controls(&self, interactive: bool) -> u16 {
         let area = Rect::new(0, 0, self.columns, self.rows);
         if interactive && Corners::small(area) && !area.is_empty() {
             self.rows
-                .saturating_add(1 + Corners::Preview.extra_rows(width))
+                .saturating_add(1 + Corners::Preview.extra_rows(self.columns))
         } else {
             self.rows
         }
@@ -80,17 +80,8 @@ impl Draft {
         }
     }
 
-    pub(super) fn legend_height(&self, available: u16) -> u16 {
-        if self.focus.is_some() && available >= 7 {
-            3
-        } else {
-            0
-        }
-    }
-
-    pub(super) fn image_budget(&self, width: u16, available: u16) -> u16 {
-        let remaining = available - self.legend_height(available);
-        let extra = self.corners().extra_rows(width);
+    pub(super) fn image_budget(&self, remaining: u16) -> u16 {
+        let extra = self.corners().extra_rows(codex_image_preview::WIDTH);
         if remaining >= 4 + extra {
             remaining - extra
         } else {

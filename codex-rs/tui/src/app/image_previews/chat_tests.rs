@@ -236,8 +236,9 @@ async fn ag_question_panel_allows_transcript_image_actions() -> color_eyre::Resu
     let lines = text.lines().collect::<Vec<_>>();
     let buttons = usize::from(area.bottom()) + 1;
     assert!(lines[buttons - 1].trim().is_empty());
-    assert!(lines[buttons].contains("[Open externally] [Full screen]"));
-    assert!(lines[buttons + 1].trim().is_empty());
+    assert_eq!(lines[buttons].trim(), "[Open]");
+    assert_eq!(lines[buttons + 1].trim(), "[Full]");
+    assert!(lines[buttons + 2].trim().is_empty());
     assert_eq!(click(&mut app, &tui, area, Action::External).len(), 1);
     click(&mut app, &tui, area, Action::Fullscreen);
     app.render_owned_transcript(&mut tui, size)?;

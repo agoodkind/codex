@@ -164,12 +164,10 @@ fn ag_small_preview_toolbar_fits_beside_larger_siblings() {
     ] {
         let image = Rect::new(43, 10, width, 6);
         for (corners, count) in [(super::Corners::Draft, 3), (super::Corners::Preview, 2)] {
-            if corners.horizontal(width) {
+            if corners == super::Corners::Preview && width >= 13 {
                 continue;
             }
-            let buttons = corners
-                .below(image, Rect::new(43, 0, width, 30))
-                .collect::<Vec<_>>();
+            let buttons = corners.below(image).collect::<Vec<_>>();
             assert_eq!(buttons.len(), count);
             for (index, (area, label, action)) in buttons.into_iter().enumerate() {
                 assert_eq!(
@@ -185,34 +183,34 @@ fn ag_small_preview_toolbar_fits_beside_larger_siblings() {
         }
     }
     let image = Rect::new(43, 10, 31, 4);
-    assert_eq!(
-        super::Corners::Draft
-            .below(image, Rect::new(43, 0, 20, 30))
-            .count(),
-        0
-    );
+    assert_eq!(super::Corners::Draft.below(image).count(), 0);
     assert_eq!(super::Corners::Draft.buttons(image).count(), 3);
 }
 
 #[test]
-fn ag_draft_buttons_share_the_gap_between_rows() {
-    let mut rows = super::PreviewRows::new(22);
-    let draft = super::Corners::Draft;
-    rows.place_preview(12, 3, draft);
-    let right = rows.place_preview(6, 3, draft);
-    let next = rows.place_preview(12, 3, draft);
-    assert_eq!(next.y, right.bottom() + 2);
-    let buttons = draft
-        .below(right, Rect::new(0, 0, 22, 10))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        buttons,
-        [
-            (Rect::new(0, 4, 6, 1), "[Open]", Action::External),
-            (Rect::new(7, 4, 6, 1), "[Full]", Action::Fullscreen),
-            (Rect::new(14, 4, 8, 1), "[Remove]", Action::Remove),
-        ]
-    );
+fn ag_controls_stay_inside_the_active_thumbnail() {
+    for corners in [super::Corners::Draft, super::Corners::Preview] {
+        for width in 6..=30 {
+            let mut rows = super::PreviewRows::new(12 + width);
+            rows.place_preview(11, 6, corners);
+            let right = rows.place_preview(width, 6, corners);
+            let next = rows.place_preview(11, 6, corners);
+            let buttons = corners.below(right).collect::<Vec<_>>();
+            assert_eq!(
+                buttons.len(),
+                if corners == super::Corners::Draft {
+                    3
+                } else {
+                    2
+                }
+            );
+            for (area, label, _) in buttons {
+                assert!(area.x >= right.x && area.right() <= right.right());
+                assert!(area.y > right.bottom() && area.bottom() <= next.y);
+                assert!(label.len() <= usize::from(area.width));
+            }
+        }
+    }
 }
 
 #[test]

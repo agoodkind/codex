@@ -935,7 +935,7 @@ impl TextLayout {
         self.text_row_count()
             + self.visible_image().map_or(0, |image| {
                 let interactive = self.tool_image.as_ref().is_some_and(|r| r.tile.is_some());
-                usize::from(image.rows_with_controls(interactive, self.width))
+                usize::from(image.rows_with_controls(interactive))
             })
     }
 

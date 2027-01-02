@@ -132,7 +132,7 @@ impl PreviewRows {
     /// Leave the gap between rows clear above the buttons.
     pub fn place_preview(&mut self, columns: u16, rows: u16, corners: crate::Corners) -> Rect {
         let extra = if crate::Corners::small(Rect::new(0, 0, columns, rows)) {
-            corners.extra_rows(self.bounds.width)
+            corners.extra_rows(columns)
         } else {
             0
         };

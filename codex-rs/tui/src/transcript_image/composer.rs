@@ -50,7 +50,6 @@ pub(crate) struct ComposerImages {
     loading: RefCell<ImageLoader<(ImageFile, TileStyle, Tile)>>,
     cache: RefCell<HashMap<(ImageFile, (u16, u16)), Tile>>,
     pub(crate) placements: RefCell<Vec<ImagePlacement>>,
-    highlight: RefCell<Option<(std::sync::Weak<TranscriptImage>, Arc<TranscriptImage>)>>,
 }
 
 impl ComposerImages {
@@ -83,8 +82,50 @@ impl ComposerImages {
             loading: RefCell::default(),
             cache: RefCell::default(),
             placements: RefCell::default(),
-            highlight: RefCell::default(),
         })
+    }
+
+    fn legend(&self, width: u16, available: u16) -> Vec<String> {
+        let Some(focus) = &self.draft.focus else {
+            return Vec::new();
+        };
+        if width < WIDTH {
+            return Vec::new();
+        }
+        let (enter, escape) = if self.draft.expanded.contains(focus) {
+            ("Enter Full screen", "Esc Shrink")
+        } else {
+            ("Enter Enlarge", "Esc Back")
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let width = usize::from(width);
+        for shortcut in ["Arrow keys Select image", enter, escape] {
+            if let Some(line) = lines.last_mut()
+                && line.len() + 3 + shortcut.len() <= width
+            {
+                line.push_str("   ");
+                line.push_str(shortcut);
+            } else {
+                lines.extend(
+                    textwrap::wrap(shortcut, width)
+                        .into_iter()
+                        .map(|line| line.into_owned()),
+                );
+            }
+        }
+        // Leave room for the smallest thumbnail, its trailing row and both blank lines.
+        if lines.len() + usize::from(HEIGHT) + 3 > usize::from(available) {
+            return Vec::new();
+        }
+        lines
+    }
+
+    fn legend_height(lines: &[String]) -> u16 {
+        if lines.is_empty() {
+            0
+        } else {
+            lines.len() as u16 + 2
+        }
     }
 
     /// Reserve a blank row between any visible strip and the draft.
@@ -94,7 +135,8 @@ impl ComposerImages {
         available: u16,
         images: &[LocalImageAttachment],
     ) -> u16 {
-        let budget = self.draft.image_budget(width, available);
+        let hint = Self::legend_height(&self.legend(width, available));
+        let budget = self.draft.image_budget(available - hint);
         self.available.set(budget);
         let mut rows = codex_image_preview::PreviewRows::new(width);
         let cache = self.cache.borrow();
@@ -113,7 +155,6 @@ impl ComposerImages {
         if rows.height() == 0 {
             return 0;
         }
-        let hint = self.draft.legend_height(available);
         // The composer measures again with the allocated height. A two-row raster
         // still needs the smallest thumbnail budget on that second measurement.
         rows.height()
@@ -209,7 +250,8 @@ impl ComposerImages {
             rendered.push((image, failed));
         }
         cache.retain(|key, _| valid_keys.contains(key));
-        let hint = draft.legend_height(area.height);
+        let legend = self.legend(area.width, area.height);
+        let hint = Self::legend_height(&legend);
         let viewport = Rect {
             height: area.height.saturating_sub(1 + hint),
             ..area
@@ -260,11 +302,6 @@ impl ComposerImages {
                         });
                     }
                 }
-                let image = if draft.focus.as_ref() == Some(&hit.attachment) {
-                    self.highlighted(&image)
-                } else {
-                    image
-                };
                 placements.push(ImagePlacement {
                     image,
                     area,
@@ -317,48 +354,15 @@ impl ComposerImages {
                 }
             }
         }
-        if hint != 0
-            && let Some(focus) = &draft.focus
-        {
-            let label = if draft.expanded.contains(focus) {
-                "Enter Full screen   O Open externally   Del Remove   Esc Shrink"
-            } else {
-                "Enter Enlarge   O Open externally   Del Remove   Esc Back"
-            };
+        for (index, label) in legend.into_iter().enumerate() {
             buf.set_stringn(
                 area.x,
-                area.bottom() - 2,
+                area.bottom() - hint + 1 + index as u16,
                 label,
                 usize::from(area.width),
                 crate::style::secondary_text_style(),
             );
         }
-    }
-
-    fn highlighted(&self, image: &Arc<TranscriptImage>) -> Arc<TranscriptImage> {
-        let mut cache = self.highlight.borrow_mut();
-        let source = Arc::downgrade(image);
-        if let Some((old, marked)) = &*cache
-            && old.ptr_eq(&source)
-        {
-            return Arc::clone(marked);
-        }
-        let mut marked = image.as_ref().clone();
-        let (width, height) = marked.pixels.dimensions();
-        let accent = Rgba([62, 181, 255, 255]);
-        for inset in 0..2.min(width / 2).min(height / 2) {
-            for x in inset..width - inset {
-                marked.pixels.put_pixel(x, inset, accent);
-                marked.pixels.put_pixel(x, height - inset - 1, accent);
-            }
-            for y in inset..height - inset {
-                marked.pixels.put_pixel(inset, y, accent);
-                marked.pixels.put_pixel(width - inset - 1, y, accent);
-            }
-        }
-        let marked = Arc::new(marked);
-        *cache = Some((source, Arc::clone(&marked)));
-        marked
     }
 }
 

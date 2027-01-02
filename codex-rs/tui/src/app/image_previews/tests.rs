@@ -162,9 +162,9 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     assert!(buffer_text(hovered).contains("Full screen"));
     let toolbar = app.chat_widget.fork.previews.controls.clone();
     assert_eq!(toolbar.len(), 3);
-    assert!(buffer_text(hovered).contains("[Open externally] [Full screen] [Remove]"));
-    for hit in &toolbar {
-        assert_eq!(hit.area.y, tile.bottom() + 1);
+    for (index, hit) in toolbar.iter().enumerate() {
+        assert_eq!(hit.area.y, tile.bottom() + 1 + index as u16);
+        assert!(hit.area.x >= tile.x && hit.area.right() <= tile.right());
         assert_eq!(app.hovered_preview(Some(center(hit.area))), Some(tile));
     }
     assert_eq!(
@@ -376,9 +376,9 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
         image::RgbImage::new(320, 320).save(path)?;
     }
     let mut app = crate::app::test_support::make_test_app().await;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let size = ratatui::layout::Size::new(44, 48);
+    let mut tui = crate::tui::test_support::make_test_tui_with_size(size)?;
     tui.set_owned_screen(true)?;
-    let size = tui.terminal.size()?;
     app.chat_widget
         .set_pet_image_support_for_tests(PetImageSupport::Supported(ImageProtocol::Kitty));
     app.chat_widget
@@ -407,10 +407,15 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
     let lines = hints.lines().collect::<Vec<_>>();
     let legend = lines
         .iter()
-        .position(|line| line.contains("Enter Enlarge"))
+        .position(|line| line.contains("Arrow keys Select image"))
         .unwrap();
     assert!(lines[legend - 1].trim().is_empty());
-    assert!(lines[legend + 1].trim().is_empty());
+    assert_eq!(
+        lines[legend].trim(),
+        "Arrow keys Select image   Enter Enlarge"
+    );
+    assert_eq!(lines[legend + 1].trim(), "Esc Back");
+    assert!(lines[legend + 2].trim().is_empty());
     let controls = &app.chat_widget.fork.previews.controls;
     assert_eq!(controls.len(), 3);
     assert!(controls.iter().all(|hit| {

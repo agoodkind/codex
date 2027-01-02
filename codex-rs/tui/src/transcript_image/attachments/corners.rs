@@ -3,18 +3,46 @@ use super::Corners;
 use super::TranscriptImage;
 use crate::custom_terminal::Frame;
 use crate::transcript_image::ImagePlacement;
+use image::Rgba;
 use ratatui::layout::Rect;
 use std::sync::Arc;
 use std::sync::Weak;
 
 #[derive(Default)]
 pub(crate) struct Overlay {
+    highlight: Option<(Weak<TranscriptImage>, Arc<TranscriptImage>)>,
     source: Weak<TranscriptImage>,
     corners: Option<Corners>,
     strips: Vec<ImagePlacement>,
 }
 
 impl Overlay {
+    pub(crate) fn highlighted(&mut self, image: &Arc<TranscriptImage>) -> Arc<TranscriptImage> {
+        let cache = &mut self.highlight;
+        let source = Arc::downgrade(image);
+        if let Some((old, marked)) = cache.as_ref()
+            && old.ptr_eq(&source)
+        {
+            return Arc::clone(marked);
+        }
+        let mut marked = image.as_ref().clone();
+        let (width, height) = marked.pixels.dimensions();
+        let accent = Rgba([62, 181, 255, 255]);
+        for inset in 0..3.min(width / 2).min(height / 2) {
+            for x in inset..width - inset {
+                marked.pixels.put_pixel(x, inset, accent);
+                marked.pixels.put_pixel(x, height - inset - 1, accent);
+            }
+            for y in inset..height - inset {
+                marked.pixels.put_pixel(inset, y, accent);
+                marked.pixels.put_pixel(width - inset - 1, y, accent);
+            }
+        }
+        let marked = Arc::new(marked);
+        *cache = Some((source, Arc::clone(&marked)));
+        marked
+    }
+
     pub(crate) fn show(&mut self, frame: &mut Frame<'_>, index: usize, corners: Corners) {
         let original = frame.image_placements.remove(index);
         let image = &original.image;
