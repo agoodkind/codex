@@ -305,6 +305,7 @@ mod reasoning_status_modes; // [ag]
 mod reasoning_status_tests;
 #[path = "tests/replay_render_tests.rs"]
 mod replay_render_tests;
+mod restart_tests; // [ag]
 mod review_mode;
 #[path = "tests/review_picker_tests.rs"]
 mod review_picker_tests;

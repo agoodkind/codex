@@ -58,6 +58,11 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(updating.join(" ").trim(), "◉ Updating Codex…");
     assert_eq!(colors, [crate::style::accent_color()]);
     assert_eq!(cursor, None);
+    let (preparing, _, _) = render(Some(RestartNotice::Preparing), 90, Some(&gap));
+    assert!(preparing.join(" ").contains("Unsent draft"));
+    let (restarting, _, cursor) = render(Some(RestartNotice::Restarting), 90, Some(&gap));
+    assert_eq!(restarting.join(" ").trim(), "◉ Restarting Codex…");
+    assert_eq!(cursor, None);
     assert_eq!(render(None, 90, Some(&gap)), original);
 }
 

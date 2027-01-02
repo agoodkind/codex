@@ -107,6 +107,10 @@ impl RestartLoop {
         }
     }
 
+    pub(super) fn request(&mut self, app: &mut App) {
+        self.updates.request(app);
+    }
+
     pub(super) async fn tick(&mut self) {
         self.updates.tick().await;
     }
@@ -139,19 +143,28 @@ impl RestartLoop {
         if !input_is_idle() || focused != tui.is_terminal_focused() {
             return None;
         }
+        let kind = restart.kind;
         self.restart = Some(restart);
         Some(
-            self.show_update(app, tui)
+            self.show_restart(app, tui, kind)
                 .map(|()| ExitReason::UserRequested),
         )
     }
 
-    fn show_update(&self, app: &mut App, tui: &mut tui::Tui) -> Result<()> {
+    fn show_restart(
+        &self,
+        app: &mut App,
+        tui: &mut tui::Tui,
+        kind: crate::cli_restart::RestartKind,
+    ) -> Result<()> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         {
-            crate::fork_update::set_restart_notice(Some(
-                crate::cli_restart::RestartNotice::Updating,
-            ));
+            use crate::cli_restart::RestartKind;
+            use crate::cli_restart::RestartNotice;
+            crate::fork_update::set_restart_notice(Some(match kind {
+                RestartKind::Manual => RestartNotice::Restarting,
+                RestartKind::Update => RestartNotice::Updating,
+            }));
             let size = tui.prepare_draw_size()?;
             app.render_chat_widget_frame(tui, size)?;
         }

@@ -35,11 +35,13 @@ use std::sync::RwLock;
 pub(crate) mod fixed;
 mod monitor;
 pub(crate) use monitor::Monitor;
+pub(crate) use monitor::manual_candidate;
 pub(crate) use monitor::monitor;
 pub use monitor::revalidate;
 pub use monitor::revalidate_for;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use monitor::rollback;
+pub(crate) use monitor::verify_restart;
 mod prune;
 #[cfg(test)]
 mod tests;

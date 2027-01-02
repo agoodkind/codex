@@ -387,6 +387,7 @@ pub(crate) enum AppEvent {
         notice: crate::security_setup::Notice,
     },
     OpenDaemonMenu,
+    RestartCli, // [ag]
     RemoteControl(crate::app::remote_control::Action),
     RemoteControlForBackend {
         backend_id: crate::backend_id::BackendId,

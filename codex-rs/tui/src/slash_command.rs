@@ -65,6 +65,7 @@ pub enum SlashCommand {
     Mention,
     Status,
     Daemon,
+    Restart, // [ag] Restart only this terminal.
     #[strum(to_string = "rc", serialize = "remote")]
     Rc,
     Warnings,
@@ -140,6 +141,7 @@ impl SlashCommand {
             SlashCommand::Import => "import setup, this project, and recent chats from Claude Code",
             SlashCommand::Hooks => "view and manage lifecycle hooks",
             SlashCommand::Daemon => "Manage the local background server",
+            SlashCommand::Restart => "Restart the CLI and resume this chat",
             SlashCommand::Rc => "manage remote control for the local background server",
             SlashCommand::Warnings => "view retained warnings and diagnostic details",
             SlashCommand::Status => "show current session configuration and token usage",
@@ -249,6 +251,7 @@ impl SlashCommand {
                 | SlashCommand::Mention
                 | SlashCommand::Status
                 | SlashCommand::Daemon
+                | SlashCommand::Restart
                 | SlashCommand::Rc
                 | SlashCommand::Warnings
                 | SlashCommand::Pwd
@@ -356,6 +359,7 @@ impl SlashCommand {
             | SlashCommand::Hooks
             | SlashCommand::Status
             | SlashCommand::Daemon
+            | SlashCommand::Restart
             | SlashCommand::Rc
             | SlashCommand::Warnings
             | SlashCommand::Pwd

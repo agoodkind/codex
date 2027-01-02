@@ -2164,6 +2164,10 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                             continue;
                         }
+                        if matches!(event, AppEvent::RestartCli) {
+                            restart.request(&mut app);
+                            continue;
+                        }
                         let switch_backend = match &event {
                             AppEvent::ChooseCloudEnvironment => {
                                 if let Some(source) = cloud_draft
