@@ -16,6 +16,28 @@ pub struct Catalog {
     pub unavailable: Vec<String>,
 }
 
+impl Catalog {
+    pub fn team_labels(&self) -> TeamLabels {
+        let mut labels = TeamLabels::default();
+        for choice in &self.models {
+            labels
+                .providers
+                .insert(choice.provider.clone(), choice.provider_name.clone());
+            if !choice.model.display_name.trim().is_empty() {
+                labels
+                    .models
+                    .entry(choice.provider.clone())
+                    .or_default()
+                    .insert(
+                        choice.model.model.clone(),
+                        choice.model.display_name.clone(),
+                    );
+            }
+        }
+        labels
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Step {
     Start(String),
@@ -171,7 +193,7 @@ fn custom(question: Option<Question>) -> Choice {
     }
 }
 
-pub fn review(recommendation: &Recommendation, team_count: usize) -> Menu {
+pub fn review(recommendation: &Recommendation, team_count: usize, labels: &TeamLabels) -> Menu {
     let draft = Draft {
         team: recommendation.team.clone(),
         original: None,
@@ -199,8 +221,8 @@ pub fn review(recommendation: &Recommendation, team_count: usize) -> Menu {
     view.items.last_mut().expect("Back button").name = "Cancel".into();
     describe_back(&mut view, "Leave without saving.");
     view.subtitle = Some(format!(
-        "{}\n{}\nRecommended coordination level: {}",
-        recommendation.team.name,
+        "{}\n{}\nRecommended delegation level: {}",
+        team_title(&recommendation.team, labels),
         recommendation.explanation,
         recommendation.level.label()
     ));

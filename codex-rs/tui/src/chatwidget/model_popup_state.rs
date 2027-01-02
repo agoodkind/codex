@@ -286,9 +286,15 @@ impl ChatWidget {
 
     pub(super) fn show_model_selection_view(
         &mut self,
-        model_ids: Vec<String>,
+        mut model_ids: Vec<String>,
         mut params: SelectionViewParams,
     ) {
+        if params.view_id == Some(MODEL_SELECTION_VIEW_ID) {
+            if self.offers_delegation_in_model_picker() {
+                params.auto_number_shortcuts = false;
+            }
+            self.add_model_delegation_entry(&mut model_ids, &mut params.items);
+        }
         let selected_index = params
             .view_id
             .and_then(|view_id| self.bottom_pane.selected_index_for_present_view(view_id));

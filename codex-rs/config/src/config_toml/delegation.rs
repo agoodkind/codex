@@ -33,12 +33,18 @@ pub struct Pair {
     pub subagent: Target,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TeamTarget {
     pub provider: String,
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+impl TeamTarget {
+    pub fn is_configured(&self) -> bool {
+        !self.provider.trim().is_empty() && !self.model.trim().is_empty()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -79,6 +85,7 @@ pub struct Member {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Team {
     pub id: String,
+    #[serde(default)]
     pub name: String,
     pub coordinator: TeamTarget,
     pub subagents: Vec<Member>,
@@ -130,7 +137,7 @@ impl Pair {
         };
         Team {
             id: format!("{:032x}", u128::from_be_bytes(self.key())),
-            name: format!("{} / {}", self.coordinator.model, self.subagent.model),
+            name: String::new(),
             coordinator: target(&self.coordinator),
             subagents: vec![Member {
                 id: "worker".into(),
@@ -173,17 +180,15 @@ impl Delegation {
         let mut config = self.clone();
         for pair in std::mem::take(&mut config.pairs) {
             let mut team = pair.as_team();
-            let base = team.name.clone();
             let id = team.id.clone();
             let mut suffix = 1;
-            while config.teams.iter().any(|existing| {
-                existing.name.eq_ignore_ascii_case(&team.name) || existing.key() == team.key()
-            }) {
+            while config
+                .teams
+                .iter()
+                .any(|existing| existing.key() == team.key())
+            {
                 suffix += 1;
-                team.name = format!("{base} ({suffix})");
-                if config.teams.iter().any(|other| other.key() == team.key()) {
-                    team.id = format!("{id}-{suffix}");
-                }
+                team.id = format!("{id}-{suffix}");
             }
             config.teams.push(team);
         }
@@ -221,30 +226,32 @@ impl Delegation {
     pub fn validate_teams(&self) -> Result<(), String> {
         let mut keys = HashSet::new();
         let mut names = HashSet::new();
-        let valid_target =
-            |t: &TeamTarget| !t.provider.trim().is_empty() && !t.model.trim().is_empty();
         for team in &self.teams {
             if team.id.trim().is_empty() || !keys.insert(team.key()) {
                 return Err("Each team needs a unique identifier.".into());
             }
-            if team.name.trim().is_empty() || !names.insert(team.name.trim().to_lowercase()) {
+            let name = team.name.trim();
+            if !name.is_empty() && !names.insert(name.to_lowercase()) {
                 return Err("Choose a unique team name.".into());
             }
-            if !valid_target(&team.coordinator) || team.subagents.is_empty() {
+            let label = if name.is_empty() {
+                format!("Team {}", team.id)
+            } else {
+                name.to_owned()
+            };
+            if !team.coordinator.is_configured() || team.subagents.is_empty() {
                 return Err(format!(
-                    "{} needs a coordinator and at least one subagent.",
-                    team.name
+                    "{label} needs a coordinator and at least one subagent."
                 ));
             }
             let mut members = HashSet::new();
             for member in &team.subagents {
                 if member.id.trim().is_empty()
                     || !members.insert(&member.id)
-                    || !valid_target(&member.target)
+                    || !member.target.is_configured()
                 {
                     return Err(format!(
-                        "Check the subagent identifiers and models in {}.",
-                        team.name
+                        "Check the subagent identifiers and models in {label}."
                     ));
                 }
             }

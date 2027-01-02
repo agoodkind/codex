@@ -2,7 +2,6 @@ use super::*;
 use crate::app::test_support::make_test_app;
 use crate::chatwidget::tests::helpers::make_chatwidget_manual_with_sender;
 use crate::chatwidget::tests::helpers::render_bottom_popup;
-use codex_config::config_toml::delegation::Access;
 use codex_config::config_toml::delegation::Capability;
 use codex_config::config_toml::delegation::Member;
 use crossterm::event::KeyCode;
@@ -69,10 +68,7 @@ async fn ag_team_setup_access_returns_to_levels_and_can_keep_global_setting() {
 
     chat.open_setup_access_checkboxes(selected, recommendation, access);
     chat.handle_key_event(KeyCode::Esc.into());
-    assert!(matches!(
-        take_setup_action(&mut events),
-        Action::SetupLevels(saved, level) if saved == team && level == recommended
-    ));
+    assert!(matches!(take_setup_action(&mut events), Action::ToolsBack));
     chat.open_setup_coordination(team.clone(), recommended);
     for _ in 0..3 {
         chat.handle_key_event(KeyCode::Down.into());
@@ -82,6 +78,29 @@ async fn ag_team_setup_access_returns_to_levels_and_can_keep_global_setting() {
         take_setup_action(&mut events),
         Action::SetupDone(saved) if saved == team
     ));
+}
+
+#[test]
+fn ag_team_setup_confirmation_identifies_an_unnamed_team_by_its_models() {
+    let team = team("first", "");
+    let config = Delegation {
+        default_team: Some(team.id.clone()),
+        teams: vec![team.clone()],
+        ..Default::default()
+    };
+    let mut labels = ui::TeamLabels::default();
+    labels.models.insert(
+        "openai".into(),
+        [
+            ("coordinator-model".into(), "Neon".into()),
+            ("worker-model".into(), "Helium".into()),
+        ]
+        .into_iter()
+        .collect(),
+    );
+
+    let view = setup_done_menu(&config, team, 0, &labels, ModeKind::Delegation, true);
+    assert_eq!(view.title, "Saved Neon / Helium");
 }
 
 #[tokio::test]
@@ -137,15 +156,17 @@ async fn check_setup_defaults() -> Result<()> {
     app.save_team_preferences(&mut server, config.clone())
         .await?;
     let recommended = CoordinationLevel::Review;
-    let access = Access {
-        web: true,
-        ..recommended.suggested()
-    };
+    let access = recommended.suggested();
     app.after_setup_action(
         &mut server,
-        Action::SaveSetupAccess(second.clone(), recommended, access),
+        Action::SetupAccess(second.clone(), recommended, access),
     )
     .await?;
+    let popup = render_bottom_popup(&app.chat_widget, 106);
+    assert!(popup.contains("Allowed Tools"), "{popup}");
+    assert_eq!(app.load_local_settings().await?.0.delegation.access, access);
+    app.after_setup_action(&mut server, Action::SetupDone(second.clone()))
+        .await?;
     let popup = render_bottom_popup(&app.chat_widget, 106);
     assert!(
         popup.contains("Saved Deep Review") && popup.contains("Global Default"),
@@ -172,7 +193,7 @@ async fn check_setup_defaults() -> Result<()> {
     let error = app
         .after_setup_action(
             &mut server,
-            Action::SaveSetupAccess(second, recommended, access),
+            Action::SetupAccess(second, recommended, access),
         )
         .await
         .expect_err("a stale setup cannot overwrite newer preferences");

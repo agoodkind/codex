@@ -4,6 +4,7 @@ mod editor;
 mod inference;
 mod setup;
 pub(crate) use setup::TeamSetup;
+mod panel;
 mod preferences;
 #[cfg(test)]
 mod tests;
@@ -28,13 +29,9 @@ use std::collections::BTreeMap;
 
 impl App {
     pub(super) fn open_delegation(&mut self) {
-        self.delegation_root(0);
-    }
-
-    fn delegation_root(&mut self, selected: usize) {
-        let config = self.local_settings.delegation.normalized();
-        self.chat_widget
-            .show_selection_view(fork::delegation_view(ui::root(&config, selected)));
+        if let Err(error) = self.start_panel(ui::panel::Origin::Config, None) {
+            self.chat_widget.add_error_message(error.to_string());
+        }
     }
 
     fn current_team_target(&self) -> TeamTarget {
@@ -106,6 +103,17 @@ impl App {
         config: &Delegation,
     ) -> (ui::TeamLabels, Option<String>) {
         let (providers, error) = self.delegation_providers(server, config).await;
+        (self.catalog_labels(config, providers), error)
+    }
+
+    fn team_labels(&self) -> ui::TeamLabels {
+        self.catalog_labels(
+            &self.local_settings.delegation.normalized(),
+            Default::default(),
+        )
+    }
+
+    fn catalog_labels(&self, config: &Delegation, providers: ui::ProviderNames) -> ui::TeamLabels {
         let catalog = self.chat_widget.model_catalog();
         let mut ids = providers
             .keys()
@@ -140,7 +148,7 @@ impl App {
                 (id, models)
             })
             .collect();
-        (ui::TeamLabels { providers, models }, error)
+        ui::TeamLabels { providers, models }
     }
 
     async fn show_agent_teams(
@@ -154,17 +162,21 @@ impl App {
         let (labels, provider_error) = self.delegation_labels(server, &config).await;
         let current = match &list {
             TeamList::Settings => None,
-            TeamList::Chat(_) => self
-                .chat_widget
-                .fork
-                .delegation_pair
-                .as_ref()
-                .map(|selection| &selection.team),
+            TeamList::Chat(_) => self.chat_widget.fork.delegation_panel.as_ref().map_or_else(
+                || {
+                    self.active_team_selection()
+                        .map(|selection| &selection.team)
+                },
+                |panel| panel.team.as_ref(),
+            ),
             TeamList::Plan(_, team, _) => team.as_ref(),
             _ => unreachable!("preference screens have their own menus"),
         };
-        let mut view = ui::list(&config, current, list.clone(), &labels, selected);
-        if matches!(list, TeamList::Chat(_)) {
+        let active = self.chat_widget.active_mode_kind().is_delegation();
+        let mut view = ui::list(&config, current, list.clone(), &labels, selected, active);
+        let chat_teams = matches!(&list, TeamList::Chat(_));
+        let from_panel = self.chat_widget.fork.delegation_panel.is_some();
+        if chat_teams && !from_panel {
             self.chat_widget.prepare_delegation_entry(&mut view);
         }
         if let Some(error) = error.or(provider_error) {
@@ -189,6 +201,9 @@ impl App {
                     ),
                 );
             }
+        } else if active && chat_teams && from_panel {
+            self.show_switch_teams(view, &config.teams, &labels);
+            return;
         }
         self.chat_widget.show_team_list(view);
     }
@@ -205,13 +220,10 @@ impl App {
         match action {
             Action::Close => {}
             Action::Setup(step) => self.team_setup_step(server, step),
-            Action::SetupAccess(..)
-            | Action::SaveSetupAccess(..)
-            | Action::SetupDone(_)
-            | Action::SetupLevels(..) => {
+            Action::SetupAccess(..) | Action::SetupDone(_) | Action::SetupLevels(..) => {
                 self.after_setup_action(server, action).await?;
             }
-            Action::Root(selected) => self.delegation_root(selected),
+            Action::Root(selected) => self.return_to_delegation_settings(selected)?,
             Action::List(mode) => {
                 let list = mode.map_or(TeamList::Settings, TeamList::Chat);
                 let config = self.local_settings.delegation.normalized();
@@ -241,35 +253,49 @@ impl App {
                 self.show_agent_teams(server, list, selected, None).await;
             }
             Action::Access => self.chat_widget.open_coordination_levels(true),
-            Action::Customize(global, access) => {
-                self.chat_widget.open_access_checkboxes(global, access)
-            }
-            Action::SetAccess(access) => {
-                let result = self.save_delegation_access(server, access).await;
-                if result.is_ok() {
-                    self.chat_widget.refresh_delegation_access();
-                }
-                self.delegation_root(3);
-                result?;
+            Action::Panel
+            | Action::PanelFromModel
+            | Action::ReturnToPanel(_)
+            | Action::PanelTools
+            | Action::PanelLevel
+            | Action::PanelDefault
+            | Action::PanelCancel
+            | Action::PanelTeam
+            | Action::PickPanelLevel(_)
+            | Action::PanelExit
+            | Action::PanelSetup(_)
+            | Action::PanelActivate
+            | Action::Customize(..)
+            | Action::ToolsBack
+            | Action::ToolsToggle(..) => {
+                Box::pin(self.panel_action(server, action)).await?;
             }
             Action::Switch(mode) if !mode.is_delegation() => {
                 self.apply_team(server, mode, None).await?
             }
             Action::Switch(mode) => {
-                let config = &self.local_settings.delegation;
-                match config.preferred_team(&self.delegation_origin()) {
-                    Ok(Some(team)) => self.try_chat_team(server, mode, team).await,
-                    Ok(None) => {
-                        self.chat_widget.finish_startup_mode_switch(false);
-                        self.show_agent_teams(server, TeamList::Chat(mode), 0, None)
-                            .await;
+                let selected = self
+                    .local_settings
+                    .delegation
+                    .preferred_team(&self.delegation_origin());
+                let result = match selected {
+                    Ok(Some(team)) => self.apply_team(server, mode, Some(team)).await,
+                    Ok(None) => Err(eyre!("Choose a team first.")),
+                    Err(error) => Err(eyre!(error)),
+                };
+                if let Err(error) = result {
+                    self.chat_widget.finish_startup_mode_switch(false);
+                    if let Some(mask) = crate::collaboration_modes::default_mode_mask(
+                        &self.chat_widget.model_catalog(),
+                    ) {
+                        self.chat_widget.set_collaboration_mask_direct(mask);
                     }
-                    Err(error) => {
-                        self.chat_widget.finish_startup_mode_switch(false);
-                        self.show_agent_teams(server, TeamList::Chat(mode), 0, Some(error))
-                            .await;
-                    }
+                    self.chat_widget
+                        .add_error_message(format!("{error} Use /delegation to choose a team."));
                 }
+            }
+            Action::Apply(_, team) if self.chat_widget.fork.delegation_panel.is_some() => {
+                Box::pin(self.select_panel_team(server, team)).await?;
             }
             Action::Apply(mode, team) => self.try_chat_team(server, mode, team).await,
             Action::ImplementPlan => {
@@ -286,7 +312,7 @@ impl App {
                     Ok(team) => (team, None),
                     Err(error) => (None, Some(error)),
                 };
-                let mut view = ui::plan(thread, team, None, 0);
+                let mut view = ui::plan(thread, team, None, &self.team_labels(), 0);
                 show_menu_error(&mut view, error);
                 self.chat_widget
                     .show_selection_view(fork::delegation_view(view));
@@ -295,13 +321,9 @@ impl App {
             | Action::ReturnToPlan(thread, team, access)
             | Action::ReturnToPlanTeams(thread, team, access) => {
                 self.check_plan_chat(thread)?;
+                let view = ui::plan(thread, team, access, &self.team_labels(), selected_plan_row);
                 self.chat_widget
-                    .show_selection_view(fork::delegation_view(ui::plan(
-                        thread,
-                        team,
-                        access,
-                        selected_plan_row,
-                    )));
+                    .show_selection_view(fork::delegation_view(view));
             }
             Action::ReopenPlan(thread) => {
                 self.check_plan_chat(thread)?;
@@ -328,7 +350,13 @@ impl App {
                         self.chat_widget.implement_with_subagents();
                     }
                     Err(error) => {
-                        let mut view = ui::plan(thread, Some(team.clone()), Some(access), 2);
+                        let mut view = ui::plan(
+                            thread,
+                            Some(team.clone()),
+                            Some(access),
+                            &self.team_labels(),
+                            3,
+                        );
                         let config = self.local_settings.delegation.normalized();
                         if let Some(index) =
                             config.teams.iter().position(|saved| saved.id == team.id)

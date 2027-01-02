@@ -5,12 +5,16 @@ use crate::app_server_session::ModelQuery;
 use crate::app_server_session::list_models;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::RequestId;
+use codex_protocol::delegation::CoordinationLevel;
 use codex_settings::subagent::recommendation::{self, ModelChoice, Recommendation};
 use codex_settings::subagent::setup::{self, Catalog, Interview, Step};
 use std::time::Duration;
 use tokio::time::timeout;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub(crate) struct TeamSetup {
@@ -24,6 +28,10 @@ pub(crate) struct TeamSetup {
 }
 
 impl TeamSetup {
+    pub(super) fn team_labels(&self) -> ui::TeamLabels {
+        self.catalog.team_labels()
+    }
+
     // A revision can request a different provider from the initial choice.
     fn choices(&self) -> &[ModelChoice] {
         let models = &self.catalog.models;
@@ -63,7 +71,7 @@ impl App {
         match step {
             Step::Start(_) => unreachable!(),
             Step::Cancel => {
-                self.chat_widget.fork.team_setup = None;
+                self.cancel_team_setup();
                 return;
             }
             Step::Previous => {
@@ -73,7 +81,7 @@ impl App {
                     return;
                 }
                 if state.interview.previous().is_none() {
-                    self.chat_widget.fork.team_setup = None;
+                    self.cancel_team_setup();
                     return;
                 }
             }
@@ -110,17 +118,46 @@ impl App {
         self.continue_setup(server);
     }
 
+    fn cancel_team_setup(&mut self) {
+        self.chat_widget.fork.team_setup = None;
+        let Some(origin) = self.chat_widget.fork.setup_origin.take() else {
+            return;
+        };
+        let action = match *origin {
+            TeamList::Chat(_)
+                if self.chat_widget.fork.delegation_panel.is_some()
+                    && self.local_settings.delegation.normalized().teams.is_empty() =>
+            {
+                Action::ReturnToPanel(0)
+            }
+            list => list.open(0),
+        };
+        self.app_event_tx
+            .send(AppEvent::ForkSetting(ui::event(action)));
+    }
+
+    pub(super) fn return_guided_team(&mut self, team: Team, _level: CoordinationLevel) -> bool {
+        let origin = self.chat_widget.fork.setup_origin.take();
+        let action = match origin.as_deref() {
+            Some(TeamList::Chat(mode)) => Action::Apply(*mode, team),
+            Some(TeamList::Plan(thread, _, access)) => {
+                Action::ReturnToPlanTeams(*thread, Some(team), *access)
+            }
+            _ => return false,
+        };
+        self.app_event_tx
+            .send(AppEvent::ForkSetting(ui::event(action)));
+        true
+    }
+
     fn review_setup(&mut self) {
-        if let Some(proposal) = self
-            .chat_widget
-            .fork
-            .team_setup
-            .as_ref()
-            .and_then(|s| s.proposal.as_ref())
+        if let Some(state) = self.chat_widget.fork.team_setup.as_ref()
+            && let Some(proposal) = state.proposal.as_ref()
         {
             let view = setup::review(
                 proposal,
                 self.local_settings.delegation.normalized().teams.len(),
+                &state.team_labels(),
             );
             self.chat_widget
                 .show_selection_view(fork::delegation_view(view));

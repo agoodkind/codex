@@ -55,6 +55,7 @@ impl PanelPage for Page {
 
 pub(crate) fn view(menu: Menu) -> SelectionViewParams {
     SelectionViewParams {
+        fork_style: true,
         view_id: Some(menu.view_id),
         title: Some(menu.title),
         footer_note: menu.note.map(Into::into),
@@ -64,22 +65,41 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
             .items
             .into_iter()
             .map(|item| {
+                use codex_settings::subagent::Action;
+
                 let event = item.event;
+                let (starts_group, secondary_action) = match &event {
+                    Event::Delegation(action) => match action.as_ref() {
+                        Action::Save(_) | Action::PanelActivate => (true, Some("Exit")),
+                        Action::SaveMember(_) | Action::PanelExit | Action::LaunchPlan(..) => {
+                            (true, Some("Back"))
+                        }
+                        Action::AddMember(_)
+                        | Action::RemoveMember(_)
+                        | Action::ConfirmDelete(_) => (true, None),
+                        _ => (false, None),
+                    },
+                    _ => (false, None),
+                };
+                let starts_group = starts_group || item.section.is_some();
+                let (value, description) = match (&event, item.value) {
+                    (Event::Open(_), None) => (item.description, None),
+                    (_, value) => (value, item.description),
+                };
                 SelectionItem {
                     name: item.name,
-                    delegation_group: (item.section.is_some() || !item.details.is_empty()).then(
-                        || {
-                            Box::new(crate::bottom_pane::DelegationGroup {
-                                section: item.section,
-                                details: item.details,
-                            })
-                        },
-                    ),
-                    category_tag: item
-                        .value
+                    delegation_group: (starts_group || !item.details.is_empty()).then(|| {
+                        Box::new(crate::bottom_pane::DelegationGroup {
+                            starts_group,
+                            secondary_action,
+                            section: item.section,
+                            details: item.details,
+                        })
+                    }),
+                    category_tag: value
                         .or_else(|| item.disabled_reason.as_ref().map(|_| "(disabled)".into())),
                     is_disabled: item.disabled_reason.is_some(),
-                    description: item.disabled_reason.or(item.description),
+                    description: item.disabled_reason.or(description),
                     search_value: item.search_value,
                     is_current: item.is_current,
                     dismiss_on_select: item.dismiss_on_select,
@@ -103,9 +123,17 @@ pub(crate) fn view(menu: Menu) -> SelectionViewParams {
     }
 }
 
-pub(crate) fn delegation_view(menu: Menu) -> SelectionViewParams {
+pub(crate) fn delegation_view(mut menu: Menu) -> SelectionViewParams {
+    if let Some(note) = menu.note.take() {
+        menu.subtitle = Some(match menu.subtitle.take() {
+            Some(text) if !text.contains(&note) => format!("{text} {note}"),
+            Some(text) => text,
+            None => note,
+        });
+    }
     let columns = menu.columns;
     let mut params = view(menu);
+    params.description_layout = crate::bottom_pane::SelectionDescriptionLayout::Columns;
     if params
         .subtitle
         .as_deref()
@@ -121,15 +149,37 @@ pub(crate) fn delegation_view(menu: Menu) -> SelectionViewParams {
             lines.push(Line::from(title.bold()));
         }
         if let Some(subtitle) = params.subtitle.take() {
+            let style = crate::style::secondary_text_style();
             lines.extend(
                 subtitle
                     .lines()
-                    .map(|line| Line::from(line.to_owned().dim())),
+                    .map(|line| Line::styled(line.to_owned(), style)),
             );
         }
         params.header = Box::new(Paragraph::new(lines).wrap(Wrap { trim: false }));
     }
-    if let Some(last) = params.items.last_mut() {
+    let mut groups = Vec::new();
+    for item in params.items {
+        if groups.is_empty()
+            || item
+                .delegation_group
+                .as_ref()
+                .is_some_and(|group| group.starts_group)
+        {
+            groups.push(Vec::new());
+        }
+        groups.last_mut().expect("picker group").push(item);
+    }
+    params.items = SelectionItem::grouped(groups);
+    if let [.., action, back] = params.items.as_mut_slice()
+        && back.name == "Back"
+        && action
+            .delegation_group
+            .as_ref()
+            .is_some_and(|group| group.secondary_action.is_some())
+    {
+        params.items.pop();
+    } else if let Some(last) = params.items.last_mut().filter(|item| item.name == "Back") {
         last.cancel_on_select = true;
     }
     crate::bottom_pane::delegation_columns(params, columns)

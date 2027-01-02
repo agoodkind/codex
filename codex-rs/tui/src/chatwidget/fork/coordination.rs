@@ -1,9 +1,8 @@
 //! [ag] Remember the last Delegation selection while the chat uses Default or Plan.
 
 use super::*;
-use crate::bottom_pane::MultiSelectItem;
-use crate::bottom_pane::MultiSelectPicker;
 use crate::bottom_pane::SelectionItem;
+use crate::bottom_pane::SelectionToggle;
 use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::delegation_columns;
 use codex_config::config_toml::delegation::Access;
@@ -12,6 +11,8 @@ use codex_config::config_toml::delegation::Team;
 use codex_protocol::delegation::CoordinationLevel;
 use codex_settings::subagent::Action;
 use codex_settings::subagent::event;
+use codex_settings::subagent::panel::Permissions;
+use codex_settings::subagent::panel::Tools;
 
 #[derive(Clone)]
 enum Destination {
@@ -182,7 +183,7 @@ impl ChatWidget {
                 Ok(ModeKind::Default) => {}
                 Ok(mode) if mode.is_delegation() => self.fork.coordination = Some(mode),
                 _ => self.add_error_message(
-                    "Invalid saved Delegation setting. Select a level with /coordination.".into(),
+                    "Invalid saved Delegation setting. Select a level with /delegation.".into(),
                 ),
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -210,6 +211,7 @@ impl ChatWidget {
     pub(crate) fn remember_pair(&mut self, pair: Option<Selection>) {
         self.fork.missing_team_on_resume = None;
         self.fork.delegation_pair = pair.map(Box::new);
+        self.update_collaboration_mode_indicator();
         if let Some(path) = self.coordination_path() {
             let pair = self.fork.delegation_pair.clone();
             self.save_coordination_state(path.with_extension("pair.json"), &pair);
@@ -230,16 +232,16 @@ impl ChatWidget {
         }
     }
 
-    pub(in crate::chatwidget) fn open_coordination_picker(&mut self) {
-        self.open_coordination_levels(false);
-    }
-
     pub(crate) fn open_coordination_levels(&mut self, global: bool) {
         self.show_levels(if global {
             Destination::Global
         } else {
             Destination::Chat
         });
+    }
+
+    pub(crate) fn inherits_delegation(&self) -> bool {
+        self.fork.coordination.is_none()
     }
 
     pub(crate) fn open_plan_coordination(
@@ -257,49 +259,56 @@ impl ChatWidget {
 
     fn show_levels(&mut self, destination: Destination) {
         let default = self.local_settings.delegation.access;
-        let in_turn = "Changes can take effect during the current turn. Tools already running finish normally.";
-        let global_scope =
-            "This setting applies to all teams unless a chat has its own coordination level.";
+        let in_turn = "Running tools finish normally.";
+        let global_scope = "Changes apply to new tool calls unless a chat has its own settings.";
         let (title, note, current, back) = match &destination {
             Destination::Global => (
-                "Default Coordination Level",
+                "Default Delegation Level",
                 format!("{global_scope} {in_turn}"),
                 Some(default),
                 Some(Action::Root(3)),
             ),
             Destination::Chat => (
-                "Coordination Level for This Chat",
-                format!("This setting applies only to the current chat. {in_turn}"),
-                self.coordination_choice().coordination(),
-                None,
+                "Delegation Level",
+                if self.active_mode_kind().is_delegation() {
+                    format!("This setting applies only to this chat. {in_turn}")
+                } else {
+                    "This setting applies when this chat enters Delegation.".to_owned()
+                },
+                self.fork
+                    .delegation_panel
+                    .as_ref()
+                    .map(|panel| panel.access),
+                Some(Action::ReturnToPanel(1)),
             ),
             Destination::Plan(thread, team, selected) => (
-                "Choose a Coordination Level",
-                "Codex will ask which tools the coordinator can use before implementation begins."
-                    .to_owned(),
+                "Choose a Delegation Level",
+                "Review Allowed Tools before selecting Implement Plan.".to_owned(),
                 *selected,
                 Some(Action::ReturnToPlan(*thread, team.clone(), *selected)),
             ),
             Destination::Setup(team, _) => (
-                "Default Coordination Level",
+                "Default Delegation Level",
                 format!("{global_scope} {in_turn}"),
                 Some(default),
                 Some(Action::SetupDone(team.clone())),
             ),
         };
-        let setup = matches!(destination, Destination::Setup(..));
+
         let mut items = CoordinationLevel::ALL
             .into_iter()
             .map(|level| {
                 let selected = current.filter(|access| access.level == level);
                 let value = selected.unwrap_or_else(|| level.suggested());
                 let action = match &destination {
-                    Destination::Plan(id, team, _) => Action::PlanAccess(*id, team.clone(), value),
+                    Destination::Plan(id, team, _) => {
+                        Action::PlanMenu(*id, team.clone(), Some(value))
+                    }
                     Destination::Setup(team, recommended) => {
                         Action::SetupAccess(team.clone(), *recommended, value)
                     }
                     Destination::Global => Action::Customize(true, value),
-                    Destination::Chat => Action::Customize(false, value),
+                    Destination::Chat => Action::PickPanelLevel(level),
                 };
                 let (role, description) = match level {
                     CoordinationLevel::Delegate => ("Manage", "Assigns all work to subagents."),
@@ -319,66 +328,57 @@ impl ChatWidget {
                     actions: vec![Box::new(move |tx| {
                         tx.send(AppEvent::ForkSetting(event(action.clone())));
                     })],
-                    dismiss_on_select: setup,
-                    dismiss_parent_on_child_accept: !setup,
+                    dismiss_on_select: true,
                     ..Default::default()
                 }
             })
             .collect::<Vec<_>>();
-        if matches!(destination, Destination::Chat)
-            && let Some(thread_id) = self.thread_id
-            && let Some(mask) =
-                collaboration_modes::mask_for_kind(&self.model_catalog, default.mode())
-        {
+        if matches!(destination, Destination::Chat) {
             items.push(SelectionItem {
                 name: format!("Use Global Default ({})", default.label()),
-                actions: vec![Box::new(move |tx| {
-                    tx.send(AppEvent::ClearCoordination {
-                        thread_id,
-                        mask: mask.clone(),
-                    })
+                actions: vec![Box::new(|tx| {
+                    tx.send(AppEvent::ForkSetting(event(Action::PanelDefault)))
                 })],
                 dismiss_on_select: true,
                 ..Default::default()
             });
         }
-        let (subtitle, initial_selected_idx) = if let Destination::Setup(team, recommended) =
-            &destination
-        {
-            let subtitle = format!(
-                "Codex recommends {} for {}. The current global setting is {}.",
-                recommended.label(),
-                team.name,
-                default.label(),
-            );
-            let team = team.clone();
-            items.push(SelectionItem {
-                name: "Keep Current Setting".into(),
-                dismiss_on_select: true,
-                actions: vec![Box::new(move |tx| {
-                    tx.send(AppEvent::ForkSetting(event(Action::SetupDone(
-                        team.clone(),
-                    ))));
-                })],
-                ..Default::default()
-            });
-            (
-                subtitle,
-                CoordinationLevel::ALL
-                    .iter()
-                    .position(|level| level == recommended),
-            )
-        } else {
-            (
-                "The coordination level determines how much work the coordinator performs and how much it assigns to subagents.".into(),
+        let (subtitle, initial_selected_idx) =
+            if let Destination::Setup(team, recommended) = &destination {
+                let subtitle = format!(
+                    "Codex recommends {} for {}. The current global setting is {}.",
+                    recommended.label(),
+                    codex_settings::subagent::team_label(team, &Default::default()),
+                    default.label(),
+                );
+                let team = team.clone();
+                items.push(SelectionItem {
+                    name: "Keep Current Setting".into(),
+                    dismiss_on_select: true,
+                    actions: vec![Box::new(move |tx| {
+                        tx.send(AppEvent::ForkSetting(event(Action::SetupDone(
+                            team.clone(),
+                        ))));
+                    })],
+                    ..Default::default()
+                });
+                (
+                    subtitle,
+                    CoordinationLevel::ALL
+                        .iter()
+                        .position(|level| level == recommended),
+                )
+            } else {
+                (
+                "Choose how much work the coordinator does and how much it assigns to subagents."
+                    .into(),
                 items.iter().position(|item| item.is_current),
             )
-        };
+            };
         items.push(SelectionItem::back());
         let params = SelectionViewParams {
             title: Some(title.into()),
-            subtitle: Some(subtitle),
-            footer_note: Some(Line::from(note)),
+            subtitle: Some(format!("{subtitle} {note}")),
             on_cancel: Some(Box::new(move |tx| {
                 if let Some(action) = &back {
                     tx.send(AppEvent::ForkSetting(event(action.clone())));
@@ -396,12 +396,9 @@ impl ChatWidget {
 
     pub(crate) fn open_access_checkboxes(&mut self, global: bool, access: Access) {
         self.show_access(
-            if global {
-                Destination::Global
-            } else {
-                Destination::Chat
-            },
+            if global { Tools::Global } else { Tools::Chat },
             access,
+            None,
         );
     }
 
@@ -411,7 +408,7 @@ impl ChatWidget {
         team: Option<Team>,
         access: Access,
     ) {
-        self.show_access(Destination::Plan(thread_id, team, None), access);
+        self.show_access(Tools::Plan(thread_id, team), access, None);
     }
 
     pub(crate) fn open_setup_access_checkboxes(
@@ -420,111 +417,69 @@ impl ChatWidget {
         recommended: CoordinationLevel,
         access: Access,
     ) {
-        self.show_access(Destination::Setup(team, recommended), access);
+        self.show_access(Tools::Setup(team, recommended), access, None);
     }
 
-    fn show_access(&mut self, destination: Destination, access: Access) {
+    pub(crate) fn show_access(&mut self, scope: Tools, access: Access, error: Option<String>) {
+        let active = self.active_mode_kind().is_delegation();
+        let timing = match scope {
+            Tools::Plan(..) => "These choices apply when implementation starts.",
+            Tools::Chat if !active => "These choices apply when this chat enters Delegation.",
+            Tools::Chat => {
+                "Changes save automatically for this chat and apply to subsequent tool calls."
+            }
+            Tools::Global | Tools::Setup(..) => {
+                "Changes save automatically for all teams unless a chat has its own settings."
+            }
+        };
         let mut items = [
             (
-                "files",
                 "Inspect Files",
                 "Read files and search the workspace.",
                 access.inspect,
             ),
+            ("Search the Web", "Look up information online.", access.web),
             (
-                "web",
-                "Search the Web",
-                "Look up information online.",
-                access.web,
-            ),
-            (
-                "commands",
                 "Run Commands and Edit Files",
                 "Execute commands and modify files.",
                 access.commands,
             ),
         ]
         .into_iter()
-        .map(|(id, name, description, enabled)| MultiSelectItem {
-            id: id.into(),
+        .enumerate()
+        .map(|(index, (name, description, enabled))| SelectionItem {
             name: name.into(),
             description: Some(description.into()),
-            enabled,
+            checkbox_toggle: true,
+            toggle: Some(SelectionToggle {
+                is_on: enabled,
+                action: Box::new(move |enabled, tx| {
+                    tx.send(AppEvent::ForkSetting(event(Action::ToolsToggle(
+                        index, enabled,
+                    ))))
+                }),
+            }),
+            dismiss_on_select: false,
             ..Default::default()
         })
         .collect::<Vec<_>>();
-        items.push(MultiSelectItem {
-            name: "Back".into(),
-            cancel_on_select: true,
-            ..Default::default()
-        });
-        let thread = self.thread_id;
-        let catalog = self.model_catalog.clone();
-        let back = match &destination {
-            Destination::Setup(team, recommended) => {
-                Some(Action::SetupLevels(team.clone(), *recommended))
-            }
-            _ => None,
+        items.push(SelectionItem::back());
+        let params = SelectionViewParams {
+            fork_style: true,
+            view_id: Some("delegation-tools"),
+            title: Some(format!("Allowed Tools · {}", access.level.label())),
+            subtitle: Some(error.unwrap_or_else(|| format!(
+                "Choose tools for the coordinator. Each subagent keeps its own permissions. {timing} Workspace restrictions and approval settings still apply."
+            ))),
+            footer_hint: Some(crate::bottom_pane::popup_consts::checkbox_picker_hint_line(
+                &self.bottom_pane.list_keymap(),
+            )),
+            on_cancel: Some(Box::new(|tx| tx.send(AppEvent::ForkSetting(event(Action::ToolsBack))))),
+            auto_number_shortcuts: false,
+            items,
+            ..SelectionViewParams::picker()
         };
-        let timing = match destination {
-            Destination::Plan(..) => {
-                "Select Implement Plan to apply these permissions and start work."
-            }
-            Destination::Global | Destination::Chat => {
-                "Changes apply to subsequent tool calls, including during the current turn."
-            }
-            Destination::Setup(..) => {
-                "These defaults apply to subsequent tool calls in chats without an override."
-            }
-        };
-        let note = format!("Workspace restrictions and approval settings still apply. {timing}");
-        let picker = MultiSelectPicker::builder(
-            access.level.label().into(),
-            Some(
-                "These permissions control which tools the coordinator can use directly. Each subagent keeps its own permissions."
-                    .into(),
-            ),
-            self.app_event_tx.clone(),
-        )
-        .list_keymap(self.bottom_pane.list_keymap())
-        .items(items)
-        .on_confirm(move |ids, tx| {
-            let access = Access {
-                level: access.level,
-                inspect: ids.iter().any(|id| id == "files"),
-                web: ids.iter().any(|id| id == "web"),
-                commands: ids.iter().any(|id| id == "commands"),
-            };
-            let action = match &destination {
-                Destination::Plan(id, team, _) => Action::PlanMenu(
-                    *id,
-                    team.clone(),
-                    Some(access),
-                ),
-                Destination::Global => Action::SetAccess(access),
-                Destination::Setup(team, recommended) => {
-                    Action::SaveSetupAccess(team.clone(), *recommended, access)
-                }
-                Destination::Chat => {
-                    if let Some(thread_id) = thread
-                        && let Some(mask) = collaboration_modes::mask_for_kind(&catalog, access.mode())
-                    {
-                        tx.send(AppEvent::SelectCoordination { thread_id, mask });
-                    }
-                    return;
-                }
-            };
-            tx.send(AppEvent::ForkSetting(event(action)));
-        })
-        .on_cancel(move |tx| {
-            if let Some(action) = &back {
-                tx.send(AppEvent::ForkSetting(event(action.clone())));
-            }
-        })
-        .build()
-        .with_item_name_width("Run Commands and Edit Files".len())
-        .with_wrapped_rows()
-        .with_footer_note(Line::from(note));
-        self.bottom_pane.show_view(Box::new(picker));
+        self.fork.delegation_tools = Some(Box::new(Permissions { scope, access }));
+        self.bottom_pane.show_selection_view(params);
     }
 }

@@ -248,6 +248,7 @@ mod computer_activity_tests;
 #[path = "tests/config_errors_tests.rs"]
 mod config_errors;
 mod coordination;
+mod delegation_entry; // [ag]
 #[path = "tests/copy_export_picker_tests.rs"]
 mod copy_export_picker_tests;
 #[path = "tests/dynamic_activity_tests.rs"]

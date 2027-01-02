@@ -506,7 +506,9 @@ impl ChatWidget {
             SlashCommand::Presets => {
                 self.open_quick_dial_menu();
             }
-            SlashCommand::Coordination => self.open_coordination_picker(),
+            SlashCommand::Delegation => {
+                self.request_pair_action(codex_settings::subagent::Action::Panel);
+            }
             SlashCommand::Plan => {
                 self.apply_plan_slash_command();
             }
@@ -954,13 +956,11 @@ impl ChatWidget {
             ),
             SlashCommand::Model if !trimmed.is_empty() => {
                 if self.active_mode_kind().is_delegation() {
-                    self.request_pair_action(codex_settings::subagent::Action::List(Some(
-                        self.active_mode_kind(),
-                    )));
+                    self.request_model_command();
                 } else {
                     self.handle_model_command_args(trimmed);
+                    self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
                 }
-                self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
             }
             SlashCommand::Title => {
                 self.handle_terminal_title_command_args(trimmed);
@@ -1561,7 +1561,7 @@ impl ChatWidget {
             | SlashCommand::Model
             | SlashCommand::Presets
             | SlashCommand::Plan
-            | SlashCommand::Coordination
+            | SlashCommand::Delegation
             | SlashCommand::Goal
             | SlashCommand::Persistent
             | SlashCommand::Side

@@ -1,5 +1,6 @@
 //! [ag] Validate team edits and preserve the original chat selection across team changes.
 use super::Draft;
+use super::ROSTER_ROW;
 use codex_config::config_toml::delegation::Delegation;
 use codex_config::config_toml::delegation::Selection;
 use codex_config::config_toml::delegation::Target;
@@ -12,17 +13,48 @@ use color_eyre::eyre::Result;
 use color_eyre::eyre::ensure;
 use color_eyre::eyre::eyre;
 
-pub fn stage_save(config: &mut Delegation, draft: &Draft) -> Result<()> {
+pub fn team_name_error(config: &Delegation, id: &str, name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if name.chars().any(char::is_control) {
+        return Some("Enter a team name on one line.");
+    }
+    if name.is_empty() {
+        return None;
+    }
+    let normalized = name.to_lowercase();
+    config
+        .teams
+        .iter()
+        .any(|team| team.id != id && team.name.trim().to_lowercase() == normalized)
+        .then_some("Choose a unique team name.")
+}
+
+pub fn team_save_issue(config: &Delegation, draft: &Draft) -> Option<(usize, &'static str)> {
+    let team = &draft.team;
+    if let Some(reason) = team_name_error(config, &team.id, &team.name) {
+        return Some((0, reason));
+    }
+    if !team.coordinator.is_configured() {
+        return Some((1, "Choose a coordinator before saving the team."));
+    }
+    if team.subagents.is_empty() {
+        return Some((
+            ROSTER_ROW,
+            "Add at least one subagent before saving the team.",
+        ));
+    }
+    team.subagents
+        .iter()
+        .any(|member| !member.target.is_configured())
+        .then_some((ROSTER_ROW, "Choose a model for each subagent."))
+}
+
+pub fn stage_save(config: &mut Delegation, draft: &Draft) -> Result<Team> {
+    if let Some((_, reason)) = team_save_issue(config, draft) {
+        return Err(eyre!(reason));
+    }
     let mut team = draft.team.clone();
     team.name = team.name.trim().to_owned();
-    ensure!(
-        !team.name.is_empty() && !team.name.contains(['\r', '\n', '\t']),
-        "Enter a team name on one line."
-    );
-    ensure!(
-        !team.subagents.is_empty(),
-        "Add at least one subagent before saving the team."
-    );
     if let Some(original) = &draft.original {
         let existing = config
             .teams
@@ -33,14 +65,14 @@ pub fn stage_save(config: &mut Delegation, draft: &Draft) -> Result<()> {
             &*existing == original,
             "This team changed. Reopen the team to edit the latest version."
         );
-        *existing = team;
-        return Ok(());
+        *existing = team.clone();
+        return Ok(team);
     }
     if config.teams.is_empty() {
         config.default_team = Some(team.id.clone());
     }
-    config.teams.push(team);
-    Ok(())
+    config.teams.push(team.clone());
+    Ok(team)
 }
 
 pub fn stage_move(config: &mut Delegation, id: &str, down: bool) -> Result<usize> {

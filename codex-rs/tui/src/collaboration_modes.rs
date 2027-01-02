@@ -46,23 +46,21 @@ pub(crate) fn mask_for_kind(
         })
 }
 
-/// [ag] Each chat contributes one Delegation choice to the cycle.
+/// [ag] Cycle through the modes offered by the server and configured for this chat.
 pub(crate) fn next_mask(
     model_catalog: &ModelCatalog,
-    current: Option<ModeKind>,
-    preferred: ModeKind,
+    current: ModeKind,
+    delegation: Option<ModeKind>,
 ) -> Option<CollaborationModeMask> {
-    if current == Some(ModeKind::Default) {
-        return plan_mask(model_catalog);
-    }
-    let mut cycle = vec![ModeKind::Default, ModeKind::Plan, preferred];
-    cycle.retain(|kind| mask_for_kind(model_catalog, *kind).is_some());
-    let index = cycle.iter().position(|kind| {
-        Some(*kind) == current
-            || (kind.is_delegation() && current.is_some_and(ModeKind::is_delegation))
-    });
-    let next = index.map_or(0, |index| (index + 1) % cycle.len());
-    mask_for_kind(model_catalog, *cycle.get(next)?)
+    let candidates = match current {
+        ModeKind::Default => [Some(ModeKind::Plan), delegation],
+        ModeKind::Plan => [delegation, Some(ModeKind::Default)],
+        _ => [Some(ModeKind::Default), Some(ModeKind::Plan)],
+    };
+    candidates
+        .into_iter()
+        .flatten()
+        .find_map(|kind| mask_for_kind(model_catalog, kind))
 }
 
 pub(crate) fn default_mode_mask(model_catalog: &ModelCatalog) -> Option<CollaborationModeMask> {

@@ -5,6 +5,7 @@ use crossterm::event::MouseEventKind;
 
 pub(super) struct ForkPicker {
     pub(super) fork_style: bool,
+    pub(super) secondary_focused: Cell<bool>,
     pub(super) row_hit_areas: RefCell<Vec<(Rect, usize)>>,
 }
 
@@ -28,8 +29,8 @@ impl ListSelectionView {
             .borrow()
             .iter()
             .find(|(area, _)| area.contains((mouse.column, mouse.row).into()))
-            .map(|(_, index)| *index);
-        let Some(index) = index else {
+            .copied();
+        let Some((area, index)) = index else {
             return;
         };
         match mouse.kind {
@@ -38,6 +39,9 @@ impl ListSelectionView {
                     return;
                 };
                 if self.enabled_actual_idx(actual_index).is_none() {
+                    return;
+                }
+                if self.click_action_pair(actual_index, area, mouse) {
                     return;
                 }
                 if self.state.selected_idx.replace(index) != Some(index) {

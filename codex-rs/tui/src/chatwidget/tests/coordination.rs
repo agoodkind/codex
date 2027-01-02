@@ -1,23 +1,18 @@
 use super::*;
+use codex_config::config_toml::delegation::Pair;
+use codex_config::config_toml::delegation::Target;
 use codex_protocol::delegation::CoordinationLevel;
+use codex_settings::subagent::Action;
+use codex_settings::subagent::panel::Tools;
 
 #[path = "team_model_picker.rs"]
 mod team_model_picker; // [ag] Team edits must leave the active chat unchanged.
 
 #[tokio::test]
 async fn ag_coordination_remembers_the_choice_for_only_this_chat() {
-    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
-    let id = ThreadId::new();
-    chat.thread_id = Some(id);
-    chat.open_access_checkboxes(false, CoordinationLevel::Review.suggested());
-    chat.handle_key_event(KeyCode::Enter.into());
-    let mask = std::iter::from_fn(|| events.try_recv().ok())
-        .find_map(|event| match event {
-            AppEvent::SelectCoordination { thread_id, mask } if thread_id == id => Some(mask),
-            _ => None,
-        })
-        .expect("picker selection");
-    chat.remember_coordination(mask.mode.unwrap());
+    let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.remember_coordination(CoordinationLevel::Review.suggested().mode());
     chat.restore_coordination();
     assert_eq!(
         chat.coordination_choice(),
@@ -40,7 +35,7 @@ async fn ag_coordination_remembers_the_choice_for_only_this_chat() {
 }
 
 #[tokio::test]
-async fn ag_delegation_model_command_opens_teams_without_changing_access() {
+async fn ag_delegation_model_command_opens_panel_without_changing_access() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
     chat.thread_id = Some(ThreadId::new());
     let mode = ModeKind::DelegationWeb;
@@ -49,8 +44,8 @@ async fn ag_delegation_model_command_opens_teams_without_changing_access() {
     chat.dispatch_command(SlashCommand::Model);
     assert!(
         std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
-        event, AppEvent::ForkSetting(codex_settings::Event::Delegation(action))
-        if matches!(*action,codex_settings::subagent::Action::List(Some(ModeKind::DelegationWeb)))
+            event, AppEvent::ForkSetting(codex_settings::Event::Delegation(action))
+            if matches!(*action, Action::Panel)
         ))
     );
     assert_eq!(chat.active_mode_kind(), mode);
@@ -58,46 +53,61 @@ async fn ag_delegation_model_command_opens_teams_without_changing_access() {
 
 #[tokio::test]
 async fn ag_shift_tab_skips_delegation_without_a_team_and_preserves_the_draft() {
-    use codex_settings::subagent::{self, TeamList};
-    let (mut chat, _, _ops) = make_chatwidget_manual(None).await;
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
     chat.thread_id = Some(ThreadId::new());
     chat.insert_str("Keep this draft");
     chat.handle_key_event(KeyCode::BackTab.into());
     assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
-    let list = |destination| {
-        subagent::list(
-            &Default::default(),
-            None,
-            destination,
-            &Default::default(),
-            0,
-        )
-    };
-    let mut picker = list(TeamList::Chat(chat.coordination_choice()));
-    chat.prepare_delegation_entry(&mut picker);
-    chat.show_team_list(picker);
-    for width in [52, 106] {
-        let popup = render_bottom_popup(&chat, width);
-        let footer = popup.lines().rfind(|line| !line.trim().is_empty()).unwrap();
-        assert!(footer.contains("shift+tab to Default"), "{popup}");
-    }
     chat.handle_key_event(KeyCode::BackTab.into());
     assert!(chat.no_modal_or_popup_active());
     assert_eq!(chat.active_mode_kind(), ModeKind::Default);
     assert_eq!(chat.composer_draft_snapshot().text, "Keep this draft");
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::ForkSetting(codex_settings::Event::Delegation(_))
+        ))
+    );
+}
 
+#[tokio::test]
+async fn ag_shift_tab_cycles_through_delegation_when_a_team_is_available() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.local_settings.delegation.pairs.push(Pair {
+        coordinator: Target {
+            provider: "openai".into(),
+            model: "gpt-5.2".into(),
+        },
+        subagent: Target {
+            provider: "openai".into(),
+            model: "gpt-5.3-codex".into(),
+        },
+    });
+    let delegation = chat.coordination_choice();
     chat.handle_key_event(KeyCode::BackTab.into());
     assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
-    chat.show_team_list(list(TeamList::Settings));
-    assert!(!render_bottom_popup(&chat, 52).contains("shift+tab"));
-    chat.handle_key_event(KeyCode::BackTab.into());
-    assert!(!chat.no_modal_or_popup_active());
-    assert_eq!(chat.active_mode_kind(), ModeKind::Plan);
+
+    for mode in [delegation, ModeKind::Default] {
+        chat.handle_key_event(KeyCode::BackTab.into());
+        let requested =
+            std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+                AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => match *action {
+                    Action::Switch(mode) => Some(mode),
+                    _ => None,
+                },
+                _ => None,
+            });
+        assert_eq!(requested, Some(mode));
+        assert!(chat.no_modal_or_popup_active());
+        let accepted = collaboration_modes::mask_for_kind(&chat.model_catalog, mode).unwrap();
+        chat.set_collaboration_mask(accepted);
+    }
+    assert_eq!(chat.active_mode_kind(), ModeKind::Default);
 }
 
 #[tokio::test]
 async fn ag_resumed_chat_keeps_the_draft_until_a_missing_team_is_replaced() {
-    use codex_settings::subagent::Action;
     let (mut chat, mut events, mut ops) = make_chatwidget_manual(None).await;
     let mut session = super::app_server::configured_thread_session(ThreadId::new());
     let mut mode = chat.current_collaboration_mode().clone();
@@ -140,36 +150,34 @@ async fn ag_delegation_access_preserves_the_coordinator() {
 }
 
 #[tokio::test]
-async fn ag_delegation_checkboxes_select_files_and_web_independently() {
-    for bits in 0..8 {
-        let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
-        chat.thread_id = Some(ThreadId::new());
-        chat.open_access_checkboxes(false, CoordinationLevel::Delegate.suggested());
-        for flag in [1, 2, 4] {
-            if bits & flag != 0 {
-                chat.handle_key_event(KeyCode::Char(' ').into());
-            }
-            if flag != 4 {
-                chat.handle_key_event(KeyCode::Down.into());
-            }
-        }
+async fn ag_delegation_checkboxes_toggle_each_tool_independently() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.show_access(Tools::Chat, CoordinationLevel::Delegate.suggested(), None);
+    for _ in 0..2 {
         chat.handle_key_event(KeyCode::Enter.into());
-        let mode = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
-            AppEvent::SelectCoordination { mask, .. } => mask.mode,
-            _ => None,
-        });
-        let access = mode.unwrap().coordination().unwrap();
-        assert_eq!(
-            (access.inspect, access.web, access.commands),
-            (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
-        );
     }
+    for _ in 0..2 {
+        chat.handle_key_event(KeyCode::Down.into());
+        chat.handle_key_event(KeyCode::Enter.into());
+    }
+    assert!(!chat.no_modal_or_popup_active());
+    let changes = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => match *action {
+                Action::ToolsToggle(index, enabled) => Some((index, enabled)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(changes, [(0, true), (0, false), (1, true), (2, true)]);
 }
 
 #[tokio::test]
 async fn ag_delegation_permissions_remain_readable_in_a_narrow_picker() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(None).await;
-    chat.open_access_checkboxes(false, CoordinationLevel::Delegate.suggested());
+    chat.show_access(Tools::Chat, CoordinationLevel::Delegate.suggested(), None);
     let popup = render_bottom_popup(&chat, 64);
     let rendered = popup.split_whitespace().collect::<Vec<_>>().join(" ");
 
@@ -179,7 +187,7 @@ async fn ag_delegation_permissions_remain_readable_in_a_narrow_picker() {
         "Search the Web Look up information online.",
         "Run Commands and Edit Files Execute commands and modify files.",
         "Workspace restrictions and approval settings still apply.",
-        "Changes apply to subsequent tool calls, including during the current turn.",
+        "These choices apply when this chat enters Delegation.",
     ] {
         assert_eq!(rendered.matches(phrase).count(), 1, "{popup}");
     }
@@ -201,8 +209,7 @@ async fn ag_preferred_startup_mode_only_affects_fresh_chats() {
 }
 
 #[tokio::test]
-async fn ag_plan_back_returns_to_levels_without_applying_permissions() {
-    use codex_settings::subagent::Action;
+async fn ag_plan_tool_changes_wait_for_implementation() {
     for back in [KeyCode::Esc, KeyCode::Enter] {
         let (mut chat, mut events, mut ops) = make_chatwidget_manual(None).await;
         let id = ThreadId::new();
@@ -213,7 +220,7 @@ async fn ag_plan_back_returns_to_levels_without_applying_permissions() {
         let access = std::iter::from_fn(|| events.try_recv().ok())
             .find_map(|e| {
                 if let AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) = e
-                    && let Action::PlanAccess(thread, None, access) = *action
+                    && let Action::PlanMenu(thread, None, Some(access)) = *action
                     && thread == id
                 {
                     Some(access)
@@ -221,16 +228,16 @@ async fn ag_plan_back_returns_to_levels_without_applying_permissions() {
                     None
                 }
             })
-            .expect("Choosing a level opens its tool permissions");
+            .expect("Choosing a level updates the plan menu");
         assert_eq!(access, CoordinationLevel::Review.suggested());
-        chat.open_plan_access_checkboxes(id, None, access);
-        chat.handle_key_event(KeyCode::Char(' ').into());
+        chat.show_access(Tools::Plan(id, None), access, None);
+        chat.handle_key_event(KeyCode::Enter.into());
         let permissions = render_bottom_popup(&chat, 106);
         assert!(permissions.contains("Verify and Review"), "{permissions}");
         assert!(permissions.contains("Back"), "{permissions}");
         let rendered = permissions.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            rendered.contains("Select Implement Plan to apply these permissions and start work."),
+            rendered.contains("These choices apply when implementation starts."),
             "{permissions}"
         );
         assert!(
@@ -241,19 +248,16 @@ async fn ag_plan_back_returns_to_levels_without_applying_permissions() {
             chat.handle_key_event(KeyCode::End.into());
         }
         chat.handle_key_event(back.into());
-        let levels = render_bottom_popup(&chat, 64);
-        assert!(levels.contains("Choose a Coordination Level"), "{levels}");
-        chat.handle_key_event(KeyCode::Esc.into());
         let actions = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|e| match e {
                 AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => Some(*action),
-                AppEvent::SelectCoordination { .. } => panic!("Back applied tool permissions"),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert!(
-            matches!(actions.as_slice(), [Action::ReturnToPlan(thread, None, None)] if *thread == id)
-        );
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::ToolsToggle(0, false), Action::ToolsBack]
+        ));
         assert_no_submit_op(&mut ops);
     }
 }
