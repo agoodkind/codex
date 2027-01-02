@@ -73,7 +73,9 @@ impl ChatWidget {
                 if matches!(self.input_queue.startup_mode, StartupMode::Cycle(_)) {
                     return;
                 }
-                let mode = self.coordination_choice();
+                let Some(mode) = self.delegation_cycle_mode() else {
+                    return;
+                };
                 self.input_queue.startup_mode = StartupMode::Switching;
                 self.request_pair_action(codex_settings::subagent::Action::Switch(mode));
             }
@@ -87,12 +89,8 @@ impl ChatWidget {
         self.input_queue.startup_mode = StartupMode::Unchanged;
         self.refresh_startup_hint();
         let Some(target) = codex_settings::cycle_mode(self.active_mode_kind(), presses, |mode| {
-            collaboration_modes::next_mask(
-                &self.model_catalog,
-                Some(mode),
-                self.coordination_choice(),
-            )
-            .and_then(|mask| mask.mode)
+            collaboration_modes::next_mask(&self.model_catalog, mode, self.delegation_cycle_mode())
+                .and_then(|mask| mask.mode)
         }) else {
             self.reject_startup_mode();
             self.add_error_message(
@@ -109,8 +107,9 @@ impl ChatWidget {
             && !self.is_read_only_view()
             && let Some(mask) = collaboration_modes::mask_for_kind(&self.model_catalog, target)
         {
+            let switches_team = target.is_delegation() != self.active_mode_kind().is_delegation();
             self.set_collaboration_mask_from_user_action(mask);
-            if self.turn_lifecycle.fork.pending_mode.is_some() {
+            if switches_team || self.turn_lifecycle.fork.pending_mode.is_some() {
                 self.input_queue.startup_mode = StartupMode::Switching;
             } else if self.active_mode_kind() != target {
                 self.reject_startup_mode();

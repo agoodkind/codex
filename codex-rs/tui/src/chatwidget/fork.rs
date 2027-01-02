@@ -123,6 +123,9 @@ pub(crate) struct WidgetForkState {
     // Only a live push can trigger a GitHub request.
     pub(crate) live_pushes: HashSet<String>,
     coordination: Option<ModeKind>,
+    pub(crate) delegation_panel: Option<Box<codex_settings::subagent::panel::Panel>>,
+    pub(crate) delegation_tools: Option<Box<codex_settings::subagent::panel::Permissions>>,
+    pub(crate) setup_origin: Option<Box<codex_settings::subagent::TeamList>>,
     missing_team_on_resume: Option<[u8; 16]>,
     pub(crate) team_setup: Option<Box<crate::app::TeamSetup>>,
     pub(crate) delegation_pair: Option<Box<codex_config::config_toml::delegation::Selection>>,

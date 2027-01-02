@@ -9,21 +9,33 @@ use super::provider_models::team::TEAM_REASONING_VIEW_ID;
 use super::provider_models::team::TeamModelSelection;
 use super::session_model_selection::PickerScope;
 use super::*;
+use crate::bottom_pane::SelectionDescriptionLayout;
 use crate::bottom_pane::delegation_columns;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
 use crate::update_versions::ServerVersionNoticeKind;
 use crate::update_versions::server_version_notice_kind;
+
+mod fork; // [ag]
 
 const ULTRA_REASONING_CONCURRENCY_WARNING_THRESHOLD: usize = 8;
 pub(super) const MODEL_OPTIONS_VIEW_ID: &str = "model-options";
 pub(super) const MODEL_LOADING_VIEW_ID: &str = "model-loading";
 pub(super) const MODEL_SELECTION_VIEW_ID: &str = "model-selection";
 pub(super) const ALL_MODELS_SELECTION_VIEW_ID: &str = "all-models-selection";
+pub(super) const DELEGATION_MODEL_ROW_KEY: &str = "\0delegation"; // [ag]
 
 impl ChatWidget {
     /// Open a popup to choose a quick auto model. Selecting "All models"
     /// opens the full picker with every available preset.
     pub(crate) fn open_model_popup(&mut self) {
+        self.open_model_picker(/*from_model_command*/ false);
+    }
+
+    pub(crate) fn open_model_command_popup(&mut self) {
+        self.open_model_picker(/*from_model_command*/ true);
+    }
+
+    fn open_model_picker(&mut self, from_model_command: bool) {
         if self.workspace_pending() {
             self.report_pending_workspace("model");
             return;
@@ -53,7 +65,7 @@ impl ChatWidget {
         };
         let request_id = uuid::Uuid::new_v4();
         self.model_popup_request_id = Some(request_id);
-        self.start_provider_picker(request_id);
+        self.start_provider_picker(request_id, from_model_command);
         if presets.is_empty() || self.can_replace_missing_provider() {
             self.bottom_pane.show_selection_view(SelectionViewParams {
                 view_id: Some(MODEL_LOADING_VIEW_ID),
@@ -320,7 +332,9 @@ impl ChatWidget {
         presets: Vec<ModelPreset>,
         view_id: &'static str,
     ) {
-        if presets.is_empty() {
+        if presets.is_empty()
+            && (view_id != MODEL_SELECTION_VIEW_ID || !self.offers_delegation_in_model_picker())
+        {
             self.bottom_pane.dismiss_view_by_id(view_id);
             self.add_info_message(
                 "No additional models are available right now.".to_string(),
@@ -722,10 +736,6 @@ impl ChatWidget {
             } else {
                 None
             };
-            let selected_note = warning_text
-                .as_ref()
-                .filter(|_| team.is_some() && show_warning)
-                .cloned();
             let (category_tag, description) = match team.and_then(|_| team::effort_example(choice))
             {
                 Some((best_for, example)) => (Some(best_for.into()), Some(example.into())),
@@ -745,7 +755,6 @@ impl ChatWidget {
                 category_tag,
                 description,
                 selected_description,
-                selected_note,
                 is_current: is_current_model && Some(choice) == current_effort.as_ref(),
                 secondary_action: provider
                     .is_none()
@@ -773,6 +782,7 @@ impl ChatWidget {
                     team.reasoning_action(TEAM_REASONING_VIEW_ID, provider.clone(), preset, true)
                 } else {
                     let scoped = self.scope_model_picker_event();
+                    let provider = provider.clone();
                     Box::new(move |tx| {
                         let event = if let Some(provider) = &provider {
                             AppEvent::ProviderReasoning {
@@ -806,35 +816,41 @@ impl ChatWidget {
             });
         }
 
-        let mut header = vec![Line::from(
-            format!("Select Reasoning Level for {model_label}").bold(),
-        )];
-        if team.is_some() {
-            header.push(Line::from(team::EFFORT_GUIDANCE.dim()));
-        }
-        let header = self.model_picker_header(header, team.is_some());
+        let title = format!("Select Reasoning Level for {model_label}");
         let initial_selected_idx =
             reasoning_initial_selection(&items, &choices, default_choice.as_ref(), team.is_some());
         if team.is_some() {
             items.push(SelectionItem::back());
         }
 
-        let params = SelectionViewParams {
+        let mut params = SelectionViewParams {
             view_id: Some(if team.is_some() {
                 TEAM_REASONING_VIEW_ID
             } else {
                 MODEL_OPTIONS_VIEW_ID
             }),
-            header,
             items,
             initial_selected_idx,
             ..SelectionViewParams::picker()
         };
-        let params = if team.is_some() {
-            delegation_columns(params, Some(team::EFFORT_COLUMNS))
+        if team.is_some() {
+            let mut guidance = team::EFFORT_GUIDANCE.to_owned();
+            if warn_for_model
+                && provider.as_deref().is_none_or(|id| id == "openai")
+                && let Some(effort) = warn_effort
+            {
+                let label = Self::reasoning_effort_label(&effort);
+                guidance.push_str(&format!(
+                    " {label} effort can quickly use up Plus plan limits."
+                ));
+            }
+            params.title = Some(title);
+            params.subtitle = Some(guidance);
+            params.description_layout = SelectionDescriptionLayout::Columns;
+            params = delegation_columns(params, Some(team::EFFORT_COLUMNS));
         } else {
-            params
-        };
+            params.header = self.model_picker_header(vec![Line::from(title.bold())], false);
+        }
         self.bottom_pane.show_selection_view(params);
     }
 
@@ -908,17 +924,6 @@ impl ChatWidget {
             });
         }
 
-        let header = self.model_picker_header(
-            vec![
-                Line::from("Advanced Reasoning".bold()),
-                Line::from(if team.is_some() {
-                    "Reserve these levels for demanding tasks. They use more of the account’s allowance."
-                } else {
-                    "⚠ Consumes usage limits faster"
-                }.cyan()),
-            ],
-            team.is_some(),
-        );
         let initial_selected_idx = team.and_then(|_| {
             let default_choice =
                 self.picker_default_effort(provider.as_deref(), &preset, &choices, true);
@@ -927,17 +932,32 @@ impl ChatWidget {
         if team.is_some() {
             items.push(SelectionItem::back());
         }
-        self.bottom_pane.show_selection_view(SelectionViewParams {
+        let mut params = SelectionViewParams {
             view_id: Some(if team.is_some() {
                 TEAM_ADVANCED_VIEW_ID
             } else {
                 MODEL_OPTIONS_VIEW_ID
             }),
-            header,
             items,
             initial_selected_idx,
             ..SelectionViewParams::picker()
-        });
+        };
+        if team.is_some() {
+            params.auto_number_shortcuts = false;
+            params.title = Some("Advanced Reasoning".to_owned());
+            params.subtitle = Some("These levels use more of the account's allowance.".to_owned());
+            params.fork_style = true;
+            params.description_layout = SelectionDescriptionLayout::Columns;
+        } else {
+            params.header = self.model_picker_header(
+                vec![
+                    Line::from("Advanced Reasoning".bold()),
+                    Line::from("⚠ Consumes usage limits faster".cyan()),
+                ],
+                false,
+            );
+        }
+        self.bottom_pane.show_selection_view(params);
     }
 
     fn reasoning_picker_current(

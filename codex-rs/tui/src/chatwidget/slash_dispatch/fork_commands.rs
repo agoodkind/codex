@@ -42,11 +42,10 @@ impl ChatWidget {
     }
 
     pub(super) fn request_model_command(&mut self) {
-        let mode = self.active_mode_kind();
-        if mode.is_delegation() {
-            self.request_pair_action(codex_settings::subagent::Action::List(Some(mode)));
+        if self.active_mode_kind().is_delegation() {
+            self.request_pair_action(codex_settings::subagent::Action::Panel);
         } else {
-            self.open_model_popup();
+            self.open_model_command_popup();
             self.defer_input_until_settings_applied();
         }
     }

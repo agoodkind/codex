@@ -28,6 +28,37 @@ fn ag_legacy_pair_preserves_chat_key_and_effort() {
     );
     assert_eq!(saved.team.subagents[0].capability, Capability::Balanced);
     assert_eq!(saved.team.subagents[0].target.reasoning_effort, None);
+    assert!(saved.team.name.is_empty());
+}
+
+#[test]
+fn ag_teams_accept_omitted_and_blank_names_but_reject_duplicate_names() {
+    let mut config: Delegation = toml::from_str(
+        r#"
+        [[teams]]
+        id = "first"
+        coordinator = { provider = "openai", model = "lead" }
+        subagents = [{ id = "worker", capability = "balanced", target = { provider = "work", model = "worker" } }]
+
+        [[teams]]
+        id = "second"
+        name = "  "
+        coordinator = { provider = "openai", model = "lead" }
+        subagents = [{ id = "worker", capability = "balanced", target = { provider = "work", model = "worker" } }]
+        "#,
+    )
+    .unwrap();
+    assert!(config.teams[0].name.is_empty());
+    config.validate_teams().unwrap();
+    let readback: Delegation = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+    assert_eq!(readback, config);
+
+    config.teams[0].name = "  Code Review".into();
+    config.teams[1].name = "code review ".into();
+    assert_eq!(
+        config.validate_teams(),
+        Err("Choose a unique team name.".into())
+    );
 }
 
 #[test]
@@ -36,6 +67,9 @@ fn ag_team_preferences_survive_reordering_and_explicit_overrides() {
     settings.pairs.push(settings.pairs[0].clone());
     let mut config = settings.normalized();
     config.validate_teams().unwrap();
+    assert!(config.teams.iter().all(|team| team.name.is_empty()));
+    assert_eq!(config.teams[0].key(), settings.pairs[0].key());
+    assert_eq!(config.teams[1].id, format!("{}-2", config.teams[0].id));
     let first = config.teams[0].id.clone();
     let key = config.teams[0].key();
     config

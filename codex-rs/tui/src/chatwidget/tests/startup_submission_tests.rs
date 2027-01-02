@@ -248,11 +248,18 @@ async fn rejected_initial_prompt_is_not_recorded_in_recall_history() {
 
 #[tokio::test]
 async fn ag_startup_shift_tab_applies_to_first_turn_in_restored_mode() {
-    for (saved, presses, expected) in [
-        (ModeKind::Default, 1, ModeKind::Plan),
-        (ModeKind::Plan, 1, ModeKind::Delegation),
-        (ModeKind::Default, 2, ModeKind::Delegation),
-        (ModeKind::Default, 3, ModeKind::Default),
+    use codex_config::config_toml::delegation::Pair;
+    use codex_config::config_toml::delegation::Target;
+    use codex_settings::subagent::Action;
+
+    for (saved, presses, has_team, expected) in [
+        (ModeKind::Default, 1, false, ModeKind::Plan),
+        (ModeKind::Plan, 1, false, ModeKind::Default),
+        (ModeKind::Default, 2, false, ModeKind::Default),
+        (ModeKind::Default, 3, false, ModeKind::Plan),
+        (ModeKind::Plan, 1, true, ModeKind::Delegation),
+        (ModeKind::Default, 2, true, ModeKind::Delegation),
+        (ModeKind::Default, 3, true, ModeKind::Default),
     ] {
         let mut tui = crate::tui::test_support::make_test_tui().unwrap();
         let key = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
@@ -265,7 +272,19 @@ async fn ag_startup_shift_tab_applies_to_first_turn_in_restored_mode() {
                 ]),
         );
         pump.flush_pending_events(&mut tui).await.unwrap();
-        let (mut chat, _events, mut ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+        let (mut chat, mut events, mut ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+        if has_team {
+            chat.local_settings.delegation.pairs.push(Pair {
+                coordinator: Target {
+                    provider: "openai".into(),
+                    model: "gpt-5.2".into(),
+                },
+                subagent: Target {
+                    provider: "openai".into(),
+                    model: "gpt-5.3-codex".into(),
+                },
+            });
+        }
         let mut session = super::app_server::configured_thread_session(ThreadId::new());
         let mut mode = chat.effective_collaboration_mode();
         mode.mode = saved;
@@ -282,11 +301,30 @@ async fn ag_startup_shift_tab_applies_to_first_turn_in_restored_mode() {
             chat.handle_thread_session(session);
         }
         chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
-        if expected.is_delegation() {
+        let expected = if expected.is_delegation() {
             assert_no_submit_op(&mut ops);
             assert_eq!(chat.active_mode_kind(), saved);
-            continue;
-        }
+            assert_eq!(chat.composer_draft_snapshot().text, "review changes");
+            let mode = std::iter::from_fn(|| events.try_recv().ok())
+                .find_map(|event| match event {
+                    AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => {
+                        match *action {
+                            Action::Switch(mode) if mode.is_delegation() => Some(mode),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .expect("startup should request Delegation");
+            let mut accepted = chat.effective_collaboration_mode();
+            accepted.mode = mode;
+            chat.set_effective_collaboration_mode(accepted);
+            chat.finish_startup_mode_switch(true);
+            chat.restore_startup_input_when_ready(&mut draft, &mut confirmed);
+            mode
+        } else {
+            expected
+        };
         assert_matches!(next_submit_op(&mut ops), Op::UserTurn {
             collaboration_mode: Some(CollaborationMode { mode, .. }), items, ..
         } if mode == expected && items == vec![UserInput::Text {

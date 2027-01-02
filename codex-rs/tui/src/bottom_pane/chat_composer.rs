@@ -4881,7 +4881,7 @@ impl ChatComposer {
                     let left_mode_indicator = if status_line_active {
                         None
                     } else {
-                        self.footer.collaboration_mode_indicator
+                        self.footer.collaboration_mode_indicator.as_ref()
                     };
                     let active_footer_hint_override = self.footer.hint_override.as_ref();
                     let left_width = if self.footer.flash_visible() {

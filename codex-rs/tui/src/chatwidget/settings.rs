@@ -843,13 +843,15 @@ impl ChatWidget {
         match self.active_mode_kind() {
             ModeKind::Plan => Some(CollaborationModeIndicator::Plan),
             ModeKind::Default => None,
-            mode => Some(CollaborationModeIndicator::Delegation(mode)),
+            mode => Some(CollaborationModeIndicator::Delegation(
+                self.delegation_team_name(mode).map(str::to_owned),
+            )),
         }
     }
 
     pub(super) fn update_collaboration_mode_indicator(&mut self) {
         let indicator = self.collaboration_mode_indicator();
-        let goal_indicator = if self.shows_goal_status(indicator) {
+        let goal_indicator = if self.shows_goal_status(indicator.as_ref()) {
             self.goal_status_indicator(Instant::now())
         } else {
             None
@@ -860,7 +862,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn refresh_goal_status_indicator_for_time_tick(&mut self) {
-        if !self.shows_goal_status(self.collaboration_mode_indicator()) {
+        if !self.shows_goal_status(self.collaboration_mode_indicator().as_ref()) {
             return;
         }
         let goal_indicator = self.goal_status_indicator(Instant::now());
@@ -924,18 +926,15 @@ impl ChatWidget {
             return;
         }
 
-        let pending = self
+        let current = self
             .turn_lifecycle
             .fork
             .pending_mode
-            .and_then(|mode| collaboration_modes::mask_for_kind(&self.model_catalog, mode));
+            .unwrap_or_else(|| self.active_mode_kind());
         if let Some(next_mask) = collaboration_modes::next_mask(
             self.model_catalog.as_ref(),
-            pending
-                .as_ref()
-                .or(self.active_collaboration_mask.as_ref())
-                .and_then(|mask| mask.mode),
-            self.coordination_choice(),
+            current,
+            self.delegation_cycle_mode(),
         ) {
             self.set_collaboration_mask_from_user_action(next_mask);
         }

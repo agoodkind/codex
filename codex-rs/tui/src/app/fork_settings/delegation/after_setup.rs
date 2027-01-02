@@ -19,7 +19,6 @@ impl App {
         let team = match &action {
             Action::SetupLevels(team, _)
             | Action::SetupAccess(team, _, _)
-            | Action::SaveSetupAccess(team, _, _)
             | Action::SetupDone(team) => team,
             _ => unreachable!("team setup action"),
         };
@@ -37,11 +36,6 @@ impl App {
                 return Ok(());
             }
             Action::SetupAccess(team, recommended, access) => {
-                self.chat_widget
-                    .open_setup_access_checkboxes(team, recommended, access);
-                return Ok(());
-            }
-            Action::SaveSetupAccess(team, recommended, access) => {
                 if let Err(error) = self.save_delegation_access(server, access).await {
                     if self
                         .local_settings
@@ -54,8 +48,9 @@ impl App {
                     }
                     return Err(error);
                 }
-                self.chat_widget.refresh_delegation_access();
-                team
+                self.chat_widget
+                    .open_setup_access_checkboxes(team, recommended, access);
+                return Ok(());
             }
             Action::SetupDone(team) => team,
             _ => unreachable!("team setup action"),
@@ -113,7 +108,7 @@ fn setup_done_menu(
         )
         .map(|(role, target)| (role.into(), ui::target_label(target, labels), String::new()))
         .collect();
-    let title = format!("Saved {}", team.name);
+    let title = format!("Saved {}", ui::team_title(&team, labels));
     let subtitle = if is_default {
         "Codex uses this team as the global default when entering Delegation unless the provider has an override."
     } else {

@@ -6095,6 +6095,7 @@
           "type": "string"
         },
         "name": {
+          "default": "",
           "type": "string"
         },
         "subagents": {
@@ -6107,7 +6108,6 @@
       "required": [
         "coordinator",
         "id",
-        "name",
         "subagents"
       ],
       "type": "object"

@@ -2064,21 +2064,6 @@ impl App {
             AppEvent::OpenReviewCustomPrompt => {
                 self.chat_widget.show_review_custom_prompt();
             }
-            AppEvent::ClearCoordination { thread_id, mask } => {
-                if codex_settings::coordination_is_current(thread_id, self.chat_widget.thread_id()) {
-                    self.chat_widget
-                        .remember_coordination(codex_protocol::config_types::ModeKind::Default);
-                    self.chat_widget.set_collaboration_mask_from_user_action(mask);
-                }
-            }
-            AppEvent::SelectCoordination { thread_id, mask } => {
-                if codex_settings::coordination_is_current(thread_id, self.chat_widget.thread_id()) {
-                    if let Some(mode) = mask.mode {
-                        self.chat_widget.remember_coordination(mode);
-                    }
-                    self.chat_widget.set_collaboration_mask_from_user_action(mask);
-                }
-            }
             AppEvent::SubmitUserMessageWithMode {
                 text,
                 collaboration_mode,

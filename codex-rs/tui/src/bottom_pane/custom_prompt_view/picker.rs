@@ -109,7 +109,7 @@ impl CustomPromptView {
             let label = if button.focused {
                 "[ Back ]".bold().reversed()
             } else {
-                "[ Back ]".bold()
+                ratatui::text::Span::styled("[ Back ]", crate::style::secondary_text_style())
             };
             let width = (label.width() as u16).min(footer.width);
             let area = Rect {

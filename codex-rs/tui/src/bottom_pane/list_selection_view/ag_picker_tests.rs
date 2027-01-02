@@ -15,6 +15,36 @@ use ratatui::style::Color;
 use ratatui::style::Modifier;
 use tokio::sync::mpsc::unbounded_channel;
 
+#[test]
+fn ag_picker_section_heading_is_outside_the_selectable_row() {
+    let rows = [GenericDisplayRow {
+        wrapped_name: vec![Line::from("This Chat").into(), Line::from("Team").into()],
+        leading_lines: 1,
+        ..Default::default()
+    }];
+    let state = ScrollState {
+        selected_idx: Some(0),
+        ..Default::default()
+    };
+    let area = Rect::new(0, 0, 20, 2);
+    let mut buffer = Buffer::empty(area);
+    let mut hit_areas = Vec::new();
+    render_rows_inner(
+        area,
+        &mut buffer,
+        &rows,
+        &state,
+        1,
+        "No matches",
+        ColumnWidthConfig::default(),
+        Some(&mut hit_areas),
+    );
+
+    assert_eq!(buffer[(0, 0)].symbol(), "T");
+    assert_eq!(buffer[(0, 1)].symbol(), "T");
+    assert_eq!(hit_areas, [(Rect::new(0, 1, 20, 1), 0)]);
+}
+
 fn render_picker(view: &ListSelectionView, width: u16, height: u16) -> Buffer {
     let area = Rect::new(/*x*/ 3, /*y*/ 5, width, height);
     let mut buffer = Buffer::empty(area);
@@ -71,6 +101,75 @@ fn click(view: &mut ListSelectionView, buffer: &Buffer, target: &str) {
         panic!("A stationary click on the painted result must activate the picker");
     };
     view.handle_rendered_mouse(mouse);
+}
+
+#[test]
+fn ag_delegation_actions_share_a_row_and_select_independently() {
+    use codex_settings::subagent as ui;
+
+    for (width, key, cancel) in [
+        (90, Some(KeyCode::Right), true),
+        (90, Some(KeyCode::Left), false),
+        (90, None, true),
+        (90, None, false),
+        (29, None, true),
+    ] {
+        let (sender, mut events) = unbounded_channel();
+        let menu = ui::menu(
+            "delegation-panel",
+            "Delegation",
+            vec![
+                ui::item("Team", ui::Action::PanelTeam),
+                ui::item("Enter Delegation Mode", ui::Action::PanelActivate),
+            ],
+            0,
+            ui::Action::PanelCancel,
+        );
+        let mut view = ListSelectionView::new(
+            crate::config_panel::fork::delegation_view(menu),
+            AppEventSender::new(sender),
+            crate::keymap::RuntimeKeymap::default_list(),
+        );
+        let buffer = render_picker(&view, width, view.desired_height(width));
+        assert!(find_position(&buffer, "1. Team").is_none());
+        let primary = position_of(&buffer, "Enter Delegation Mode");
+        let secondary = position_of(&buffer, "Exit");
+        assert_eq!(primary.y, position_of(&buffer, "Team").y + 2);
+        if width == 90 {
+            assert_eq!(primary.y, secondary.y);
+            assert!(primary.x < secondary.x);
+        } else {
+            assert!(secondary.y > primary.y);
+        }
+        assert!(buffer[primary].modifier.contains(Modifier::BOLD));
+        assert!(!buffer[secondary].modifier.contains(Modifier::BOLD));
+        if let Some(key) = key {
+            view.handle_key_event(KeyCode::Down.into());
+            view.handle_key_event(KeyCode::Right.into());
+            view.handle_key_event(key.into());
+            view.handle_key_event(KeyCode::Enter.into());
+        } else {
+            click(
+                &mut view,
+                &buffer,
+                if cancel {
+                    "Exit"
+                } else {
+                    "Enter Delegation Mode"
+                },
+            );
+        }
+        let Ok(AppEvent::ForkSetting(codex_settings::Event::Delegation(action))) =
+            events.try_recv()
+        else {
+            panic!("expected an action");
+        };
+        assert!(matches!(
+            (*action, cancel),
+            (ui::Action::PanelCancel, true) | (ui::Action::PanelActivate, false)
+        ));
+        assert!(events.try_recv().is_err());
+    }
 }
 
 #[test]
@@ -400,6 +499,8 @@ fn ag_delegation_picker_preserves_roles_in_light_dark_and_ansi_palettes() {
                                 name: "Coding Team".into(),
                                 is_current: true,
                                 delegation_group: Some(Box::new(delegation::Group {
+                                    starts_group: true,
+                                    secondary_action: None,
                                     section: Some("Saved Teams".into()),
                                     details: vec![(
                                         "Coordinator".into(),

@@ -147,6 +147,7 @@ pub fn prompt(
         .teams
         .into_iter()
         .map(|team| team.name)
+        .filter(|name| !name.trim().is_empty())
         .collect::<Vec<_>>();
     let input = json!({
         "request": request,
@@ -182,7 +183,7 @@ pub fn schema() -> Value {
     object(json!({
         "name": {"type": "string"},
         "level": {"type": "string", "enum": CoordinationLevel::ALL},
-        "explanation": {"type": "string", "description": "Explain the proposed coordination level and team size in one short sentence."},
+        "explanation": {"type": "string", "description": "Explain the proposed delegation level and team size in one short sentence."},
         "coordinator": target,
         "subagents": {"type": "array", "items": subagent},
     }))

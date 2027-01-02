@@ -18,7 +18,7 @@ impl BuiltinCommandFlags {
         use SlashCommand::*;
         let enabled = match cmd {
             ElevateSandbox => self.allow_elevate_sandbox,
-            Plan | Coordination => self.collaboration_modes_enabled,
+            Plan | Delegation => self.collaboration_modes_enabled,
             Apps => self.connectors_enabled,
             Plugins => self.plugins_command_enabled,
             Usage => surface == Surface::Exact || self.token_activity_command_enabled,

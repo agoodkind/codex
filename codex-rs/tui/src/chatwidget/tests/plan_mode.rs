@@ -1434,7 +1434,18 @@ async fn enter_submits_when_plan_stream_is_not_active() {
 
 #[tokio::test]
 async fn ag_shift_tab_cycles_idle_and_running_modes() {
+    use codex_config::config_toml::delegation::Pair;
+    use codex_config::config_toml::delegation::Target;
+
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let target = Target {
+        provider: "openai".into(),
+        model: chat.current_model().to_owned(),
+    };
+    chat.local_settings.delegation.pairs.push(Pair {
+        coordinator: target.clone(),
+        subagent: target,
+    });
     let thread = ThreadId::new();
     chat.thread_id = Some(thread);
 

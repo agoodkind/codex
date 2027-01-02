@@ -7,6 +7,8 @@ use crate::width::display_width;
 type Headings = (&'static str, &'static str, &'static str);
 
 pub(crate) struct Group {
+    pub starts_group: bool,
+    pub secondary_action: Option<&'static str>,
     pub section: Option<String>,
     pub details: Vec<(String, String, String)>,
 }
@@ -29,11 +31,8 @@ pub(crate) fn delegation_columns(
     headings: Option<Headings>,
 ) -> SelectionViewParams {
     params.fork_style = true;
-    let gutter = if params.auto_number_shortcuts && !params.is_searchable {
-        5
-    } else {
-        2
-    };
+    params.auto_number_shortcuts = false;
+    let gutter = 2;
     params.delegation_columns = Some(Box::new(Tables {
         main: Columns::measure(&params.items, headings, gutter),
         search: (!params.search_items.is_empty()).then(|| {
@@ -59,6 +58,12 @@ impl Columns {
         };
         for item in items {
             if let Some(group) = &item.delegation_group {
+                if group.secondary_action.is_some() {
+                    continue;
+                }
+                if let Some(section) = &group.section {
+                    columns.label = columns.label.max(display_width(section));
+                }
                 for (label, value, _) in &group.details {
                     columns.label = columns.label.max(display_width(label) + 2);
                     columns.value = columns.value.max(display_width(value));
@@ -88,23 +93,46 @@ impl Columns {
         let value = self.value.min(available.saturating_sub(label + 2)).max(1);
         let remaining = available.saturating_sub(label + value + 4);
         let help = (width >= 78 && remaining >= 24).then_some(remaining);
-        LayoutWidths { label, value, help }
+        LayoutWidths {
+            label,
+            value,
+            help,
+            row_width: width,
+        }
     }
 
     pub(super) fn render_headings(self, area: Rect, buf: &mut Buffer, styles: ForkPickerStyles) {
-        let Some((name, value, help)) = self.headings else {
+        let Some((name, _, _)) = self.headings else {
             return;
         };
-        let layout = self.layout(usize::from(area.width) + 4);
-        if area.is_empty()
-            || display_width(name) > layout.label
-            || display_width(value) > layout.value
-        {
+        if area.is_empty() || name.is_empty() {
             return;
         }
-        let mut line = Line::from(" ".repeat(self.gutter.saturating_sub(2)));
-        line.push_span(Span::styled(name, styles.heading()));
-        line.push_span(" ".repeat((layout.label + 2).saturating_sub(display_width(name))));
+        self.headings_line(
+            Span::styled(name, styles.heading()),
+            &self.layout(usize::from(area.width) + 4),
+            self.gutter.saturating_sub(2),
+            styles,
+        )
+        .render(area, buf);
+    }
+
+    fn headings_line(
+        self,
+        name: Span<'static>,
+        layout: &LayoutWidths,
+        indent: usize,
+        styles: ForkPickerStyles,
+    ) -> Line<'static> {
+        let name_width = name.width();
+        let mut line = Line::from(vec![Span::raw(" ".repeat(indent)), name]);
+        let Some((_, value, help)) = self.headings else {
+            return line;
+        };
+        if name_width > layout.label || display_width(value) > layout.value {
+            return line;
+        }
+        line.push_span(" ".repeat((layout.label + 2).saturating_sub(name_width)));
         line.push_span(Span::styled(value, styles.heading()));
         if layout
             .help
@@ -113,7 +141,7 @@ impl Columns {
             line.push_span(" ".repeat((layout.value + 2).saturating_sub(display_width(value))));
             line.push_span(Span::styled(help, styles.heading()));
         }
-        Widget::render(line, area, buf);
+        line
     }
 }
 
@@ -121,6 +149,7 @@ struct LayoutWidths {
     label: usize,
     value: usize,
     help: Option<usize>,
+    row_width: usize,
 }
 
 impl LayoutWidths {
@@ -130,6 +159,7 @@ impl LayoutWidths {
         label: Vec<Span<'static>>,
         value: Vec<Span<'static>>,
         help: Span<'static>,
+        keep_help_inline: bool,
     ) -> Vec<HyperlinkLine> {
         let indent = prefix.width();
         let mut lines = vec![prefix];
@@ -151,6 +181,13 @@ impl LayoutWidths {
         append(value.into(), indent + self.label + 2, self.value);
         if let Some(width) = self.help {
             append(help.into(), indent + self.label + self.value + 4, width);
+        } else if keep_help_inline && help.width() > 0 {
+            let indent = indent.min(self.row_width.saturating_sub(1));
+            let width = self.row_width.saturating_sub(indent + 1).max(1);
+            for mut line in word_wrap_lines([Line::from(help)], width) {
+                line.spans.insert(0, Span::raw(" ".repeat(indent)));
+                lines.push(line);
+            }
         }
         lines.into_iter().map(HyperlinkLine::from).collect()
     }
@@ -196,6 +233,8 @@ impl ListSelectionView {
         let layout = columns.map(|columns| columns.layout(usize::from(width)));
         let width = usize::from(width.max(1));
         let background = self.fork_background();
+        let keep_help_inline =
+            matches!(self.description_layout, SelectionDescriptionLayout::Columns);
         for (visible_index, (row, &index)) in
             rows.iter_mut().zip(&self.filtered_indices).enumerate()
         {
@@ -204,6 +243,15 @@ impl ListSelectionView {
                 continue;
             }
             let group = item.delegation_group.as_deref();
+            if item.has_action_pair() {
+                self.paint_action_pair(
+                    row,
+                    item,
+                    self.state.selected_idx == Some(visible_index),
+                    width,
+                );
+                continue;
+            }
             let focus = (self.state.selected_idx == Some(visible_index) && !row.is_disabled)
                 .then_some(row.selection_style)
                 .flatten();
@@ -234,11 +282,18 @@ impl ListSelectionView {
                 continue;
             };
             if let Some(section) = group.and_then(|group| group.section.as_ref()) {
-                let line = Line::from(vec![
-                    " ".repeat(columns.gutter).into(),
-                    Span::styled(section.clone(), styles.heading()),
-                ]);
-                row.wrapped_name.push(line.into());
+                let styles = ForkPickerStyles::new(background, /*focus*/ None);
+                row.wrapped_name.push(
+                    columns
+                        .headings_line(
+                            Span::styled(section.clone(), styles.heading()),
+                            layout,
+                            columns.gutter,
+                            styles,
+                        )
+                        .into(),
+                );
+                row.leading_lines = row.wrapped_name.len();
             }
             if let Some(group) = group.filter(|group| !group.details.is_empty()) {
                 prefix.spans.extend(label_spans(item, label.bold(), styles));
@@ -254,6 +309,7 @@ impl ListSelectionView {
                         vec![Span::styled(label, styles.label)],
                         styles.value_spans(target),
                         Span::styled(help.clone(), styles.secondary),
+                        keep_help_inline,
                     ));
                 }
             } else {
@@ -262,8 +318,10 @@ impl ListSelectionView {
                     label_spans(item, label, styles),
                     styles.value_spans(value),
                     help.clone(),
+                    keep_help_inline,
                 ));
-                if layout.help.is_none() && row.is_disabled && help.width() > 0 {
+                if !keep_help_inline && layout.help.is_none() && row.is_disabled && help.width() > 0
+                {
                     row.wrapped_name.extend(
                         word_wrap_lines([Line::from(help)], width)
                             .into_iter()
@@ -283,7 +341,11 @@ impl ListSelectionView {
             .selected_actual_idx()
             .and_then(|index| self.active_items().get(index))
         {
-            if layout.help.is_none() && !item.is_disabled && item.disabled_reason.is_none() {
+            if layout.help.is_none()
+                && !matches!(self.description_layout, SelectionDescriptionLayout::Columns)
+                && !item.is_disabled
+                && item.disabled_reason.is_none()
+            {
                 if let Some(help) = &item.description {
                     lines.push(Line::styled(help.clone(), styles.secondary));
                 }

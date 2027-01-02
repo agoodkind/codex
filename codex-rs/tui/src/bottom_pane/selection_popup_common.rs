@@ -41,6 +41,9 @@ pub(crate) struct GenericDisplayRow {
     pub name: String,
     /// Rich label already laid out at the picker width, including its gutter and links.
     pub wrapped_name: Vec<crate::terminal_hyperlinks::HyperlinkLine>,
+    /// Count of lines above the selectable content, such as a section heading. [ag]
+    pub leading_lines: usize,
+    pub action_pair: bool, // [ag] Each button paints its own focus.
     /// Optional full-width selection treatment; other rows use the shared text accent.
     pub selection_style: Option<Style>,
     pub name_prefix_spans: Vec<Span<'static>>,
@@ -462,11 +465,20 @@ pub(super) fn render_rows_inner(
             area.width,
             column_width.description_layout,
         );
-        clipped |= wrapped.len() > usize::from(area.bottom().saturating_sub(cur_y));
+        let available = usize::from(area.bottom().saturating_sub(cur_y));
+        let skipped = if available <= row.leading_lines {
+            if rendered_items > 0 {
+                break;
+            }
+            row.leading_lines
+        } else {
+            0
+        };
+        clipped |= wrapped.len().saturating_sub(skipped) > available;
 
         // Render the wrapped lines.
-        let row_y = cur_y;
-        for line in wrapped {
+        let row_y = cur_y + (row.leading_lines - skipped) as u16;
+        for line in wrapped.into_iter().skip(skipped) {
             if cur_y >= area.y + area.height {
                 break;
             }
@@ -507,7 +519,10 @@ pub(crate) fn styled_row_lines(
     description_layout: SelectionDescriptionLayout,
 ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
     let mut lines = wrap_row_lines(row, desc_col, width, description_layout);
-    for line in &mut lines {
+    if row.action_pair {
+        return lines;
+    }
+    for line in lines.iter_mut().skip(row.leading_lines) {
         apply_row_state_style(
             std::slice::from_mut(&mut line.line),
             selected && !row.is_disabled,

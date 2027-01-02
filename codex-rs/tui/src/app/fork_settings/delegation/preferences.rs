@@ -11,16 +11,14 @@ impl App {
         let (labels, error) = self.delegation_labels(server, &config).await;
         let mut view = match action {
             Action::GlobalDefault => ui::choose_preference(&config, None, &labels),
-            Action::ProviderOverrides(index) => {
-                ui::provider_overrides(&config, &labels.providers, index)
-            }
+            Action::ProviderOverrides(index) => ui::provider_overrides(&config, &labels, index),
             Action::ProviderOverride(provider, index) => {
                 ui::choose_preference(&config, Some((&provider, index)), &labels)
             }
             Action::SetGlobalDefault(id) => {
                 config.default_team = Some(id);
                 let result = self.save_team_preferences(server, config).await;
-                self.delegation_root(1);
+                self.return_to_delegation_settings(1)?;
                 return result;
             }
             Action::SetProviderOverride(provider, index, team) => {
@@ -31,7 +29,7 @@ impl App {
                 }
                 self.save_team_preferences(server, config).await?;
                 let config = self.local_settings.delegation.normalized();
-                ui::provider_overrides(&config, &labels.providers, index)
+                ui::provider_overrides(&config, &labels, index)
             }
             _ => unreachable!("agent team preference action"),
         };
@@ -57,9 +55,15 @@ impl App {
             .transpose()?
             .unwrap_or_default();
         if current.normalized() != self.local_settings.delegation.normalized() {
+            let access_changed = current.access != self.local_settings.delegation.access;
             self.local_settings.delegation = current;
             self.reload_fork_preferences(server, Page::Subagent, None)
                 .await?;
+            self.refresh_panel_team()?;
+            if access_changed {
+                self.refresh_panel_access();
+                self.chat_widget.refresh_delegation_access();
+            }
             return Err(eyre!(
                 "Delegation settings changed in another client. Review the latest settings and try again."
             ));
@@ -107,6 +111,7 @@ impl App {
         self.local_settings.delegation = config;
         self.reload_fork_preferences(server, Page::Subagent, None)
             .await?;
+        self.refresh_panel_team()?;
         self.chat_widget.refresh_config_panel(None);
         Ok(())
     }
@@ -129,6 +134,9 @@ impl App {
         }
         self.local_settings.delegation.access = access;
         self.reload_fork_preferences(server, Page::Subagent, None)
-            .await
+            .await?;
+        self.refresh_panel_access();
+        self.chat_widget.refresh_delegation_access();
+        Ok(())
     }
 }

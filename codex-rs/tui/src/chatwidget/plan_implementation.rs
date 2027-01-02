@@ -86,7 +86,7 @@ pub(super) fn selection_view_params(
             // [ag] Let the operator choose the team and coordination level before submission.
             SelectionItem {
                 name: "Implement Plan With Subagents".into(),
-                description: Some("Choose a team and coordination level".into()),
+                description: Some("Choose a team and delegation level".into()),
                 actions: vec![Box::new(|tx| {
                     tx.send(AppEvent::FollowTranscript);
                     tx.send(AppEvent::ForkSetting(codex_settings::subagent::event(

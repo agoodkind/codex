@@ -21,7 +21,7 @@ impl ChatComposer {
             spans.push(vim_mode);
         }
         if let Some(indicators) = status_line_right_indicator_line(
-            self.footer.collaboration_mode_indicator,
+            self.footer.collaboration_mode_indicator.as_ref(),
             self.footer.goal_status_indicator.as_ref(),
             self.footer.ide_context_active,
             show_cycle_hint,

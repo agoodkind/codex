@@ -293,12 +293,12 @@ impl ChatComposer {
         let can_navigate = self.has_focus && self.draft.input_enabled && !self.popup_active();
         let can_type = can_navigate && !self.blocks_direct_input;
         let show_cycle = can_type && !self.is_task_running;
-        if let Some(plan) = self.footer.collaboration_mode_indicator {
+        if let Some(indicator) = self.footer.collaboration_mode_indicator.as_ref() {
             hints.add(
                 Plan,
                 [
-                    mode_indicator_line(Some(plan), show_cycle),
-                    mode_indicator_line(Some(plan), /*show_cycle_hint*/ false),
+                    mode_indicator_line(Some(indicator), show_cycle),
+                    mode_indicator_line(Some(indicator), /*show_cycle_hint*/ false),
                 ]
                 .into_iter()
                 .flatten(),

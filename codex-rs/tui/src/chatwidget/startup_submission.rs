@@ -97,6 +97,7 @@ impl ChatWidget {
         }
         if pending_draft.is_some()
             || !self.is_session_configured()
+            || self.input_queue.startup_mode == StartupMode::Switching
             || self.turn_lifecycle.fork.pending_mode.is_some()
             || self
                 .effective_collaboration_mode()

@@ -3,9 +3,20 @@
 use super::*;
 
 impl ChatWidget {
+    pub(in crate::chatwidget) fn delegation_cycle_mode(&self) -> Option<ModeKind> {
+        let config = &self.local_settings.delegation;
+        (!config.teams.is_empty() || !config.pairs.is_empty()).then(|| self.coordination_choice())
+    }
+
+    pub(in crate::chatwidget) fn delegation_team_name(&self, mode: ModeKind) -> Option<&str> {
+        let selection = self.fork.delegation_pair.as_deref()?;
+        let name = selection.team.name.trim();
+        (mode.pair_key() == Some(selection.team.key()) && !name.is_empty()).then_some(name)
+    }
+
     pub(in crate::chatwidget) fn shows_goal_status(
         &self,
-        mode: Option<CollaborationModeIndicator>,
+        mode: Option<&CollaborationModeIndicator>,
     ) -> bool {
         mode.is_none()
             || (matches!(mode, Some(CollaborationModeIndicator::Delegation(_)))

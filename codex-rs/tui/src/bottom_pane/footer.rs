@@ -73,10 +73,10 @@ pub(crate) struct FooterProps {
     pub(crate) active_agent_label: Option<ratatui::text::Line<'static>>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CollaborationModeIndicator {
     Plan,
-    Delegation(codex_protocol::config_types::ModeKind),
+    Delegation(Option<String>),
     Pending(codex_protocol::config_types::ModeKind),
 }
 
@@ -138,19 +138,15 @@ impl FooterKeyHints {
 }
 
 impl CollaborationModeIndicator {
-    fn label(self, show_cycle_hint: bool) -> String {
-        let suffix = if show_cycle_hint {
-            format!(
-                " ({} to cycle)",
-                key_hint::shift(KeyCode::Tab).display_label()
-            )
-        } else {
-            String::new()
-        };
+    fn label(&self) -> String {
         match self {
-            CollaborationModeIndicator::Plan => format!("Plan mode{suffix}"),
-            CollaborationModeIndicator::Delegation(mode) => {
-                format!("{}{suffix}", mode.display_name())
+            CollaborationModeIndicator::Plan => "Plan mode".into(),
+            CollaborationModeIndicator::Delegation(Some(team_name)) => {
+                format!("Delegation ({team_name})")
+            }
+            CollaborationModeIndicator::Delegation(None) => "Delegation".into(),
+            CollaborationModeIndicator::Pending(mode) if mode.is_delegation() => {
+                "Delegation mode pending".into()
             }
             CollaborationModeIndicator::Pending(mode) => {
                 format!("{} mode pending", mode.display_name())
@@ -158,8 +154,8 @@ impl CollaborationModeIndicator {
         }
     }
 
-    fn styled_line(self, show_cycle_hint: bool) -> Line<'static> {
-        let mut line = Line::from(self.label(/*show_cycle_hint*/ false).magenta());
+    fn styled_line(&self, show_cycle_hint: bool) -> Line<'static> {
+        let mut line = Line::from(self.label().magenta());
         if show_cycle_hint {
             line.push_span(" (".set_style(secondary_text_style()));
             line.extend(key_hint::shift(KeyCode::Tab).spans());
@@ -267,7 +263,7 @@ pub(crate) fn render_footer_from_props(
     area: Rect,
     buf: &mut Buffer,
     props: &FooterProps,
-    collaboration_mode_indicator: Option<CollaborationModeIndicator>,
+    collaboration_mode_indicator: Option<&CollaborationModeIndicator>,
     show_cycle_hint: bool,
     show_shortcuts_hint: bool,
     show_queue_hint: bool,
@@ -312,7 +308,7 @@ struct LeftSideState {
 }
 
 fn left_side_line(
-    collaboration_mode_indicator: Option<CollaborationModeIndicator>,
+    collaboration_mode_indicator: Option<&CollaborationModeIndicator>,
     state: LeftSideState,
     key_hints: FooterKeyHints,
 ) -> Line<'static> {
@@ -374,7 +370,7 @@ pub(crate) enum SummaryLeft {
 pub(crate) fn single_line_footer_layout(
     area: Rect,
     context_width: u16,
-    collaboration_mode_indicator: Option<CollaborationModeIndicator>,
+    collaboration_mode_indicator: Option<&CollaborationModeIndicator>,
     show_cycle_hint: bool,
     show_shortcuts_hint: bool,
     show_queue_hint: bool,
@@ -556,7 +552,7 @@ pub(crate) fn single_line_footer_layout(
 }
 
 pub(crate) fn mode_indicator_line(
-    indicator: Option<CollaborationModeIndicator>,
+    indicator: Option<&CollaborationModeIndicator>,
     show_cycle_hint: bool,
 ) -> Option<Line<'static>> {
     indicator.map(|indicator| indicator.styled_line(show_cycle_hint))
@@ -607,7 +603,7 @@ pub(crate) fn goal_status_indicator_line(
 }
 
 pub(crate) fn status_line_right_indicator_line(
-    collaboration_mode_indicator: Option<CollaborationModeIndicator>,
+    collaboration_mode_indicator: Option<&CollaborationModeIndicator>,
     goal_status_indicator: Option<&GoalStatusIndicator>,
     ide_context_active: bool,
     show_cycle_hint: bool,
@@ -767,7 +763,7 @@ pub(crate) fn render_footer_hint_items(area: Rect, buf: &mut Buffer, items: &[(S
 /// the default text for base states. The caller owns placement and collapse.
 fn footer_from_props_lines(
     props: &FooterProps,
-    collaboration_mode_indicator: Option<CollaborationModeIndicator>,
+    collaboration_mode_indicator: Option<&CollaborationModeIndicator>,
     show_cycle_hint: bool,
     show_shortcuts_hint: bool,
     show_queue_hint: bool,
@@ -890,7 +886,7 @@ impl FooterMode {
 
 pub(crate) fn footer_line_width(
     props: &FooterProps,
-    collaboration_mode_indicator: Option<CollaborationModeIndicator>,
+    collaboration_mode_indicator: Option<&CollaborationModeIndicator>,
     show_cycle_hint: bool,
     show_shortcuts_hint: bool,
     show_queue_hint: bool,
@@ -1054,6 +1050,7 @@ mod tests {
     ) {
         terminal
             .draw(|f| {
+                let collaboration_mode_indicator = collaboration_mode_indicator.as_ref();
                 let area = Rect::new(0, 0, f.area().width, height);
                 let show_cycle_hint = !props.is_task_running;
                 let show_shortcuts_hint = match props.mode {

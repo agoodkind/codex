@@ -4,10 +4,12 @@ use crate::chatwidget::provider_models::PROVIDER_MODELS_VIEW_ID;
 use crate::chatwidget::provider_models::team::TEAM_ADVANCED_VIEW_ID;
 use crate::chatwidget::provider_models::team::TEAM_MODELS_VIEW_ID;
 use crate::chatwidget::provider_models::team::TEAM_REASONING_VIEW_ID;
+use codex_config::config_toml::ModelPickerPreference;
 use codex_config::config_toml::delegation::TeamTarget;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_settings::subagent::TeamRole;
+use uuid::Uuid;
 
 fn provider(id: &str, name: &str, group: Option<&str>) -> PickerProvider {
     PickerProvider {
@@ -15,6 +17,15 @@ fn provider(id: &str, name: &str, group: Option<&str>) -> PickerProvider {
         name: name.to_owned(),
         account: group.map(|group| (group.to_owned(), name.to_owned())),
     }
+}
+
+fn team_picker_request(events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> Uuid {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::FetchTeamModelProviders { request_id } => Some(request_id),
+            _ => None,
+        })
+        .expect("opening a team picker requests provider catalogs")
 }
 
 fn enter(chat: &mut ChatWidget, events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) {
@@ -120,12 +131,7 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         move |target, _| *picked_target.lock().unwrap() = Some(target),
         |_| panic!("accepting a draft never cancels the editor"),
     );
-    let request = std::iter::from_fn(|| events.try_recv().ok())
-        .find_map(|event| match event {
-            AppEvent::FetchTeamModelProviders { request_id } => Some(request_id),
-            _ => None,
-        })
-        .unwrap();
+    let request = team_picker_request(&mut events);
     chat.on_picker_providers(
         request,
         vec![
@@ -153,7 +159,10 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         "Choose an account to view its models.",
     );
     assert!(providers.contains("View available models."), "{providers}");
-    assert!(providers.contains("shared with the agent."), "{providers}");
+    assert!(
+        providers.contains("shared conversation history."),
+        "{providers}"
+    );
     enter(&mut chat, &mut events);
     let accounts = render_bottom_popup(&chat, 120);
     assert!(accounts.contains("Select Account"), "{accounts}");
@@ -169,7 +178,7 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
         "{rendered}"
     );
     assert!(
-        rendered.contains("divide work among subagents"),
+        rendered.contains("divide tasks and review subagent results"),
         "{rendered}"
     );
     assert_row(
@@ -195,9 +204,12 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
     enter(&mut chat, &mut events);
     let effort = render_bottom_popup(&chat, 60);
     assert!(
-        effort.contains("Reasoning effort controls") && effort.contains("Back"),
+        effort.contains("Higher effort gives the model") && effort.contains("Back"),
         "{effort}"
     );
+    let (options, footer) = effort.split_once("Back").unwrap();
+    assert!(options.contains("Diagnose a recurring bug."), "{effort}");
+    assert!(!footer.contains("Diagnose a recurring bug."), "{effort}");
     let effort = render_bottom_popup(&chat, 120);
     assert_row(&effort, "Level", "Best For", "Example");
     assert_row(
@@ -259,6 +271,40 @@ async fn ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort() {
 }
 
 #[tokio::test]
+async fn ag_add_subagent_picker_does_not_prefer_the_chat_model() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut first = get_available_model(&chat, "gpt-5.5");
+    first.model = "first".into();
+    first.display_name = "First Model".into();
+    first.supported_reasoning_efforts.clear();
+    let mut preferred = first.clone();
+    preferred.model = "preferred".into();
+    preferred.display_name = "Preferred Model".into();
+    chat.local_settings.provider_reasoning.model_picker.insert(
+        "work".into(),
+        ModelPickerPreference {
+            model: preferred.model.clone(),
+            reasoning_effort: None,
+        },
+    );
+    let picked = Arc::new(std::sync::Mutex::new(None));
+    let picked_target = picked.clone();
+    chat.open_team_model_picker(
+        TeamRole::Subagent,
+        None,
+        move |target, _| *picked_target.lock().unwrap() = Some(target),
+        |_| panic!("selecting a model should accept the addition"),
+    );
+    let request = team_picker_request(&mut events);
+    chat.on_picker_providers(request, vec![provider("work", "Work", None)]);
+    chat.on_picker_models(request, "work".into(), Ok(vec![first, preferred]));
+    let picker = render_bottom_popup(&chat, 120);
+    assert!(!picker.contains("(current)"), "{picker}");
+    enter(&mut chat, &mut events);
+    assert_eq!(picked.lock().unwrap().as_ref().unwrap().model, "first");
+}
+
+#[tokio::test]
 async fn ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effort_unset() {
     let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -273,12 +319,7 @@ async fn ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effor
             move |target, _| pick.lock().unwrap().push(Some(target)),
             move |_| cancel.lock().unwrap().push(None),
         );
-        let request = std::iter::from_fn(|| events.try_recv().ok())
-            .find_map(|event| match event {
-                AppEvent::FetchTeamModelProviders { request_id } => Some(request_id),
-                _ => None,
-            })
-            .unwrap();
+        let request = team_picker_request(&mut events);
         chat.on_picker_providers(request, vec![provider("work", "Work", None)]);
         chat.on_picker_models(request, "work".into(), Ok(vec![model.clone()]));
         let models = render_bottom_popup(&chat, 60);
@@ -310,5 +351,163 @@ async fn ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effor
                 reasoning_effort: None,
             })
         ]
+    );
+}
+
+#[tokio::test]
+async fn ag_edit_subagent_effort_uses_its_provider_and_updates_only_effort() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut model = get_available_model(&chat, "gpt-5.5");
+    model.supported_reasoning_efforts = [
+        ReasoningEffortConfig::Low,
+        ReasoningEffortConfig::High,
+        ReasoningEffortConfig::Ultra,
+    ]
+    .into_iter()
+    .map(|effort| ReasoningEffortPreset {
+        effort,
+        description: String::new(),
+    })
+    .collect();
+    let mut other_model = model.clone();
+    other_model.supported_reasoning_efforts = vec![ReasoningEffortPreset {
+        effort: ReasoningEffortConfig::Custom("adaptive".into()),
+        description: String::new(),
+    }];
+    let draft = TeamTarget {
+        provider: "work".into(),
+        model: model.model.clone(),
+        reasoning_effort: Some(ReasoningEffortConfig::High),
+    };
+    let picked = Arc::new(std::sync::Mutex::new(None));
+    let picked_target = picked.clone();
+    chat.open_team_effort_picker(
+        "Hydrogen".into(),
+        draft.clone(),
+        move |target, _| *picked_target.lock().unwrap() = Some(target),
+        |_| panic!("selecting an effort should accept the edit"),
+    );
+    let request = team_picker_request(&mut events);
+    chat.on_picker_providers(
+        request,
+        vec![
+            provider("home", "Home", None),
+            provider("work", "Work", None),
+        ],
+    );
+    chat.on_picker_models(request, "home".into(), Ok(vec![other_model.clone()]));
+    assert!(render_bottom_popup(&chat, 120).contains("Codex is loading"));
+    chat.on_picker_models(request, "work".into(), Ok(vec![model]));
+    let picker = render_bottom_popup(&chat, 120);
+    assert!(picker.contains("Hydrogen › Reasoning Effort"), "{picker}");
+    assert!(
+        picker.contains("For complex tasks with several steps."),
+        "{picker}"
+    );
+    assert!(
+        picker.contains("Ultra") && !picker.contains("adaptive"),
+        "{picker}"
+    );
+    assert_eq!(
+        chat.bottom_pane.active_view_id(),
+        Some(TEAM_REASONING_VIEW_ID)
+    );
+    assert_eq!(
+        chat.bottom_pane
+            .selected_index_for_present_view(TEAM_REASONING_VIEW_ID),
+        Some(1),
+    );
+    chat.handle_key_event(KeyCode::Down.into());
+    chat.on_picker_models(request, "home".into(), Ok(vec![other_model]));
+    enter(&mut chat, &mut events);
+    assert_eq!(
+        *picked.lock().unwrap(),
+        Some(TeamTarget {
+            reasoning_effort: Some(ReasoningEffortConfig::Ultra),
+            ..draft
+        }),
+    );
+    assert!(chat.no_modal_or_popup_active());
+}
+
+#[tokio::test]
+async fn ag_edit_subagent_effort_back_and_escape_preserve_unavailable_targets() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut model = get_available_model(&chat, "gpt-5.5");
+    model.supported_reasoning_efforts.clear();
+    let draft = TeamTarget {
+        provider: "work".into(),
+        model: model.model.clone(),
+        reasoning_effort: None,
+    };
+    let cancelled = Arc::new(std::sync::Mutex::new(0));
+    for (key, providers, expected) in [
+        (
+            KeyCode::Esc,
+            Vec::new(),
+            "The subagent's provider is unavailable.",
+        ),
+        (
+            KeyCode::Enter,
+            vec![provider("work", "Work", None)],
+            "This model does not offer reasoning levels.",
+        ),
+    ] {
+        let cancel_count = cancelled.clone();
+        chat.open_team_effort_picker(
+            "Hydrogen".into(),
+            draft.clone(),
+            |_, _| panic!("an unavailable effort picker cannot change a draft"),
+            move |_| *cancel_count.lock().unwrap() += 1,
+        );
+        let request = team_picker_request(&mut events);
+        chat.on_picker_providers(request, providers);
+        chat.on_picker_models(request, "work".into(), Ok(vec![model.clone()]));
+        let picker = render_bottom_popup(&chat, 120);
+        assert!(
+            picker.contains(expected) && picker.contains("Back"),
+            "{picker}"
+        );
+        chat.handle_key_event(key.into());
+        assert!(chat.no_modal_or_popup_active());
+    }
+    assert_eq!(*cancelled.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn ag_edit_subagent_model_preserves_effort_for_the_same_provider_and_model() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut model = get_available_model(&chat, "gpt-5.5");
+    model.default_reasoning_effort = ReasoningEffortConfig::Medium;
+    let draft = TeamTarget {
+        provider: "home".into(),
+        model: model.model.clone(),
+        reasoning_effort: Some(ReasoningEffortConfig::High),
+    };
+    let picked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    for provider_id in ["home", "work"] {
+        let picked_target = picked.clone();
+        chat.open_team_model_only_picker(
+            TeamRole::Subagent,
+            draft.clone(),
+            move |target, _| picked_target.lock().unwrap().push(target),
+            |_| panic!("selecting a model should accept the edit"),
+        );
+        let request = team_picker_request(&mut events);
+        chat.on_picker_providers(request, vec![provider(provider_id, "Account", None)]);
+        chat.on_picker_models(request, provider_id.into(), Ok(vec![model.clone()]));
+        enter(&mut chat, &mut events);
+        assert!(chat.no_modal_or_popup_active());
+    }
+    assert_eq!(
+        *picked.lock().unwrap(),
+        [
+            draft.clone(),
+            TeamTarget {
+                provider: "work".into(),
+                reasoning_effort: Some(ReasoningEffortConfig::Medium),
+                ..draft
+            },
+        ],
     );
 }

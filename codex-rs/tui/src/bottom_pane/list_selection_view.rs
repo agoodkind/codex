@@ -3,11 +3,12 @@
 //! Controls and overflow indicators keep their own rows outside the result viewport.
 //! Letter-labeled children are indented and do not consume numeric shortcuts.
 
+mod action_pair;
 #[cfg(test)]
 mod ag_picker_tests; // [ag]
 pub(super) mod delegation; // [ag] Lay out agent teams and their members.
 mod groups; // [ag] Separate visible groups without adding selectable rows.
-mod pointer; // [ag]
+mod pointer; // [ag] // [ag]
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -199,6 +200,8 @@ pub(crate) struct SelectionItem {
     pub selected_description: Option<String>,
     /// Additional information shown below the list only for the highlighted row.
     pub selected_note: Option<String>,
+    /// Header to show while this row is selected. [ag]
+    pub selected_header: Option<Box<dyn Renderable>>,
     pub is_current: bool,
     pub is_disabled: bool,
     pub actions: Vec<SelectionAction>,
@@ -565,6 +568,7 @@ impl ListSelectionView {
             fork_picker: (params.fork_style || has_back).then(|| pointer::ForkPicker {
                 fork_style: params.fork_style,
                 row_hit_areas: RefCell::default(),
+                secondary_focused: Cell::new(false),
             }),
             picker_surface: params.picker_surface,
             max_visible_rows: params.max_visible_rows.max(/*other*/ 1),
@@ -669,6 +673,13 @@ impl ListSelectionView {
     }
 
     fn active_header(&self, width: u16) -> &dyn Renderable {
+        if let Some(header) = self
+            .selected_actual_idx()
+            .and_then(|index| self.active_items().get(index))
+            .and_then(|item| item.selected_header.as_deref())
+        {
+            return header;
+        }
         self.active_tab_idx
             .and_then(|idx| self.tabs.get(idx))
             .filter(|tab| tab.header.desired_height(width) > 0)
@@ -1058,6 +1069,7 @@ impl ListSelectionView {
     }
 
     fn fire_selection_changed(&self) {
+        self.focus_primary(); // [ag]
         if let Some(cb) = &self.on_selection_changed
             && let Some(actual) = self.selected_actual_idx()
         {
@@ -1066,6 +1078,10 @@ impl ListSelectionView {
     }
 
     fn accept(&mut self, kind: SelectionActionKind, key: KeyBinding) {
+        if self.secondary_focused() {
+            self.on_ctrl_c();
+            return;
+        }
         let selected_actual_idx = self.selected_actual_idx();
         if matches!(kind, SelectionActionKind::Primary)
             && selected_actual_idx
@@ -1464,6 +1480,10 @@ impl BottomPaneView for ListSelectionView {
             if self.allow_cancel && self.keymap.cancel.is_pressed(key_event) {
                 self.on_ctrl_c();
             }
+            return;
+        }
+        if self.navigate_action_pair(key_event) {
+            // [ag]
             return;
         }
         let key = activation_key.unwrap_or_else(|| KeyBinding::from_event(key_event));

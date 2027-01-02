@@ -47,6 +47,7 @@ pub(crate) struct CustomPromptView {
     context_label: Option<String>,
     on_submit: PromptSubmitted,
     submit_label: &'static str,
+    allows_empty_submission: bool,
     preserve_whitespace: bool,
     dismiss_after_child_accept: bool,
     back_button: Option<BackButton>,
@@ -84,6 +85,7 @@ impl CustomPromptView {
             context_label,
             on_submit,
             submit_label: "submit",
+            allows_empty_submission: false,
             preserve_whitespace: false,
             dismiss_after_child_accept: false,
             back_button: None,
@@ -102,6 +104,11 @@ impl CustomPromptView {
 
     pub(crate) fn with_submit_label(mut self, label: &'static str) -> Self {
         self.submit_label = label;
+        self
+    }
+
+    pub(crate) fn allow_empty(mut self) -> Self {
+        self.allows_empty_submission = true;
         self
     }
 
@@ -173,7 +180,7 @@ impl CustomPromptView {
                 }
                 if modifiers == KeyModifiers::NONE {
                     let text = self.textarea.text();
-                    if !text.trim().is_empty() {
+                    if self.allows_empty_submission || !text.trim().is_empty() {
                         let text = if self.preserve_whitespace {
                             text.to_string()
                         } else {
