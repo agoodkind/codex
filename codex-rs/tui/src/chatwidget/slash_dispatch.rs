@@ -650,6 +650,7 @@ impl ChatWidget {
                 self.add_hooks_output();
             }
             SlashCommand::Daemon => self.app_event_tx.send(AppEvent::OpenDaemonMenu),
+            SlashCommand::Restart => self.app_event_tx.send(AppEvent::RestartCli),
             SlashCommand::Rc => self.app_event_tx.send(AppEvent::RemoteControl(
                 crate::app::remote_control::Action::Menu,
             )),
@@ -1505,6 +1506,7 @@ impl ChatWidget {
             | SlashCommand::Ide
             | SlashCommand::Status
             | SlashCommand::Daemon
+            | SlashCommand::Restart
             | SlashCommand::Rc
             | SlashCommand::Pwd
             | SlashCommand::Usage

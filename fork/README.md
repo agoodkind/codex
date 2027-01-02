@@ -775,6 +775,10 @@ In full-screen mode, click a tab in `/status` to switch tabs. Click a field to c
 
 To copy a saved or temporary side chat’s ID, open the **Session** tab and select **Side chat ID**. In a main chat, select **Session**.
 
+## Restart the CLI
+
+Run `/restart` in a main or side chat that uses the local daemon. Codex verifies the installed CLI and reopens the chat without an update countdown. The command accepts the running version or a newer installation. It does not download an update or restart the daemon. The daemon continues any active turn. Remote connections and `--no-daemon` sessions cannot use this command.
+
 ## Updates
 
 Windows x64 and ARM64 builds support automatic CLI and daemon updates, terminal restarts, and live daemon replacement with turn preservation alongside macOS and Linux.
@@ -1123,7 +1127,7 @@ Fork Rust tests:
 | [OSC 7577 resume records](../codex-rs/tui/src/app/terminal_resume_tests.rs) | Reports the saved chat ID and folder from project and home directories and checks executable locations. |
 | [Suggestion defaults](../codex-rs/config/src/tui_config_tests.rs) | `ag_prompt_suggestions_default_to_enabled_and_respect_explicit_settings` |
 | [Launch overrides](../codex-rs/utils/cli/src/config_override/tests/fork.rs) | `ag_prompt_suggestions_accepts_a_launch_override`, `ag_blocking_questions_accept_a_launch_override` |
-| [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts`, `ag_open_terminal_detects_consecutive_replacements_at_the_same_path`, `ag_restart_rejects_a_file_replaced_during_verification` |
+| [Release checks and rollback](../codex-rs/tui/src/fork_update/monitor_tests.rs) | `ag_clients_share_one_minute_even_after_a_failure`, `ag_restart_uses_attempt_time_instead_of_server_version`, `ag_failed_check_does_not_republish_the_previous_build`, `ag_client_discovers_another_installer_without_another_check`, `ag_cli_rollback_preserves_a_newer_selection_and_skips_the_failed_release`, `ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification`, `ag_open_terminal_waits_for_the_config_and_then_restarts`, `ag_open_terminal_detects_consecutive_replacements_at_the_same_path`, `ag_restart_rejects_a_file_replaced_during_verification`, `ag_manual_restart_verifies_equal_and_newer_releases_and_rejects_downgrades` |
 | [Configuration check before an update](../codex-rs/app-server-daemon/src/fork_release/config_check_tests.rs) | `ag_config_check_reports_the_reason_without_quoting_the_file`, `ag_config_check_separates_a_crash_from_a_rejected_config`, `ag_config_rejection_expires_when_the_file_or_release_changes` |
 | [Installation with a rejected configuration](../codex-rs/tui/src/fork_update/tests.rs) | `ag_rejected_config_keeps_the_current_cli_and_stops_repeat_downloads` |
 | [Code Mode stores](../codex-rs/code-mode-host/tests/grpc/store_transfer_tests.rs) | `ag_code_mode_transfers_committed_values_across_two_updates`, `ag_code_mode_transfers_an_empty_store`, `ag_code_mode_transfers_values_from_concurrent_and_repeated_cells` |
@@ -1172,6 +1176,8 @@ Fork Rust tests:
 | [Restart timing](../codex-rs/restart-policy/src/tests.rs) | The tests check the countdown deadline, repeated postponement and when the terminal can accept input or save a snapshot. They also verify draft order and the identity of restored forms. |
 | [Restart after Delegation](../codex-rs/tui/src/chatwidget/cli_restart/delegation_tests.rs) | `ag_restart_restores_effort_after_leaving_delegation` |
 | [Restart failure notice](../codex-rs/tui/src/app/cli_update/failure_tests.rs) | `ag_restart_snapshot_failure_replaces_deferred_daemon_notice` |
+| [Manual CLI restart](../codex-rs/tui/src/app/cli_update/manual_tests.rs) | The tests check repeated restarts, draft preservation, verification failures and connections without a local daemon. |
+| [Restart command](../codex-rs/tui/src/chatwidget/tests/restart_tests.rs) | `ag_restart_requests_only_a_cli_restart_during_a_turn` |
 | [Terminal countdown](../codex-rs/tui/src/app/cli_update.rs) | `ag_background_restart_preserves_focus_and_input_twice`, `ag_restart_waits_for_quiet_and_f6_postpones_without_consuming_escape`, `ag_cli_restart_keeps_drafts_with_their_daemon`, `ag_restart_prepares_a_parked_blank_chat_before_disconnecting`, `ag_restart_reopens_temporary_side_chat_through_its_parent`, `ag_restart_preserves_completed_captions_after_voice_closes` |
 | [Restart eligibility and countdown](../codex-rs/restart-policy/src/tests.rs) | `ag_background_restart_respects_focus_return_and_postponement`, `ag_restart_waits_for_terminal_edits_and_throttles_repeated_saves` |
 | [Reconnect retry](../codex-rs/reconnect-policy/src/tests.rs) | `ag_reconnect_retry_requires_an_offline_retryable_target` |

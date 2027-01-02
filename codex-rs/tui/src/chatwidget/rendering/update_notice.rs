@@ -22,11 +22,13 @@ pub(super) fn current() -> Option<Notice> {
             format!("Codex will restart to install updates in {seconds} {unit} · F6 to postpone")
         }
         RestartNotice::Updating => "Updating Codex…".to_owned(),
+        RestartNotice::Preparing => "Preparing to restart Codex…".to_owned(),
+        RestartNotice::Restarting => "Restarting Codex…".to_owned(),
     };
     Some(Notice {
         message: Paragraph::new(Line::from(format!("◉ {text}")).fg(crate::style::accent_color()))
             .wrap(Wrap { trim: true }),
-        updating: notice == RestartNotice::Updating,
+        updating: matches!(notice, RestartNotice::Updating | RestartNotice::Restarting),
     })
 }
 

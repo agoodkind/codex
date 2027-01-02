@@ -526,7 +526,7 @@ fn supervise(first: Restart) -> Result<()> {
             || {
                 #[cfg(target_os = "macos")]
                 let stamp = fixed::Stamp::read(&next.candidate)?;
-                crate::fork_update::revalidate_for(&next.candidate, &version)?;
+                crate::fork_update::verify_restart(&next.candidate, &version, next.kind)?;
                 let version =
                     codex_app_server_daemon::fork_release::executable_version(&next.candidate)?;
                 #[cfg(target_os = "macos")]
@@ -552,6 +552,11 @@ fn supervise(first: Restart) -> Result<()> {
                     restored.set(true);
                     let failed = (path != next.candidate).then_some(next.candidate.as_path());
                     return Ok((release, launch(&path, &next, failed, &screen)?));
+                }
+                if next.kind == super::RestartKind::Manual && previous == next.candidate {
+                    crate::fork_update::verify_restart(&previous, &version, next.kind)?;
+                    restored.set(true);
+                    return Ok((version.clone(), launch(&previous, &next, None, &screen)?));
                 }
                 Ok((
                     version.clone(),
@@ -594,7 +599,7 @@ fn supervise(first: Restart) -> Result<()> {
                     }
                 };
                 anyhow::bail!(
-                    "Codex could not reopen this chat after an update.\n\n{}\n{}\n\nFix the problem, then run `codex resume {}`.",
+                    "Codex could not reopen this chat after a CLI restart.\n\n{}\n{}\n\nFix the problem, then run `codex resume {}`.",
                     explain(&next.candidate, failures.candidate),
                     explain(&previous, failures.previous),
                     next.thread

@@ -4,6 +4,7 @@ use super::App;
 use super::AppServerTarget;
 use super::TuiEvent;
 use crate::cli_restart::Restart;
+use crate::cli_restart::RestartKind;
 use crate::cli_restart::RestartNotice;
 use crate::cli_restart::Session;
 use crate::cli_restart::SideDraft;
@@ -61,7 +62,16 @@ impl Countdown {
     }
 }
 
+#[cfg(test)]
+mod manual_tests; // [ag]
+
+enum Manual {
+    Checking(tokio::task::JoinHandle<anyhow::Result<PathBuf>>),
+    Checked(anyhow::Result<PathBuf>),
+}
+
 pub(super) struct Updates {
+    manual: Option<Manual>,
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     _monitor: Option<crate::fork_update::Monitor>,
     receiver: mpsc::UnboundedReceiver<PathBuf>,
@@ -117,6 +127,7 @@ impl Updates {
             _monitor: monitor,
             receiver,
             countdown: None,
+            manual: None,
             #[cfg(any(unix, windows))]
             last_save: None,
             temporary: HashMap::new(),
@@ -125,7 +136,55 @@ impl Updates {
         }
     }
 
+    pub(super) fn request(&mut self, app: &mut App) {
+        if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. }) {
+            app.chat_widget.add_error_message(
+                "/restart requires a connection to the local Codex daemon.".into(),
+            );
+            return;
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if crate::cli_restart::enabled() {
+            let home = app.config.codex_home.to_path_buf();
+            let cwd = app.config.cwd.to_path_buf();
+            self.prepare_manual(app, move || {
+                crate::fork_update::manual_candidate(&home, &cwd)
+            });
+            return;
+        }
+        app.chat_widget
+            .add_error_message("This CLI does not support /restart.".into());
+    }
+
+    fn prepare_manual(
+        &mut self,
+        app: &mut App,
+        check: impl FnOnce() -> anyhow::Result<PathBuf> + Send + 'static,
+    ) {
+        if self.manual.is_none() {
+            self.manual = Some(Manual::Checking(tokio::task::spawn_blocking(check)));
+            notice(app, Some(RestartNotice::Preparing));
+        }
+    }
+
+    fn cancel_manual(&mut self, app: &mut App, message: String) {
+        self.manual = None;
+        self.wake = self.countdown.as_ref().map(|_| Instant::now());
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        crate::fork_update::defer_completion(false);
+        notice(app, None);
+        app.chat_widget.add_error_message(message);
+    }
+
     pub(super) async fn tick(&mut self) {
+        if let Some(Manual::Checking(check)) = &mut self.manual {
+            let result = check
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result);
+            self.manual = Some(Manual::Checked(result));
+            return;
+        }
         let wake = self.wake;
         tokio::select! {
             result = async {
@@ -159,6 +218,9 @@ impl Updates {
     }
 
     pub(super) fn input(&mut self, event: &TuiEvent) -> bool {
+        if self.manual.is_some() {
+            return false;
+        }
         let Some(countdown) = self.countdown.as_mut() else {
             return false;
         };
@@ -182,9 +244,43 @@ impl Updates {
         focused: bool,
         reporter: Option<&super::terminal_resume::Reporter>,
     ) -> Option<Restart> {
-        let countdown = self.countdown.as_mut()?;
         let now = Instant::now();
-        let progress = countdown.timer.poll(now.into_std(), focused);
+        let (path, kind, progress) = match &self.manual {
+            Some(Manual::Checking(_)) => return None,
+            Some(Manual::Checked(Err(error))) => {
+                self.cancel_manual(app, format!("Cannot restart Codex: {error:#}"));
+                return None;
+            }
+            Some(Manual::Checked(Ok(path))) => {
+                if !matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. }) {
+                    self.cancel_manual(
+                        app,
+                        "The connection changed. Run /restart in a local chat.".into(),
+                    );
+                    return None;
+                }
+                (
+                    path,
+                    RestartKind::Manual,
+                    codex_restart_policy::Progress {
+                        remaining: 0,
+                        status: Status::Ready,
+                    },
+                )
+            }
+            None => {
+                let countdown = self.countdown.as_mut()?;
+                (
+                    &countdown.path,
+                    RestartKind::Update,
+                    countdown.timer.poll(now.into_std(), focused),
+                )
+            }
+        };
+        let waiting_notice = match kind {
+            RestartKind::Manual => RestartNotice::Preparing,
+            RestartKind::Update => RestartNotice::Waiting,
+        };
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         crate::fork_update::defer_completion(progress.status != Status::Postponed);
         self.wake = Some(now + POLL_INTERVAL);
@@ -215,13 +311,13 @@ impl Updates {
             return None;
         }
         let waiting_for_daemon = app.reconnect.offline || self.reservation.is_some();
-        match progress.notice(focused, waiting_for_daemon) {
+        match progress.notice(focused, waiting_for_daemon || kind == RestartKind::Manual) {
             Notice::Hidden => notice(app, None),
             Notice::Countdown { remaining, wake_at } => {
                 self.wake = Some(Instant::from_std(wake_at));
                 notice(app, Some(RestartNotice::Countdown(remaining)));
             }
-            Notice::Waiting => notice(app, Some(RestartNotice::Waiting)),
+            Notice::Waiting => notice(app, Some(waiting_notice.clone())),
             Notice::Keep => {}
         }
         if waiting_for_daemon {
@@ -269,7 +365,7 @@ impl Updates {
                 });
             }
             if progress.status == Status::Ready && focused {
-                notice(app, Some(RestartNotice::Waiting));
+                notice(app, Some(waiting_notice));
             }
             return None;
         }
@@ -281,7 +377,8 @@ impl Updates {
             }
             match snapshot(
                 app,
-                countdown.path.clone(),
+                path.clone(),
+                kind,
                 inline,
                 focused,
                 reporter,
@@ -290,10 +387,17 @@ impl Updates {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
                     self.wake = Some(now + POLL_INTERVAL);
-                    notice(app, focused.then_some(RestartNotice::Waiting));
+                    notice(app, focused.then_some(waiting_notice));
                 }
                 Err(error) => {
                     tracing::warn!("Cannot save input for CLI restart: {error:#}");
+                    if kind == RestartKind::Manual {
+                        self.cancel_manual(
+                            app,
+                            format!("Cannot save input for CLI restart: {error:#}"),
+                        );
+                        return None;
+                    }
                     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                     crate::fork_update::snapshot_failed(&app.chat_widget.frame_requester());
                     self.countdown = None;
@@ -382,6 +486,7 @@ fn parked_input(app: &App, id: codex_protocol::ThreadId) -> ParkedInput {
 fn snapshot(
     app: &mut App,
     path: PathBuf,
+    kind: RestartKind,
     inline: bool,
     focused: bool,
     reporter: Option<&super::terminal_resume::Reporter>,
@@ -624,7 +729,7 @@ fn snapshot(
         cwd: app.config.cwd.to_path_buf(),
         inline,
     };
-    Ok(Some(Restart::new(path, session)?))
+    Ok(Some(Restart::new(path, session, kind)?))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -1055,6 +1160,7 @@ mod tests {
         let restart = snapshot(
             &mut app,
             "candidate".into(),
+            RestartKind::Update,
             false,
             true,
             None,
@@ -1081,6 +1187,7 @@ mod tests {
             snapshot(
                 &mut app,
                 "candidate".into(),
+                RestartKind::Update,
                 false,
                 true,
                 None,
@@ -1097,8 +1204,17 @@ mod tests {
         let active = codex_protocol::ThreadId::new();
         app.configure_test_thread_quiet(active);
         crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, active);
-        let attempt =
-            |app: &mut App| snapshot(app, "candidate".into(), false, true, None, &HashMap::new());
+        let attempt = |app: &mut App| {
+            snapshot(
+                app,
+                "candidate".into(),
+                RestartKind::Update,
+                false,
+                true,
+                None,
+                &HashMap::new(),
+            )
+        };
         let restart = attempt(&mut app)?.expect("voice must not delay restart");
         let envelope = serde_json::to_value(restart)?;
         let session: Session = serde_json::from_str(envelope["input"].as_str().unwrap())?;
@@ -1134,7 +1250,15 @@ mod tests {
         app.threads.side_threads.insert(side, child);
         app.chat_widget.apply_external_edit("side draft".into());
         let attempt = |app: &mut App, tickets: &HashMap<_, _>| {
-            snapshot(app, "candidate".into(), false, true, None, tickets)
+            snapshot(
+                app,
+                "candidate".into(),
+                RestartKind::Update,
+                false,
+                true,
+                None,
+                tickets,
+            )
         };
         assert!(attempt(&mut app, &HashMap::new())?.is_none());
         let ticket = uuid::Uuid::new_v4();

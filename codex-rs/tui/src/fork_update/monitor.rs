@@ -1,6 +1,7 @@
 //! [ag] Share release checks between clients, then watch the selected package locally.
 
 use super::*;
+use crate::cli_restart::RestartKind;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
@@ -200,6 +201,7 @@ fn verify_selected(
     root: &Path,
     candidate: &Path,
     running_version: &str,
+    kind: RestartKind,
     verify: impl FnOnce(&Path, &str) -> Result<()>,
 ) -> Result<()> {
     ensure!(
@@ -217,10 +219,15 @@ fn verify_selected(
     #[cfg(target_os = "macos")]
     let stamp = fixed::Stamp::from_metadata(&metadata);
     let expected = package_version(root, candidate)?;
-    ensure!(
-        version(&expected)? > version(running_version)?,
-        "The selected CLI is not newer"
-    );
+    let installed = version(&expected)?;
+    let running = version(running_version)?;
+    match kind {
+        RestartKind::Manual => ensure!(
+            installed >= running,
+            "The installed CLI is older than the running CLI"
+        ),
+        RestartKind::Update => ensure!(installed > running, "The selected CLI is not newer"),
+    }
     verify(candidate, &expected)?;
     #[cfg(target_os = "macos")]
     stamp.check(candidate)?;
@@ -283,8 +290,28 @@ pub fn revalidate(candidate: &Path) -> Result<()> {
 
 /// A supervisor may have already launched a newer CLI than its own executable.
 pub fn revalidate_for(candidate: &Path, running_version: &str) -> Result<()> {
+    verify_restart(candidate, running_version, RestartKind::Update)
+}
+
+pub(crate) fn manual_candidate(home: &Path, cwd: &Path) -> Result<PathBuf> {
+    let candidate = selected(&location()?.canonicalize()?)?;
+    verify_restart(
+        &candidate,
+        codex_build_info::runtime_version(),
+        RestartKind::Manual,
+    )?;
+    let version = install::executable_version(&candidate)?;
+    install::check_config(&candidate, &version, home, cwd)?;
+    Ok(candidate)
+}
+
+pub(crate) fn verify_restart(
+    candidate: &Path,
+    running_version: &str,
+    kind: RestartKind,
+) -> Result<()> {
     let root = location()?.canonicalize()?;
-    verify_selected(&root, candidate, running_version, |cli, expected| {
+    verify_selected(&root, candidate, running_version, kind, |cli, expected| {
         verify_package(cli, expected, install::verify)
     })
 }

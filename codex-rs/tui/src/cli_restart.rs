@@ -13,6 +13,15 @@ pub(crate) enum RestartNotice {
     Countdown(u64),
     Waiting,
     Updating,
+    Restarting,
+    Preparing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum RestartKind {
+    #[default]
+    Update,
+    Manual,
 }
 
 impl From<&str> for RestartNotice {
@@ -145,6 +154,8 @@ impl Session {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Restart {
     #[serde(default)]
+    pub(crate) kind: RestartKind,
+    #[serde(default)]
     pub(crate) keep_screen: bool,
     candidate: PathBuf,
     thread: ThreadId,
@@ -163,9 +174,14 @@ impl std::fmt::Debug for Restart {
 }
 
 impl Restart {
-    pub(crate) fn new(candidate: PathBuf, session: Session) -> anyhow::Result<Self> {
+    pub(crate) fn new(
+        candidate: PathBuf,
+        session: Session,
+        kind: RestartKind,
+    ) -> anyhow::Result<Self> {
         let input = serde_json::to_string(&session)?;
         let restart = Self {
+            kind,
             keep_screen: session.keep_screen,
             candidate,
             // Reopen a side chat through its parent, preserving their navigation relationship.

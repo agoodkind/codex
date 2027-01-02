@@ -49,6 +49,7 @@ async fn ag_cli_restart_paints_both_editors_before_the_first_focus_change() -> c
     let restart = snapshot(
         &mut app,
         "candidate".into(),
+        RestartKind::Update,
         false,
         true,
         None,

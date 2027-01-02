@@ -57,6 +57,15 @@ fn ag_restart_uses_attempt_time_instead_of_server_version() -> Result<()> {
     Ok(())
 }
 
+fn verify_update(
+    root: &Path,
+    candidate: &Path,
+    running: &str,
+    verify: impl FnOnce(&Path, &str) -> Result<()>,
+) -> Result<()> {
+    verify_selected(root, candidate, running, RestartKind::Update, verify)
+}
+
 fn package(root: &Path, version: &str) -> Result<PathBuf> {
     let package = root.join("package-abc123").join(format!("v{version}"));
     for name in install::REQUIRED
@@ -124,7 +133,7 @@ fn ag_restart_rejects_a_file_replaced_during_verification() -> Result<()> {
     let root = home.path().canonicalize()?;
     let candidate = package(&root, "0.177.3+ag.10")?;
     select(&root, &candidate)?;
-    let result = verify_selected(&root, &candidate, "0.177.3+ag.9", |path, _| {
+    let result = verify_update(&root, &candidate, "0.177.3+ag.9", |path, _| {
         let staged = root.join("next");
         fs::write(&staged, "replacement")?;
         fs::rename(staged, path)?;
@@ -162,7 +171,7 @@ fn ag_client_discovers_another_installer_without_another_check() -> Result<()> {
     let signatures = Cell::new(0);
     let versions = Cell::new(0);
     let validate = |path: &Path| {
-        verify_selected(&root, path, running, |cli, expected| {
+        verify_update(&root, path, running, |cli, expected| {
             verify_package(cli, expected, |check| {
                 match check {
                     #[cfg(target_os = "macos")]
@@ -222,7 +231,7 @@ fn ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification() ->
     select(&root, &candidate)?;
     for running in ["0.177.3+ag.10", "0.177.3+ag.11", "0.178.0+ag.1", "0.177.3"] {
         assert!(
-            verify_selected(&root, &candidate, running, |_, _| panic!(
+            verify_update(&root, &candidate, running, |_, _| panic!(
                 "checked non-upgrade"
             ))
             .is_err()
@@ -234,7 +243,7 @@ fn ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification() ->
         false,
         true,
     ] {
-        let result = verify_selected(&root, &candidate, running, |cli, expected| {
+        let result = verify_update(&root, &candidate, running, |cli, expected| {
             verify_package(cli, expected, |check| {
                 ensure!(
                     matches!(check, install::Check::Version(_, _)) != check_version,
@@ -249,9 +258,55 @@ fn ag_restart_rejects_downgrades_unmanaged_packages_and_failed_verification() ->
     let unmanaged = package(&outside.path().canonicalize()?, "0.177.3+ag.11")?;
     select(&root, &unmanaged)?;
     assert!(
-        verify_selected(&root, &unmanaged, running, |_, _| panic!(
+        verify_update(&root, &unmanaged, running, |_, _| panic!(
             "checked external CLI"
         ))
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn ag_manual_restart_verifies_equal_and_newer_releases_and_rejects_downgrades() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?;
+    let release = "0.177.3+ag.10";
+    let candidate = package(&root, release)?;
+    select(&root, &candidate)?;
+    for running in [release, "0.177.3+ag.9"] {
+        let checked = Cell::new(false);
+        verify_selected(
+            &root,
+            &candidate,
+            running,
+            RestartKind::Manual,
+            |cli, expected| {
+                assert_eq!(cli, candidate);
+                assert_eq!(expected, release);
+                checked.set(true);
+                Ok(())
+            },
+        )?;
+        assert!(checked.get());
+    }
+    assert!(
+        verify_selected(
+            &root,
+            &candidate,
+            "0.177.3+ag.11",
+            RestartKind::Manual,
+            |_, _| Ok(())
+        )
+        .is_err()
+    );
+    assert!(
+        verify_selected(
+            &root,
+            &candidate,
+            release,
+            RestartKind::Manual,
+            |_, _| anyhow::bail!("invalid package")
+        )
         .is_err()
     );
     Ok(())

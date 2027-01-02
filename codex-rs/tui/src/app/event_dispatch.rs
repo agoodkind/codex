@@ -579,6 +579,7 @@ impl App {
                 self.pending_open_resume_picker = true;
             }
             AppEvent::RetryCloudTask(key) => self.retry_cloud_task(key),
+            AppEvent::RestartCli => unreachable!("the restart loop handles /restart"),
             AppEvent::FocusCloudTask(_)
             | AppEvent::ResumeBackendSession(_)
             | AppEvent::CycleNewConversationBackend
