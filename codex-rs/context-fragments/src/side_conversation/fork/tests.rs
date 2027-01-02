@@ -14,7 +14,13 @@ fn ag_main_chat_preserves_custom_instructions_across_side_policy_versions() {
     ] {
         let current = policy.instructions(Some(custom));
         let previous = current.strip_suffix(MESSAGING).expect("messaging policy");
-        for instructions in [current.as_str(), previous] {
+        let old = super::previous(&current);
+        for instructions in [
+            current.as_str(),
+            previous,
+            &old,
+            old.strip_suffix(MESSAGING).unwrap(),
+        ] {
             let mut item: ResponseItem = ResponseInputItem::Message {
                 role: "developer".into(),
                 content: vec![input_text(instructions)],

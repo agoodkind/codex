@@ -22,6 +22,25 @@ use tokio_util::sync::DropGuard;
 #[derive(Default)]
 pub(crate) struct WorkerSlots(Vec<CancellationToken>);
 
+#[cfg(test)]
+struct WorkerStopReceived;
+
+#[cfg(test)]
+impl Session {
+    pub(super) fn record_worker_stop(&self) {
+        self.services
+            .thread_extension_data
+            .insert(WorkerStopReceived);
+    }
+
+    pub(crate) fn received_worker_stop(&self) -> bool {
+        self.services
+            .thread_extension_data
+            .get::<WorkerStopReceived>()
+            .is_some()
+    }
+}
+
 impl SessionIo {
     pub(crate) async fn stop_worker(&self) -> CodexResult<()> {
         let (tx, rx) = oneshot::channel();

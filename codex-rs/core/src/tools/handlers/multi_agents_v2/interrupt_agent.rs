@@ -63,7 +63,7 @@ async fn handle_interrupt_agent(
     let turn = step_context.turn.clone();
     let arguments = function_arguments(payload)?;
     let args: InterruptAgentArgs = parse_arguments(&arguments)?;
-    let agent_id = resolve_agent_target(&session, &turn, &args.target).await?;
+    let (owner, agent_id) = super::side::target(&session, &turn, &args.target).await?;
     analytics.set_receiver(agent_id);
     let accepted = |status: Option<&AgentStatus>| {
         turn.session_telemetry.record_multi_agent_stop_accepted(
@@ -98,11 +98,11 @@ async fn handle_interrupt_agent(
         stop.requested.get_or_init(|| ());
         return Ok(accepted(Some(&AgentStatus::Running)));
     }
-    let snapshot = session
+    let snapshot = owner
         .services
         .agent_control
         .interrupt(
-            session.thread_id,
+            owner.thread_id,
             AgentTarget::Id(agent_id),
             turn.multi_agent_version,
         )

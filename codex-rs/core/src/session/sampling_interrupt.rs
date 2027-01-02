@@ -82,6 +82,8 @@ impl SamplingInterrupt {
         let action = {
             let active = session.active_turn.lock().await;
             if let Some(reply) = slot_reply {
+                #[cfg(test)]
+                session.record_worker_stop(); // [ag] Observe the worker that received the stop.
                 let _ = reply.send(session.worker_slots());
             }
             if let Some(turn) = active.as_ref()
