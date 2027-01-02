@@ -516,10 +516,13 @@ impl ListSelectionView {
     /// soon as the query is non-empty, which can look like dropped data unless
     /// callers intentionally populate that field.
     pub fn new(
-        params: SelectionViewParams,
+        mut params: SelectionViewParams,
         app_event_tx: AppEventSender,
         keymap: ListKeymap,
     ) -> Self {
+        if params.view_id == Some(codex_settings::subagent::plan::VIEW_ID) {
+            params.footer_hint = Some(super::popup_consts::plan_hint_line(&keymap));
+        }
         let mut header = params.header;
         if params.title.is_some() || params.subtitle.is_some() {
             let title = params.title.map(|title| Line::from(title.bold()));
@@ -1078,6 +1081,10 @@ impl ListSelectionView {
     }
 
     fn accept(&mut self, kind: SelectionActionKind, key: KeyBinding) {
+        // [ag] Apply plan options without dismissing the picker.
+        if self.change_plan_choice() {
+            return;
+        }
         if self.secondary_focused() {
             self.on_ctrl_c();
             return;
@@ -1571,6 +1578,13 @@ impl BottomPaneView for ListSelectionView {
                     query.pop();
                 });
             }
+            KeyEvent {
+                code: KeyCode::Char(' '),
+                modifiers: KeyModifiers::NONE,
+                ..
+            } if self.keymap.action_for(key_event).is_none()
+                && !self.keymap.has_chord_prefix(key_event)
+                && self.change_plan_choice() => {}
             KeyEvent {
                 code: KeyCode::Char(' '),
                 modifiers: KeyModifiers::NONE,

@@ -18,7 +18,6 @@ use codex_settings::subagent::panel::Tools;
 enum Destination {
     Global,
     Chat,
-    Plan(ThreadId, Option<Team>, Option<Access>),
     Setup(Team, CoordinationLevel),
 }
 
@@ -244,15 +243,6 @@ impl ChatWidget {
         self.fork.coordination.is_none()
     }
 
-    pub(crate) fn open_plan_coordination(
-        &mut self,
-        thread_id: ThreadId,
-        team: Option<Team>,
-        selected: Option<Access>,
-    ) {
-        self.show_levels(Destination::Plan(thread_id, team, selected));
-    }
-
     pub(crate) fn open_setup_coordination(&mut self, team: Team, recommended: CoordinationLevel) {
         self.show_levels(Destination::Setup(team, recommended));
     }
@@ -281,12 +271,6 @@ impl ChatWidget {
                     .map(|panel| panel.access),
                 Some(Action::ReturnToPanel(1)),
             ),
-            Destination::Plan(thread, team, selected) => (
-                "Choose a Delegation Level",
-                "Review Allowed Tools before selecting Implement Plan.".to_owned(),
-                *selected,
-                Some(Action::ReturnToPlan(*thread, team.clone(), *selected)),
-            ),
             Destination::Setup(team, _) => (
                 "Default Delegation Level",
                 format!("{global_scope} {in_turn}"),
@@ -301,29 +285,17 @@ impl ChatWidget {
                 let selected = current.filter(|access| access.level == level);
                 let value = selected.unwrap_or_else(|| level.suggested());
                 let action = match &destination {
-                    Destination::Plan(id, team, _) => {
-                        Action::PlanMenu(*id, team.clone(), Some(value))
-                    }
                     Destination::Setup(team, recommended) => {
                         Action::SetupAccess(team.clone(), *recommended, value)
                     }
                     Destination::Global => Action::Customize(true, value),
                     Destination::Chat => Action::PickPanelLevel(level),
                 };
-                let (role, description) = match level {
-                    CoordinationLevel::Delegate => ("Manage", "Assigns all work to subagents."),
-                    CoordinationLevel::Review => {
-                        ("Review", "Checks results and requests corrections.")
-                    }
-                    CoordinationLevel::Help => ("Assist", "Handles smaller tasks directly."),
-                    CoordinationLevel::Share => {
-                        ("Implement", "Shares implementation with subagents.")
-                    }
-                };
                 SelectionItem {
                     name: value.label(),
-                    category_tag: Some(role.into()),
-                    description: Some(description.into()),
+                    description: Some(
+                        codex_settings::subagent::plan::level_description(level).into(),
+                    ),
                     is_current: selected.is_some(),
                     actions: vec![Box::new(move |tx| {
                         tx.send(AppEvent::ForkSetting(event(action.clone())));
@@ -388,10 +360,8 @@ impl ChatWidget {
             items,
             ..SelectionViewParams::picker()
         };
-        self.bottom_pane.show_selection_view(delegation_columns(
-            params,
-            Some(("Level", "Coordinator’s Role", "Description")),
-        ));
+        self.bottom_pane
+            .show_selection_view(delegation_columns(params, None));
     }
 
     pub(crate) fn open_access_checkboxes(&mut self, global: bool, access: Access) {
@@ -400,15 +370,6 @@ impl ChatWidget {
             access,
             None,
         );
-    }
-
-    pub(crate) fn open_plan_access_checkboxes(
-        &mut self,
-        thread_id: ThreadId,
-        team: Option<Team>,
-        access: Access,
-    ) {
-        self.show_access(Tools::Plan(thread_id, team), access, None);
     }
 
     pub(crate) fn open_setup_access_checkboxes(
@@ -423,7 +384,6 @@ impl ChatWidget {
     pub(crate) fn show_access(&mut self, scope: Tools, access: Access, error: Option<String>) {
         let active = self.active_mode_kind().is_delegation();
         let timing = match scope {
-            Tools::Plan(..) => "These choices apply when implementation starts.",
             Tools::Chat if !active => "These choices apply when this chat enters Delegation.",
             Tools::Chat => {
                 "Changes save automatically for this chat and apply to subsequent tool calls."
@@ -432,37 +392,25 @@ impl ChatWidget {
                 "Changes save automatically for all teams unless a chat has its own settings."
             }
         };
-        let mut items = [
-            (
-                "Inspect Files",
-                "Read files and search the workspace.",
-                access.inspect,
-            ),
-            ("Search the Web", "Look up information online.", access.web),
-            (
-                "Run Commands and Edit Files",
-                "Execute commands and modify files.",
-                access.commands,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (name, description, enabled))| SelectionItem {
-            name: name.into(),
-            description: Some(description.into()),
-            checkbox_toggle: true,
-            toggle: Some(SelectionToggle {
-                is_on: enabled,
-                action: Box::new(move |enabled, tx| {
-                    tx.send(AppEvent::ForkSetting(event(Action::ToolsToggle(
-                        index, enabled,
-                    ))))
+        let mut items = codex_settings::subagent::plan::Tool::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, tool)| SelectionItem {
+                name: tool.label().into(),
+                description: Some(tool.description().into()),
+                checkbox_toggle: true,
+                toggle: Some(SelectionToggle {
+                    is_on: tool.enabled(access),
+                    action: Box::new(move |enabled, tx| {
+                        tx.send(AppEvent::ForkSetting(event(Action::ToolsToggle(
+                            index, enabled,
+                        ))))
+                    }),
                 }),
-            }),
-            dismiss_on_select: false,
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
+                dismiss_on_select: false,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
         items.push(SelectionItem::back());
         let params = SelectionViewParams {
             fork_style: true,

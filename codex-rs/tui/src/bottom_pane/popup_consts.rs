@@ -68,6 +68,23 @@ pub(crate) fn checkbox_picker_hint_line(list_keymap: &ListKeymap) -> Line<'stati
     super::footer_hint_items_line(&hints)
 }
 
+// [ag] Preserve the configured selection and back shortcuts.
+pub(super) fn plan_hint_line(keymap: &ListKeymap) -> Line<'static> {
+    let mut hints = picker_hint_line_for_keymap(keymap);
+    let space = KeyEvent::from(KeyCode::Char(' '));
+    if keymap.action_for(space).is_none() && !keymap.has_chord_prefix(space) {
+        hints.push_span(" · ".dim());
+        hints.push_span(key_hint::plain(space.code));
+        hints.push_span(" toggle".dim());
+    }
+    if let Some(end) = keymap.primary_hint(ListAction::JumpBottom) {
+        hints.push_span(" · ".dim());
+        hints.spans.extend(end.spans());
+        hints.push_span(" last row".dim());
+    }
+    hints
+}
+
 pub(crate) fn accept_cancel_hint_line(
     accept: Option<ShortcutHint>,
     accept_label: &'static str,

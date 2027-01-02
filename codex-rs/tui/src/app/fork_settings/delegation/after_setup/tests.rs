@@ -48,11 +48,15 @@ async fn ag_team_setup_access_returns_to_levels_and_can_keep_global_setting() {
 
     let popup = render_bottom_popup(&chat, 106);
     assert!(
-        popup.contains("Codex recommends Verify and Review for Everyday."),
+        popup.contains("Codex recommends Verify and Review Only for Everyday."),
         "{popup}"
     );
     assert!(
-        popup.contains("The current global setting is Share the Work."),
+        popup
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("The current global setting is Share the Work Equally."),
         "{popup}"
     );
     assert!(popup.contains("Keep Current Setting"), "{popup}");

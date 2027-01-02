@@ -127,7 +127,7 @@ The waiting mode disables separate asynchronous messages. Progress updates remai
 
 Choose **Sessions > Startup mode** in `/config` to start new chats in Default, Plan or Delegation. The terminal saves this preference as `tui.startup_mode`. Resuming a chat preserves its saved mode.
 
-After Codex proposes a plan, select **Implement Plan With Subagents**. Choose a team and a delegation level. Review **Allowed Tools**, then select **Implement Plan** to start work. **Back** and **Esc** return to the previous menu without starting work.
+After Codex proposes a plan, select **Implement Plan With Subagents**. The terminal shows the team, coordinator, subagents, and tools together. Choose a delegation level to see its suggested tools. Press **Space** or **Enter** to change a tool. Select **Implement Plan** to start work. **Back** and **Esc** return to the plan without starting work.
 
 Press **Shift+Tab** in the composer to cycle through Default, Plan and Delegation without opening a menu. Codex skips Delegation until a team exists. During startup, Codex counts each press and shows the pending selection. When a chat reopens, Codex starts the cycle from its saved mode. Codex applies the selection before sending the first prompt. If the mode is unavailable, Codex keeps the draft for editing.
 
@@ -145,14 +145,14 @@ An agent can call `enter_plan_mode` to start planning. Only the operator can swi
 
 Open **Models > Delegation > Default Level** in `/config` to set the default for all teams. In `/delegation`, select **Delegation Level** to choose a level for this chat or **Use Global Default** to clear its override.
 
-Each level suggests tools for the coordinator. Press **Space** or **Enter** to toggle a tool. **Back** and **Esc** keep the changes and return to the previous screen. In an active Delegation chat, changes apply to subsequent tool calls. In Plan mode, Codex waits for **Implement Plan**.
+Choosing a different level replaces the suggested tools. Choosing the current level again preserves custom permissions. In an active Delegation chat, changes apply to subsequent tool calls. In Plan mode, Codex waits for **Implement Plan**.
 
 | Level | Coordinator responsibilities | Suggested tools |
 | --- | --- | --- |
 | Delegate Everything | Assign substantive work to subagents and summarize their results. | Coordination only |
-| Verify and Review | Check the changes and ask subagents to correct problems. | File inspection |
+| Verify and Review Only | Check the changes and ask subagents to correct problems. | File inspection |
 | Help with the Work | Delegate most tasks and handle smaller changes directly. | File inspection, commands and editing |
-| Share the Work | Take a substantial part of the task and assign independent parts to subagents. | File inspection, commands and editing |
+| Share the Work Equally | Split implementation roughly evenly between the coordinator and subagents. | File inspection, commands and editing |
 
 The coordinator can manage subagents, update the plan and ask questions. **Search the Web** adds web search when the provider supports it. **Run Commands and Edit Files** also allows reading files through commands. Workspace restrictions and approval settings still apply.
 
@@ -1349,7 +1349,7 @@ Fork Rust tests:
 | [Team recommendations](../codex-rs/settings/src/subagent/recommendation_tests.rs) | `ag_recommendation_uses_catalog_providers_and_assigns_distinct_draft_ids`, `ag_recommendation_rejects_unavailable_models_unsupported_effort_and_empty_teams`, `ag_prefill_preserves_unanswered_setup_questions`, `ag_revision_prompt_includes_current_choices_without_saved_ids` |
 | [Team setup cancellation](../codex-rs/tui/src/app/fork_settings/delegation/ag_inference_tests.rs) | `ag_team_setup_cancels_and_unsubscribes_an_isolated_thread_before_starting_a_turn` |
 | [Team setup defaults](../codex-rs/tui/src/app/fork_settings/delegation/after_setup/tests.rs) | `ag_team_setup_access_returns_to_levels_and_can_keep_global_setting`, `ag_team_setup_saves_access_without_enabling_the_team_in_the_current_chat` |
-| [Team menus](../codex-rs/settings/src/subagent/tests.rs) | `ag_team_picker_lists_every_member_and_uses_provider_display_names`, `ag_plan_requires_access_confirmation_before_enabling_implementation`, `ag_provider_overrides_identify_the_inherited_team`, `ag_empty_team_preferences_open_the_editor_with_their_own_return_destination`, `ag_team_edits_preserve_permissions_and_the_original_chat`, `ag_deleting_a_team_uses_saved_names_and_clears_only_its_overrides` |
+| [Team menus](../codex-rs/settings/src/subagent/tests.rs) | `ag_team_picker_lists_every_member_and_uses_provider_display_names`, `ag_plan_requires_a_team_and_preserves_custom_tools_until_the_level_changes`, `ag_provider_overrides_identify_the_inherited_team`, `ag_empty_team_preferences_open_the_editor_with_their_own_return_destination`, `ag_team_edits_preserve_permissions_and_the_original_chat`, `ag_deleting_a_team_uses_saved_names_and_clears_only_its_overrides` |
 | [Team name entry](../codex-rs/tui/src/bottom_pane/custom_prompt_view_tests.rs) | `ag_prompt_back_cancels_without_submitting_the_draft` |
 | [Team model picker](../codex-rs/tui/src/chatwidget/tests/team_model_picker.rs) | `ag_team_picker_restores_search_on_back_and_accepts_the_draft_effort`, `ag_team_picker_back_or_escape_cancels_and_provider_default_leaves_effort_unset` |
 | [Team member selection](../codex-rs/core/tests/suite/agent_teams.rs) | `ag_team_members_configure_children_and_nested_spawns`, `ag_team_config_reload_preserves_selection_until_a_team_switch` |

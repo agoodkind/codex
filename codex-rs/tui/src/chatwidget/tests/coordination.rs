@@ -210,54 +210,57 @@ async fn ag_preferred_startup_mode_only_affects_fresh_chats() {
 
 #[tokio::test]
 async fn ag_plan_tool_changes_wait_for_implementation() {
-    for back in [KeyCode::Esc, KeyCode::Enter] {
+    use KeyCode::Char;
+    use KeyCode::Down;
+    use KeyCode::End;
+    use KeyCode::Enter;
+    use KeyCode::Esc;
+    use KeyCode::Right;
+    for last in [vec![Esc], vec![End, Right, Enter], vec![End, Enter]] {
         let (mut chat, mut events, mut ops) = make_chatwidget_manual(None).await;
         let id = ThreadId::new();
         chat.thread_id = Some(id);
-        chat.open_plan_coordination(id, None, None);
-        chat.handle_key_event(KeyCode::Down.into());
-        chat.handle_key_event(KeyCode::Enter.into());
-        let access = std::iter::from_fn(|| events.try_recv().ok())
-            .find_map(|e| {
-                if let AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) = e
-                    && let Action::PlanMenu(thread, None, Some(access)) = *action
-                    && thread == id
-                {
-                    Some(access)
-                } else {
-                    None
-                }
-            })
-            .expect("Choosing a level updates the plan menu");
-        assert_eq!(access, CoordinationLevel::Review.suggested());
-        chat.show_access(Tools::Plan(id, None), access, None);
-        chat.handle_key_event(KeyCode::Enter.into());
-        let permissions = render_bottom_popup(&chat, 106);
-        assert!(permissions.contains("Verify and Review"), "{permissions}");
-        assert!(permissions.contains("Back"), "{permissions}");
-        let rendered = permissions.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            rendered.contains("These choices apply when implementation starts."),
-            "{permissions}"
+        chat.local_settings.delegation.pairs.push(Pair {
+            coordinator: Target {
+                provider: "openai".into(),
+                model: "lead".into(),
+            },
+            subagent: Target {
+                provider: "gemini".into(),
+                model: "worker".into(),
+            },
+        });
+        let team = chat.local_settings.delegation.normalized().teams.remove(0);
+        let plan = codex_settings::subagent::plan::Plan::new(
+            id,
+            Some(team.clone()),
+            None,
+            &Default::default(),
         );
-        assert!(
-            !rendered.contains("during the current turn"),
-            "{permissions}"
-        );
-        if back == KeyCode::Enter {
-            chat.handle_key_event(KeyCode::End.into());
+        chat.show_selection_view(crate::bottom_pane::plan_view(plan, 0));
+        for key in [Down, Down, Enter, Down, Down, Down, Down, Char(' ')] {
+            chat.handle_key_event(key.into());
         }
-        chat.handle_key_event(back.into());
+        let popup = render_bottom_popup(&chat, 110);
+        assert!(popup.contains("[x] Search the Web"), "{popup}");
+        let launch = last == [End, Enter];
+        for key in last {
+            chat.handle_key_event(key.into());
+        }
         let actions = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|e| match e {
                 AppEvent::ForkSetting(codex_settings::Event::Delegation(action)) => Some(*action),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert!(matches!(
-            actions.as_slice(),
-            [Action::ToolsToggle(0, false), Action::ToolsBack]
-        ));
+        if launch {
+            assert!(
+                matches!(actions.as_slice(), [Action::LaunchPlan(thread,selected,access)]
+                if *thread == id && *selected == team && access.inspect && access.web && !access.commands && access.level == CoordinationLevel::Review)
+            );
+        } else {
+            assert!(matches!(actions.as_slice(), [Action::ReopenPlan(thread)] if *thread == id));
+        }
         assert_no_submit_op(&mut ops);
     }
 }

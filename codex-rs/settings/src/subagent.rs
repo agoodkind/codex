@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 mod editor;
 pub mod panel;
+pub mod plan; // [ag]
 mod policy;
 pub mod recommendation;
 pub mod setup; // [ag]
@@ -85,12 +86,8 @@ pub enum Action {
     SetGlobalDefault(String),
     SetProviderOverride(String, usize, Option<String>),
     Apply(ModeKind, Team),
-    PlanMenu(ThreadId, Option<Team>, Option<Access>),
-    ReturnToPlan(ThreadId, Option<Team>, Option<Access>),
     ReturnToPlanTeams(ThreadId, Option<Team>, Option<Access>),
     ReopenPlan(ThreadId),
-    PlanAccess(ThreadId, Option<Team>, Access),
-    ChoosePlanAccess(ThreadId, Option<Team>, Option<Access>),
     LaunchPlan(ThreadId, Team, Access),
 }
 
@@ -412,78 +409,12 @@ pub fn list(
     result
 }
 
-pub fn plan(
-    thread: ThreadId,
-    team: Option<Team>,
-    access: Option<Access>,
-    labels: &TeamLabels,
-    selected: usize,
-) -> Menu {
-    let mut items = vec![
-        value(
-            "Agent Teams",
-            team.as_ref()
-                .map_or_else(|| "Choose a Team".into(), |team| team_title(team, labels)),
-            "Choose which agents implement the plan.",
-            Action::Teams(TeamList::Plan(thread, team.clone(), access), 0),
-        ),
-        value(
-            "Delegation Level",
-            access.map_or_else(
-                || "Choose a Level".into(),
-                |access| access.level.label().into(),
-            ),
-            "Set how much work the coordinator delegates.",
-            Action::ChoosePlanAccess(thread, team.clone(), access),
-        ),
-    ];
-    if let Some(access) = access {
-        items.push(value(
-            "Allowed Tools",
-            allowed_tools_label(access),
-            "Choose which tools the coordinator can use for this plan.",
-            Action::PlanAccess(thread, team.clone(), access),
-        ));
-    }
-    items.push(match (team, access) {
-        (Some(team), Some(access)) => describe(
-            item("Implement Plan", Action::LaunchPlan(thread, team, access)),
-            "Start implementation with this team.",
-        ),
-        (team, _) => {
-            let reason = if team.is_some() {
-                "Choose a delegation level first."
-            } else {
-                "Choose an agent team first."
-            };
-            Choice {
-                disabled_reason: Some(reason.into()),
-                ..describe(item("Implement Plan", Action::Close), reason)
-            }
-        }
-    });
-    let mut result = menu(
-        "delegation-implement-plan",
-        "Delegation",
-        items,
-        selected,
-        Action::ReopenPlan(thread),
-    );
-    result.subtitle = Some("An agent team can implement this plan together. The delegation level determines how the team divides the work.".into());
-    result.note = Some("Work begins when you select Implement Plan.".into());
-    describe_back(&mut result, "Return to Plan mode.");
-    result
-}
-
 pub fn allowed_tools_label(access: Access) -> String {
-    let tools = [
-        (access.inspect, "Inspect Files"),
-        (access.web, "Search the Web"),
-        (access.commands, "Run Commands and Edit Files"),
-    ]
-    .into_iter()
-    .filter_map(|(enabled, label)| enabled.then_some(label))
-    .collect::<Vec<_>>();
+    let tools = plan::Tool::ALL
+        .into_iter()
+        .filter(|tool| tool.enabled(access))
+        .map(plan::Tool::label)
+        .collect::<Vec<_>>();
     if tools.is_empty() {
         "None".into()
     } else {

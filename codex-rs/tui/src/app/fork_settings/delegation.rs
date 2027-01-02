@@ -213,10 +213,6 @@ impl App {
         server: &mut AppServerSession,
         action: Action,
     ) -> Result<()> {
-        let selected_plan_row = usize::from(matches!(
-            action,
-            Action::PlanMenu(..) | Action::ReturnToPlan(..)
-        ));
         match action {
             Action::Close => {}
             Action::Setup(step) => self.team_setup_step(server, step),
@@ -312,32 +308,17 @@ impl App {
                     Ok(team) => (team, None),
                     Err(error) => (None, Some(error)),
                 };
-                let mut view = ui::plan(thread, team, None, &self.team_labels(), 0);
-                show_menu_error(&mut view, error);
-                self.chat_widget
-                    .show_selection_view(fork::delegation_view(view));
+                self.show_plan_options(server, thread, team, None, error)
+                    .await;
             }
-            Action::PlanMenu(thread, team, access)
-            | Action::ReturnToPlan(thread, team, access)
-            | Action::ReturnToPlanTeams(thread, team, access) => {
+            Action::ReturnToPlanTeams(thread, team, access) => {
                 self.check_plan_chat(thread)?;
-                let view = ui::plan(thread, team, access, &self.team_labels(), selected_plan_row);
-                self.chat_widget
-                    .show_selection_view(fork::delegation_view(view));
+                self.show_plan_options(server, thread, team, access, None)
+                    .await;
             }
             Action::ReopenPlan(thread) => {
                 self.check_plan_chat(thread)?;
                 self.chat_widget.reopen_plan_implementation();
-            }
-            Action::ChoosePlanAccess(thread, team, access) => {
-                self.check_plan_chat(thread)?;
-                self.chat_widget
-                    .open_plan_coordination(thread, team, access);
-            }
-            Action::PlanAccess(thread, team, access) => {
-                self.check_plan_chat(thread)?;
-                self.chat_widget
-                    .open_plan_access_checkboxes(thread, team, access);
             }
             Action::LaunchPlan(thread, team, access) => {
                 self.check_plan_chat(thread)?;
@@ -350,37 +331,26 @@ impl App {
                         self.chat_widget.implement_with_subagents();
                     }
                     Err(error) => {
-                        let mut view = ui::plan(
+                        let mut plan = ui::plan::Plan::new(
                             thread,
                             Some(team.clone()),
                             Some(access),
                             &self.team_labels(),
-                            3,
                         );
                         let config = self.local_settings.delegation.normalized();
                         if let Some(index) =
                             config.teams.iter().position(|saved| saved.id == team.id)
                         {
-                            let back = view.items.len() - 1;
-                            view.items.insert(
-                                back,
-                                ui::item(
-                                    "Edit Team",
-                                    Action::Edit(
-                                        Draft {
-                                            team: config.teams[index].clone(),
-                                            original: Some(config.teams[index].clone()),
-                                            list: TeamList::Plan(thread, Some(team), Some(access)),
-                                            list_index: index,
-                                        },
-                                        0,
-                                    ),
-                                ),
-                            );
+                            plan.edit = Some(Draft {
+                                team: config.teams[index].clone(),
+                                original: Some(config.teams[index].clone()),
+                                list: TeamList::Plan(thread, Some(team), Some(access)),
+                                list_index: index,
+                            });
                         }
-                        show_menu_error(&mut view, Some(error.to_string()));
+                        plan.error = Some(error.to_string());
                         self.chat_widget
-                            .show_selection_view(fork::delegation_view(view));
+                            .show_selection_view(crate::bottom_pane::plan_view(plan, 0));
                     }
                 }
             }
@@ -394,6 +364,37 @@ impl App {
             action => self.delegation_editor_action(server, action).await?,
         }
         Ok(())
+    }
+
+    async fn show_plan_options(
+        &mut self,
+        server: &AppServerSession,
+        thread: ThreadId,
+        team: Option<Team>,
+        access: Option<codex_config::config_toml::delegation::Access>,
+        error: Option<String>,
+    ) {
+        let (mut labels, provider_error) = self
+            .delegation_labels(server, &self.local_settings.delegation)
+            .await;
+        if let Some(team) = &team {
+            for target in std::iter::once(&team.coordinator)
+                .chain(team.subagents.iter().map(|member| &member.target))
+            {
+                labels
+                    .models
+                    .entry(target.provider.clone())
+                    .or_default()
+                    .entry(target.model.clone())
+                    .or_insert_with(|| {
+                        crate::model_catalog::format_model_display_name(&target.model)
+                    });
+            }
+        }
+        let mut plan = ui::plan::Plan::new(thread, team, access, &labels);
+        plan.error = error.or(provider_error);
+        self.chat_widget
+            .show_selection_view(crate::bottom_pane::plan_view(plan, 0));
     }
 
     fn check_plan_chat(&self, thread: ThreadId) -> Result<()> {

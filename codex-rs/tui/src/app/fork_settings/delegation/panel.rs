@@ -295,7 +295,6 @@ impl App {
                 let next = tools.toggle(index, on);
                 let result = match &tools.scope {
                     Tools::Chat => self.set_panel_access(next, false),
-                    Tools::Plan(..) => Ok(()),
                     Tools::Global | Tools::Setup(..) => {
                         self.save_delegation_access(server, next).await
                     }
@@ -321,13 +320,6 @@ impl App {
                     Tools::Global => self.chat_widget.open_coordination_levels(true),
                     Tools::Setup(team, level) => {
                         self.chat_widget.open_setup_coordination(team, level)
-                    }
-                    Tools::Plan(thread, team) => {
-                        self.check_plan_chat(thread)?;
-                        let view =
-                            ui::plan(thread, team, Some(tools.access), &self.team_labels(), 2);
-                        self.chat_widget
-                            .show_selection_view(fork::delegation_view(view));
                     }
                 }
             }
