@@ -53,7 +53,15 @@ async fn check_manual_team_editor() -> Result<()> {
     let mut model = app.chat_widget.model_catalog().models()[0].clone();
     model.show_in_picker = true;
     model.multi_agent_version = None;
-    model.supported_reasoning_efforts.clear();
+    model.supported_reasoning_efforts = [ReasoningEffort::Low, ReasoningEffort::High]
+        .into_iter()
+        .map(
+            |effort| codex_protocol::openai_models::ReasoningEffortPreset {
+                effort,
+                description: String::new(),
+            },
+        )
+        .collect();
     app.delegation_editor_action(&mut server, Action::PickCoordinator(draft))
         .await?;
     let request = std::iter::from_fn(|| events.try_recv().ok())
@@ -91,13 +99,76 @@ async fn check_manual_team_editor() -> Result<()> {
         .expect("expected the selected provider page");
     app.chat_widget.open_provider_page(request, parent, page);
     app.chat_widget.handle_key_event(KeyCode::Enter.into());
-    let Action::Edit(mut draft, focus) = next_action(&mut events) else {
-        panic!("expected the coordinator choice to reopen the editor");
+    let choice = next_action(&mut events);
+    assert!(matches!(&choice, Action::EditCoordinator(_, target, 0)
+        if target.provider == "work" && target.model == model.model && target.reasoning_effort.is_none()));
+    app.delegation_editor_action(&mut server, choice).await?;
+    let popup = render_bottom_popup(&app.chat_widget, 106);
+    assert!(
+        popup.contains("Reasoning Effort") && popup.contains("Model Default"),
+        "{popup}"
+    );
+    assert!(popup.contains("Save Coordinator"), "{popup}");
+    app.chat_widget.handle_key_event(KeyCode::End.into());
+    app.chat_widget.handle_key_event(KeyCode::Enter.into());
+    let Action::SaveCoordinator(mut draft) = next_action(&mut events) else {
+        panic!("expected Save Coordinator");
     };
-    assert_eq!(focus, 1);
     assert_eq!(draft.team.coordinator.provider, "work");
     assert_eq!(draft.team.coordinator.model, model.model);
     assert_eq!(app.chat_widget.current_model(), chat_model);
+
+    app.delegation_editor_action(
+        &mut server,
+        Action::AddMember(RosterDraft::new(draft.clone())),
+    )
+    .await?;
+    let request = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::FetchTeamModelProviders { request_id } => Some(request_id),
+            _ => None,
+        })
+        .expect("expected a subagent catalog request");
+    app.chat_widget.on_picker_providers(
+        request,
+        vec![PickerProvider {
+            id: "work".into(),
+            name: "Work".into(),
+            account: None,
+        }],
+    );
+    app.chat_widget
+        .on_picker_models(request, "work".into(), Ok(vec![model]));
+    roster_keys(&mut app, &mut server, &mut events, [KeyCode::Enter]).await?;
+    let popup = render_bottom_popup(&app.chat_widget, 106);
+    for label in ["Add Subagent", "Model Default", "Balanced", "Save Subagent"] {
+        assert!(popup.contains(label), "{popup}");
+    }
+    assert!(!popup.contains("Remove Subagent"));
+    roster_keys(
+        &mut app,
+        &mut server,
+        &mut events,
+        [KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    )
+    .await?;
+    roster_keys(
+        &mut app,
+        &mut server,
+        &mut events,
+        [KeyCode::Down, KeyCode::Enter],
+    )
+    .await?;
+    let popup = render_bottom_popup(&app.chat_widget, 106);
+    assert!(
+        popup.contains("Save Subagent") && popup.contains("Deep"),
+        "{popup}"
+    );
+    app.chat_widget.handle_key_event(KeyCode::Esc.into());
+    let Action::Roster(roster, 0) = next_action(&mut events) else {
+        panic!("expected Back to return to the subagent list");
+    };
+    assert!(roster.team.team.subagents.is_empty());
 
     draft.team.name = "Review".into();
     app.delegation_editor_action(&mut server, Action::Edit(draft, 0))

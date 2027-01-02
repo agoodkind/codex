@@ -20,7 +20,6 @@ type Cancel = dyn Fn(&AppEventSender) + Send + Sync;
 
 #[derive(Clone)]
 enum TeamPickerMode {
-    ModelAndEffort,
     ModelOnly,
     EffortOnly(String),
 }
@@ -70,10 +69,6 @@ impl TeamModelSelection {
         matches!(self.mode, TeamPickerMode::EffortOnly(_))
     }
 
-    pub(super) fn accepts_model_directly(&self, provider: &str, model: &ModelPreset) -> bool {
-        matches!(self.mode, TeamPickerMode::ModelOnly) || direct_effort(provider, model).is_some()
-    }
-
     pub(super) fn is_current_provider(&self, provider: &str) -> bool {
         self.current
             .as_ref()
@@ -112,27 +107,13 @@ impl TeamModelSelection {
         Box::new(move |tx| pick(target.clone(), tx))
     }
 
-    pub(super) fn model_actions(
-        &self,
-        parent: &'static str,
-        provider: String,
-        model: ModelPreset,
-    ) -> Vec<SelectionAction> {
-        if matches!(self.mode, TeamPickerMode::ModelOnly) {
-            let effort = if self.is_current_model(&provider, &model.model) {
-                self.current_effort()
-            } else if model.supported_reasoning_efforts.is_empty() && provider != OPENAI_PROVIDER_ID
-            {
-                None
-            } else {
-                Some(model.default_reasoning_effort)
-            };
-            vec![self.pick_action(provider, model.model, effort)]
-        } else if let Some(effort) = direct_effort(&provider, &model) {
-            vec![self.pick_action(provider, model.model, effort)]
+    pub(super) fn model_action(&self, provider: String, model: String) -> SelectionAction {
+        let effort = if self.is_current_model(&provider, &model) {
+            self.current_effort()
         } else {
-            vec![self.reasoning_action(parent, provider, model, false)]
-        }
+            None
+        };
+        self.pick_action(provider, model, effort)
     }
 
     pub(in crate::chatwidget) fn reasoning_action(
@@ -250,25 +231,6 @@ pub(in crate::chatwidget) fn effort_example(
     }
 }
 
-pub(super) fn direct_effort(
-    provider: &str,
-    preset: &ModelPreset,
-) -> Option<Option<ReasoningEffortConfig>> {
-    match preset.supported_reasoning_efforts.as_slice() {
-        [] if provider != OPENAI_PROVIDER_ID => Some(None),
-        [] if !ChatWidget::is_advanced_reasoning_effort(&preset.default_reasoning_effort) => {
-            Some(Some(preset.default_reasoning_effort.clone()))
-        }
-        [one]
-            if provider == OPENAI_PROVIDER_ID
-                && !ChatWidget::is_advanced_reasoning_effort(&one.effort) =>
-        {
-            Some(Some(one.effort.clone()))
-        }
-        _ => None,
-    }
-}
-
 impl ProviderPicker {
     pub(super) fn team_catalog_is_ready(&self) -> bool {
         if self.team_models.is_empty() {
@@ -305,29 +267,7 @@ impl ChatWidget {
         on_pick: impl Fn(TeamTarget, &AppEventSender) + Send + Sync + 'static,
         on_cancel: impl Fn(&AppEventSender) + Send + Sync + 'static,
     ) {
-        self.start_team_picker(
-            role,
-            current,
-            TeamPickerMode::ModelAndEffort,
-            on_pick,
-            on_cancel,
-        );
-    }
-
-    pub(crate) fn open_team_model_only_picker(
-        &mut self,
-        role: TeamRole,
-        target: TeamTarget,
-        on_pick: impl Fn(TeamTarget, &AppEventSender) + Send + Sync + 'static,
-        on_cancel: impl Fn(&AppEventSender) + Send + Sync + 'static,
-    ) {
-        self.start_team_picker(
-            role,
-            Some(target),
-            TeamPickerMode::ModelOnly,
-            on_pick,
-            on_cancel,
-        );
+        self.start_team_picker(role, current, TeamPickerMode::ModelOnly, on_pick, on_cancel);
     }
 
     pub(crate) fn open_team_effort_picker(
@@ -390,9 +330,7 @@ impl ChatWidget {
                 format!("{name} › Reasoning Effort"),
                 Some("Codex is loading this model's reasoning levels.".to_owned()),
             ),
-            TeamPickerMode::ModelAndEffort | TeamPickerMode::ModelOnly => {
-                (message.to_owned(), None)
-            }
+            TeamPickerMode::ModelOnly => (message.to_owned(), None),
         };
         let params = SelectionViewParams {
             view_id: Some(view_id),
@@ -439,10 +377,10 @@ impl ChatWidget {
                         preset.model == target.model
                             && codex_settings::subagent::eligible_model(preset)
                     })
-                    .ok_or_else(|| "This provider does not offer the subagent's model.".to_owned()),
+                    .ok_or_else(|| "This provider does not offer the selected model.".to_owned()),
             }
         } else {
-            Err("The subagent's provider is unavailable.".to_owned())
+            Err("This provider is unavailable.".to_owned())
         };
         let params = Self::team_effort_picker_params(name, target, team, result);
         self.bottom_pane

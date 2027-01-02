@@ -183,6 +183,8 @@ async fn ag_plan_delegation_waits_for_an_explicit_level() {
         "Everyday",
         "Coordinator",
         "Subagents",
+        "other.account / worker (Low)",
+        "other.account / worker (Medium)",
         "Verify and Review Only",
         "Share the Work Equally",
         "Choose a delegation level first.",

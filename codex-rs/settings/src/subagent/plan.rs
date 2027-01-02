@@ -74,18 +74,19 @@ impl Plan {
     ) -> Self {
         let mut details = Vec::new();
         let team_label = if let Some(team) = &team {
-            let members = team
-                .subagents
-                .iter()
-                .map(|member| model_name(&member.target, labels))
-                .collect::<Vec<_>>()
-                .join(", ");
             details.push((
                 "Coordinator".into(),
                 target_label(&team.coordinator, labels),
                 String::new(),
             ));
-            details.push(("Subagents".into(), members, String::new()));
+            for (index, member) in team.subagents.iter().enumerate() {
+                let role = if index == 0 { "Subagents" } else { "" };
+                details.push((
+                    role.into(),
+                    target_label(&member.target, labels),
+                    String::new(),
+                ));
+            }
             format!("{} ›", team_label(team, labels))
         } else {
             "Choose a Team ›".into()

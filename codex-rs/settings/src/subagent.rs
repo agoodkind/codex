@@ -64,15 +64,17 @@ pub enum Action {
     Name(Draft),
     Named(Draft, String),
     PickCoordinator(Draft),
+    EditCoordinator(Draft, TeamTarget, usize),
+    PickCoordinatorModel(Draft, TeamTarget),
+    PickCoordinatorEffort(Draft, TeamTarget, String),
+    SaveCoordinator(Draft),
     Roster(RosterDraft, usize),
     AddMember(RosterDraft),
-    SaveMember(Draft),
+    SaveMember(MemberDraft),
     EditMember(MemberDraft, usize),
     PickMemberModel(MemberDraft),
     PickMemberEffort(MemberDraft, String),
-    PickNewMemberModel(MemberDraft),
     Capability(MemberDraft),
-    SetCapability(MemberDraft, Capability),
     RemoveMember(MemberDraft),
     UndoRemoval(RosterDraft),
     Save(Draft),
@@ -262,16 +264,7 @@ pub fn team_label(team: &Team, labels: &TeamLabels) -> String {
 }
 
 pub fn target_label(target: &TeamTarget, labels: &TeamLabels) -> String {
-    let effort = match &target.reasoning_effort {
-        Some(ReasoningEffort::XHigh) => "Extra High".into(),
-        Some(ReasoningEffort::Custom(effort)) => effort.clone(),
-        Some(effort) => {
-            let mut chars = effort.as_str().chars();
-            let first = chars.next().expect("built-in reasoning effort");
-            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
-        }
-        None => "Model Default".into(),
-    };
+    let effort = editor::reasoning_effort_label(target.reasoning_effort.as_ref());
     format!("{} ({effort})", model_label(target, labels))
 }
 
