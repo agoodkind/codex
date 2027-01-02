@@ -139,8 +139,11 @@ async fn execute_inner(
                 .await
                 .map_err(|err| err.message)?
                 .thread;
+            use codex_chat_tools::response::ItemPages;
+            let mut pages = ItemPages::default();
+            let item_cursor = arguments.item_cursor.as_ref();
             let paginated = thread.history_mode == ThreadHistoryMode::Paginated;
-            let (turns, next_cursor) = if paginated {
+            let (mut turns, next_cursor) = if paginated {
                 let page = handles
                     .thread_processor
                     .daemon_list_turns(ThreadTurnsListParams {
@@ -153,32 +156,40 @@ async fn execute_inner(
                     })
                     .await
                     .map_err(|err| err.message)?;
-                let turns = futures::future::try_join_all(page.data.into_iter().map(|mut turn| {
-                    let thread_processor = &handles.thread_processor;
-                    let thread_id = &arguments.thread_id;
-                    async move {
-                        let items = thread_processor
-                            .daemon_list_items(ThreadItemsListParams {
-                                thread_id: thread_id.clone(),
-                                defer_images: false,
-                                turn_id: Some(turn.id.clone()),
-                                cursor: None,
-                                limit: Some(response::READ_ITEMS_PER_TURN),
-                                sort_direction: Some(SortDirection::Desc),
-                                defer_output: None,
-                            })
-                            .await
-                            .map_err(|err| err.message)?;
-                        turn.items = items
-                            .data
-                            .into_iter()
-                            .rev()
-                            .map(|entry| entry.item)
-                            .collect();
-                        Ok::<_, String>(turn)
-                    }
-                }))
-                .await?;
+                let entries =
+                    futures::future::try_join_all(page.data.into_iter().map(|mut turn| {
+                        let thread_processor = &handles.thread_processor;
+                        let thread_id = &arguments.thread_id;
+                        async move {
+                            let items = thread_processor
+                                .daemon_list_items(ThreadItemsListParams {
+                                    thread_id: thread_id.clone(),
+                                    defer_images: false,
+                                    turn_id: Some(turn.id.clone()),
+                                    cursor: ItemPages::request(item_cursor, &turn.id),
+                                    limit: Some(response::READ_ITEMS_PER_TURN),
+                                    sort_direction: Some(SortDirection::Desc),
+                                    defer_output: None,
+                                })
+                                .await
+                                .map_err(|err| err.message)?;
+                            turn.items = items
+                                .data
+                                .into_iter()
+                                .rev()
+                                .map(|entry| entry.item)
+                                .collect();
+                            Ok::<_, String>((turn, items.next_cursor))
+                        }
+                    }))
+                    .await?;
+                let turns = entries
+                    .into_iter()
+                    .map(|(turn, next)| {
+                        pages.record(&turn, next);
+                        turn
+                    })
+                    .collect::<Vec<_>>();
                 (turns, page.next_cursor)
             } else {
                 let full = handles
@@ -192,14 +203,32 @@ async fn execute_inner(
                     .thread;
                 response::page(&full.turns, arguments.cursor.as_deref(), turn_limit)?
             };
-            Ok(response::read(
-                &thread,
-                &turns,
-                next_cursor,
-                turn_limit,
-                arguments.include_outputs == Some(true),
-                output_chars,
-            ))
+            if !paginated {
+                pages.legacy(&mut turns, item_cursor)?;
+            }
+            let mut result = pages.finish(
+                response::read(
+                    &thread,
+                    &turns,
+                    next_cursor,
+                    turn_limit,
+                    arguments.include_outputs == Some(true),
+                    output_chars,
+                ),
+                item_cursor,
+            )?;
+            if let Ok(caller) = handles.thread_manager.get_thread(caller_thread_id).await {
+                let config = caller.config_snapshot().await;
+                if config.thread_source.as_ref().map(|source| source.as_str())
+                    == Some(codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT)
+                    && config
+                        .forked_from_thread_id
+                        .is_some_and(|parent| parent.to_string() == arguments.thread_id)
+                {
+                    response::main_worker_targets(&mut result);
+                }
+            }
+            Ok(result)
         }
         "create_thread" => {
             let arguments: CreateArguments = parse_arguments(arguments)?;

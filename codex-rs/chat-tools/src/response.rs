@@ -16,6 +16,7 @@ use codex_utils_path_uri::LegacyAppPathString;
 use serde_json::Value;
 use serde_json::json;
 
+mod activity;
 mod budget;
 mod delegation;
 mod pagination;
@@ -27,6 +28,8 @@ pub(crate) use delegation::envelope;
 use delegation::marked_delegation_text;
 pub(crate) use delegation::parse_delegated_prompt;
 use delegation::parse_delegated_tool_output;
+pub use pagination::ItemCursor;
+pub use pagination::ItemPages;
 pub use pagination::page;
 
 pub const DEFAULT_OUTPUT_CHARS: usize = 2_000;

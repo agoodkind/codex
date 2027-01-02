@@ -29,6 +29,7 @@ pub struct ListArguments {
 pub struct ReadArguments {
     pub thread_id: String,
     pub cursor: Option<String>,
+    pub item_cursor: Option<response::ItemCursor>,
     pub turn_limit: Option<u32>,
     pub include_outputs: Option<bool>,
     pub max_output_chars_per_item: Option<usize>,

@@ -551,6 +551,28 @@ async fn read_thread_returns_the_newest_twenty_items_in_order() -> color_eyre::R
             .map(|item| item["id"].as_str().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(ids, expected);
+        let cursor = &read["turns"][0]["nextItemCursor"];
+        let earlier = response_json(
+            call_tool(
+                &server,
+                &source,
+                "read_thread",
+                json!({"threadId":target,"itemCursor":cursor,"includeOutputs":include_outputs}),
+            )
+            .await,
+        );
+        let page = &earlier["turns"][0];
+        let ids = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            (0..7).map(|i| format!("older-{i}")).collect::<Vec<_>>()
+        );
+        assert!(page.get("nextItemCursor").is_none());
     }
     Ok(())
 }
@@ -644,12 +666,15 @@ stream_max_retries = 0
     let expected = response_json(result.clone());
     assert_eq!(expected["truncated"], true);
     assert_eq!(expected["pathScope"], "source chat only");
+    let items = &expected["turns"][0]["items"];
+    assert_eq!(items[1]["id"], "persisted-tool");
+    assert_eq!(items[1]["truncated"], true);
     assert_eq!(
-        expected["turns"][0]["items"],
-        json!([{
+        items[0],
+        json!({
             "type": "agentMessage", "id": "persisted-message", "phase": "final_answer",
             "text": "Persisted assistant output".repeat(120)
-        }])
+        })
     );
     assert_eq!(expected["page"]["order"], "newest_first");
     tokio::time::timeout(Duration::from_secs(/*secs*/ 30), async {

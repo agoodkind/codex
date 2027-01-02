@@ -9,24 +9,10 @@ pub fn serialize(mut value: Value) -> Result<String, String> {
     }
 
     value["truncated"] = Value::Bool(true);
-    if let Some(turns) = value.get_mut("turns").and_then(Value::as_array_mut) {
-        for turn in turns {
-            let answer = turn["items"]
-                .as_array()
-                .and_then(|items| items.iter().rfind(|item| item["type"] == "agentMessage"));
-            *turn = json!({
-                "id": turn["id"],
-                "status": turn["status"],
-                "error": turn["error"].as_object().map(|error| json!({"message": error["message"]})),
-                "items": answer.cloned().into_iter().collect::<Vec<_>>(),
-                "truncated": true
-            });
-        }
-        value["thread"] = json!({
-            "id": value["thread"]["id"],
-            "status": value["thread"]["status"]
-        });
-    } else if let Some(polls) = value.get_mut("polls").and_then(Value::as_array_mut) {
+    if value["turns"].is_array() {
+        return super::activity::fit(value);
+    }
+    if let Some(polls) = value.get_mut("polls").and_then(Value::as_array_mut) {
         for poll in polls {
             *poll = json!({
                 "schemaVersion": poll["schemaVersion"],

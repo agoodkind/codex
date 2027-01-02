@@ -121,6 +121,7 @@ fn tool_definitions() -> Vec<Tool> {
             json!({
                 "threadId": thread_id,
                 "cursor": {"type": "string"},
+                "itemCursor": {"type":"object","properties":{"turnId":{"type":"string"},"cursor":{"type":"string"}},"required":["turnId","cursor"],"additionalProperties":false,"description":"For older activity in a turn, pass its nextItemCursor with the original cursor and turnLimit."},
                 "turnLimit": {"type": "integer", "minimum": 1, "maximum": tools::MAX_READ_TURN_LIMIT},
                 "includeOutputs": {"type": "boolean"},
                 "maxOutputCharsPerItem": {"type": "integer", "minimum": 0, "maximum": tools::MAX_OUTPUT_CHARS}

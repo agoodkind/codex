@@ -12,6 +12,19 @@ pub(super) use codex_chat_tools::response::serialize;
 pub(super) use codex_chat_tools::response::truncate;
 use serde_json::Value;
 
+// A path such as /root/audit can identify a different worker in each chat.
+pub(super) fn main_worker_targets(result: &mut Value) {
+    for turn in result["turns"].as_array_mut().into_iter().flatten() {
+        for item in turn["items"].as_array_mut().into_iter().flatten() {
+            if item["type"] == "subAgentActivity"
+                && let Some(id) = item["agentThreadId"].as_str()
+            {
+                item["target"] = Value::String(format!("main:{id}"));
+            }
+        }
+    }
+}
+
 pub(super) fn read(
     thread: &Thread,
     turns: &[Turn],

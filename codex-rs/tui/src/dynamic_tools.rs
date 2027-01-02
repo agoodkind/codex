@@ -113,6 +113,7 @@ struct ListArguments {
 struct ReadArguments {
     thread_id: String,
     cursor: Option<String>,
+    item_cursor: Option<codex_chat_tools::response::ItemCursor>,
     turn_limit: Option<u32>,
     include_outputs: Option<bool>,
     max_output_chars_per_item: Option<usize>,
@@ -196,6 +197,7 @@ pub(crate) fn tool_specs() -> Vec<DynamicToolSpec> {
             json!({
                 "threadId": thread_id,
                 "cursor": {"type": "string"},
+                "itemCursor": {"type":"object","properties":{"turnId":{"type":"string"},"cursor":{"type":"string"}},"required":["turnId","cursor"],"additionalProperties":false,"description":"For older activity in a turn, pass its nextItemCursor with the original cursor and turnLimit."},
                 "turnLimit": {"type": "integer", "minimum": 1, "maximum": MAX_READ_TURN_LIMIT},
                 "includeOutputs": {"type": "boolean"},
                 "maxOutputCharsPerItem": {"type": "integer", "minimum": 0, "maximum": MAX_OUTPUT_CHARS}
@@ -484,6 +486,9 @@ async fn execute_inner(
             } else {
                 read_thread(&handle, &arguments.thread_id).await?
             };
+            use codex_chat_tools::response::ItemPages;
+            let mut pages = ItemPages::default();
+            let item_cursor = arguments.item_cursor.as_ref();
             let paginated = thread.history_mode == ThreadHistoryMode::Paginated;
             let page: Result<TurnsPage, TypedRequestError> =
                 if let AppServerRequestHandle::Cloud(cloud) = &handle {
@@ -518,9 +523,9 @@ async fn execute_inner(
                         })
                         .await
                 };
-            let (turns, next_cursor) = match page {
+            let (mut turns, next_cursor) = match page {
                 Ok(page) if paginated && !matches!(&handle, AppServerRequestHandle::Cloud(_)) => {
-                    let turns =
+                    let entries =
                         futures::future::try_join_all(page.data.into_iter().map(|mut turn| {
                             let handle = &handle;
                             let thread_id = &arguments.thread_id;
@@ -532,7 +537,7 @@ async fn execute_inner(
                                             thread_id: thread_id.clone(),
                                             defer_images: false,
                                             turn_id: Some(turn.id.clone()),
-                                            cursor: None,
+                                            cursor: ItemPages::request(item_cursor, &turn.id),
                                             limit: Some(READ_ITEMS_PER_TURN),
                                             sort_direction: Some(SortDirection::Desc),
                                             defer_output: None,
@@ -545,10 +550,17 @@ async fn execute_inner(
                                     .rev()
                                     .map(|entry| entry.item)
                                     .collect();
-                                Ok::<_, String>(turn)
+                                Ok::<_, String>((turn, items.next_cursor))
                             }
                         }))
                         .await?;
+                    let turns = entries
+                        .into_iter()
+                        .map(|(turn, next)| {
+                            pages.record(&turn, next);
+                            turn
+                        })
+                        .collect::<Vec<_>>();
                     (turns, page.next_cursor)
                 }
                 Ok(page) => (page.data, page.next_cursor),
@@ -593,8 +605,11 @@ async fn execute_inner(
             {
                 return Err("Cloud sign-in changed. Reopen Cloud and try again.".into());
             }
+            if !paginated {
+                pages.legacy(&mut turns, item_cursor)?;
+            }
             let mut owners = HashMap::new();
-            Ok(json!({
+            pages.finish(json!({
                 "schemaVersion": 1,
                 // Another chat can reuse the same machine name. This covers all
                 // returned paths, including attachments and older records.
@@ -617,7 +632,7 @@ async fn execute_inner(
                     "nextCursor": next_cursor
                 },
                 "turns": turns.iter().map(|turn| summarize_turn(turn, arguments.include_outputs == Some(true), output_chars, &mut owners)).collect::<Vec<_>>(),
-            }))
+            }),item_cursor)
         }
         "create_thread" => {
             let arguments: CreateArguments = parse_arguments(params.arguments)?;
