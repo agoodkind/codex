@@ -598,7 +598,7 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-Hover over a preview or select a draft attachment with the keyboard. A blue outline marks the active image. Only the selected, hovered, or pressed icon turns blue. The background stays unchanged. Larger images include text beside the icons when space allows.
+Hover over a preview or select a draft attachment with the keyboard. A blue outline marks the active image. Only the selected, hovered, or pressed icon turns blue. Codex draws the icons at the size of the terminal cells and leaves the background visible around them. Larger images include text beside the icons when space allows.
 
 | Corner | Action |
 | --- | --- |
@@ -1041,7 +1041,7 @@ Fork Rust tests:
 | Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
 | [Terminal input framing](../codex-rs/terminal-drop/src/framing/tests.rs) | The tests distinguish partial drop reports from keyboard input. |
 | [Terminal transfers](../codex-rs/terminal-drop/src/tests.rs) | The tests check chunk completion, cancellation and local file limits. |
-| Chat image previews | The tests check corner placement, image selection and arrow navigation across rows, keyboard hints, and image actions during questions. They also cover repeated files, split chats, and full-screen controls in narrow terminals. |
+| Chat image previews | The tests check icon size, transparent backgrounds, selection colors, arrow navigation across rows, keyboard hints, and image actions during questions. They also cover repeated files, split chats, and full-screen controls in narrow terminals. |
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |

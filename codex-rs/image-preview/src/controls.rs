@@ -1,8 +1,9 @@
-//! [ag] Keep controls in terminal cells outside the image pixels.
+//! [ag] Size corner targets in terminal cells, including optional text beside each icon.
 use crate::Action;
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
+pub const ICON_COLUMNS: u16 = 2;
 pub const TRASH: &str = "×";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,27 +15,24 @@ pub enum Corners {
 
 impl Corners {
     pub fn buttons(self, area: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let visible = self != Self::Hidden && area.width >= 4 && area.height >= 2;
-        let remove = TRASH;
-        // Leave a second cell for fonts that draw the full-screen symbol wider than one cell.
+        let visible = self != Self::Hidden && area.width >= 2 * ICON_COLUMNS && area.height >= 2;
         let (widen, fullscreen) = if area.width >= 24 && area.height >= 4 {
-            ("←→ Widen", "Full screen ⛶ ")
+            (" Widen", "Full screen ")
         } else if area.width >= 14 && area.height >= 4 {
-            ("←→ Widen", "⛶ ")
+            (" Widen", "")
         } else {
-            ("←→", "⛶ ")
+            ("", "")
         };
         let right = |y, label: &str| {
-            let width = label.width() as u16;
+            let width = ICON_COLUMNS + label.width() as u16;
             Rect::new(area.right().saturating_sub(width), y, width, 1)
         };
         let bottom = area.bottom().saturating_sub(1);
         [
-            (visible && self == Self::Draft)
-                .then(|| (right(area.y, remove), remove, Action::Remove)),
+            (visible && self == Self::Draft).then(|| (right(area.y, ""), "", Action::Remove)),
             visible.then(|| {
                 (
-                    Rect::new(area.x, bottom, widen.width() as u16, 1),
+                    Rect::new(area.x, bottom, ICON_COLUMNS + widen.width() as u16, 1),
                     widen,
                     Action::Widen,
                 )

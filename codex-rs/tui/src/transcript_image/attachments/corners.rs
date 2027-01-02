@@ -1,12 +1,23 @@
 //! [ag] Keep inline controls in terminal cells at the corners of the preview.
+use super::Action;
 use super::Corners;
 use super::TranscriptImage;
 use crate::custom_terminal::Frame;
 use crate::transcript_image::ImagePlacement;
+use codex_image_preview::ICON_COLUMNS;
 use image::Rgba;
+use image::RgbaImage;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use std::sync::Arc;
 use std::sync::Weak;
+
+struct CornerIcon {
+    action: Action,
+    selected: bool,
+    background: (u8, u8, u8),
+    image: Arc<TranscriptImage>,
+}
 
 #[derive(Default)]
 pub(crate) struct Overlay {
@@ -14,6 +25,7 @@ pub(crate) struct Overlay {
     source: Weak<TranscriptImage>,
     corners: Option<Corners>,
     strips: Vec<ImagePlacement>,
+    icons: Vec<CornerIcon>,
 }
 
 impl Overlay {
@@ -43,7 +55,13 @@ impl Overlay {
         marked
     }
 
-    pub(crate) fn show(&mut self, frame: &mut Frame<'_>, index: usize, corners: Corners) {
+    pub(crate) fn show(
+        &mut self,
+        frame: &mut Frame<'_>,
+        index: usize,
+        corners: Corners,
+        active: Option<Rect>,
+    ) {
         let original = frame.image_placements.remove(index);
         let image = &original.image;
         let area = Rect::new(0, 0, image.columns, image.rows);
@@ -51,6 +69,7 @@ impl Overlay {
         if !self.source.ptr_eq(&source) || self.corners != Some(corners) {
             self.source = source;
             self.corners = Some(corners);
+            self.icons.clear();
             self.prepare(image, area, corners);
         }
 
@@ -69,18 +88,37 @@ impl Overlay {
                 rect.height,
             )
         };
-        for (rect, label, _) in corners.buttons(area) {
-            if visible.intersects(rect) {
-                let button = translate(rect);
+        let mut pieces = Vec::new();
+        for (rect, label, action) in corners.buttons(area) {
+            if !visible.intersects(rect) {
+                continue;
+            }
+            let button = translate(rect);
+            let (x, label_x) = if action == Action::Widen {
+                (button.x, button.x + ICON_COLUMNS)
+            } else {
+                (button.right() - ICON_COLUMNS, button.x)
+            };
+            let background = match frame.buffer[(x, button.y)].bg {
+                Color::Rgb(r, g, b) => (r, g, b),
+                _ => crate::terminal_palette::default_bg().unwrap_or((48, 48, 48)),
+            };
+            if !label.is_empty() {
                 frame.buffer.set_string(
-                    button.x,
+                    label_x,
                     button.y,
                     label,
                     crate::style::footer_hint_label_style(),
                 );
             }
+            pieces.push(ImagePlacement {
+                area: Rect::new(x, button.y, ICON_COLUMNS, 1),
+                image: self.icon(image, action, active == Some(button), background),
+                first_row: 0,
+                file: None,
+                terminal_id: None,
+            });
         }
-        let mut pieces = Vec::new();
         for strip in &self.strips {
             let clip = strip.area.intersection(visible);
             if !clip.is_empty() {
@@ -91,6 +129,50 @@ impl Overlay {
             }
         }
         frame.image_placements.splice(index..index, pieces);
+    }
+
+    fn icon(
+        &mut self,
+        source: &TranscriptImage,
+        action: Action,
+        selected: bool,
+        bg: (u8, u8, u8),
+    ) -> Arc<TranscriptImage> {
+        if let Some(cached) = self.icons.iter().find(|icon| {
+            icon.action == action && icon.selected == selected && icon.background == bg
+        }) {
+            return Arc::clone(&cached.image);
+        }
+        let width = source.cell_width * u32::from(ICON_COLUMNS);
+        let height = source.cell_height;
+        let light = crate::color::is_light(bg);
+        let ink = match (selected, light) {
+            (true, false) => [62, 181, 255],
+            (true, true) => [0, 100, 175],
+            (false, true) => [64, 64, 68],
+            (false, false) => [197, 197, 202],
+        };
+        let pixels = icon_pixels(action, width, height, [bg.0, bg.1, bg.2], ink);
+        let icon = Arc::new(TranscriptImage {
+            columns: ICON_COLUMNS,
+            rows: 1,
+            pixels,
+            protocol: source.protocol,
+            survives_history_insertion: source.survives_history_insertion,
+            cell_width: source.cell_width,
+            cell_height: source.cell_height,
+        });
+        // Cache at most the resting and highlighted forms of each corner.
+        if self.icons.len() >= 6 {
+            self.icons.clear();
+        }
+        self.icons.push(CornerIcon {
+            action,
+            selected,
+            background: bg,
+            image: Arc::clone(&icon),
+        });
+        icon
     }
 
     // Kitty placeholders and Sixel pixels can cover text. Only crop the two
@@ -141,4 +223,40 @@ impl Overlay {
             terminal_id: None,
         });
     }
+}
+
+// Draw in a centered 24-unit square. Sample each pixel on a 4 by 4 grid
+// so small diagonals keep their weight across terminal fonts and densities.
+fn icon_pixels(action: Action, width: u32, height: u32, bg: [u8; 3], ink: [u8; 3]) -> RgbaImage {
+    let scale = 24.0 / width.min(height).max(1) as f32;
+    let inside = |x: f32, y: f32| {
+        let x = x.abs();
+        let y = y.abs();
+        match action {
+            Action::Remove => (x - y).abs() <= 1.5 && x + y <= 8.4,
+            Action::Fullscreen => x.max(y) <= 9.25 && x.max(y) >= 7.0 && x.min(y) >= 2.5,
+            Action::Widen => {
+                (0.875..=10.5).contains(&x) && y <= 1.125
+                    || (x + y - 10.5).abs() <= 1.6 && x - y >= 3.0 && x <= 11.5
+            }
+            _ => unreachable!("only inline controls have corner icons"),
+        }
+    };
+    RgbaImage::from_fn(width, height, |px, py| {
+        let mut count = 0u16;
+        for sy in 0..4 {
+            for sx in 0..4 {
+                let x = (px as f32 + (sx as f32 + 0.5) / 4.0 - width as f32 / 2.0) * scale;
+                let y = (py as f32 + (sy as f32 + 0.5) / 4.0 - height as f32 / 2.0) * scale;
+                count += u16::from(inside(x, y));
+            }
+        }
+        if count == 0 {
+            return Rgba([0; 4]);
+        }
+        let channel = |index: usize| {
+            ((u16::from(bg[index]) * (16 - count) + u16::from(ink[index]) * count + 8) / 16) as u8
+        };
+        Rgba([channel(0), channel(1), channel(2), 255])
+    })
 }

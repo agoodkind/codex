@@ -15,6 +15,7 @@ mod tests;
 mod viewer;
 
 pub use controls::Corners;
+pub use controls::ICON_COLUMNS;
 pub use controls::Lightbox;
 pub use controls::TRASH;
 pub use draft_layout::DraftLayout;

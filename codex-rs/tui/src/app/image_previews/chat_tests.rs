@@ -60,8 +60,12 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                         .all(|p| area.intersection(p.area) == p.area)
                 );
                 let controls = buffer_text(frame.buffer);
-                assert!(controls.contains("←→"));
-                assert!(controls.contains('⛶'));
+                assert!(
+                    frame
+                        .image_placements
+                        .iter()
+                        .any(|p| p.area.x == area.x && p.area.bottom() == area.bottom())
+                );
                 assert!(!controls.contains("Open externally"));
                 assert!(!controls.contains('×'));
                 return area;
@@ -229,8 +233,11 @@ async fn ag_question_panel_allows_transcript_image_actions() -> color_eyre::Resu
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, area.x, area.y));
     app.render_owned_transcript(&mut tui, size)?;
     let text = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert!(text.contains("←→"));
-    assert!(text.contains('⛶'));
+    let controls = &app.chat_widget.fork.previews.controls;
+    assert_eq!(controls.len(), 2);
+    for hit in controls {
+        assert!(!corner_is_blue(&tui.retained_images, hit));
+    }
     assert!(!text.contains("Open externally"));
     click(&mut app, &tui, area, Action::Fullscreen);
     app.render_owned_transcript(&mut tui, size)?;

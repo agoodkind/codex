@@ -13,6 +13,19 @@ use ratatui::layout::Position;
 #[path = "chat_tests.rs"]
 mod chat_tests;
 
+fn corner_is_blue(images: &[ImagePlacement], hit: &Hit) -> bool {
+    let icon = images
+        .iter()
+        .find(|image| image.area == hit.area)
+        .expect("corner image");
+    let pixels = &icon.image.pixels;
+    assert_eq!(pixels[(0, 0)].0[3], 0);
+    assert_eq!(pixels.width(), 2 * icon.image.cell_width);
+    assert_eq!(pixels.height(), icon.image.cell_height);
+    assert!(pixels.pixels().any(|pixel| pixel != &pixels[(0, 0)]));
+    pixels.pixels().any(|pixel| pixel.0 == [62, 181, 255, 255])
+}
+
 fn center(area: Rect) -> Position {
     Position::new(area.x + area.width / 2, area.y + area.height / 2)
 }
@@ -83,9 +96,15 @@ async fn ag_inline_controls_scroll_with_their_image_rows() -> color_eyre::Result
             file: None,
             terminal_id: None,
         });
-        overlay.show(&mut frame, 0, Corners::Draft);
+        overlay.show(&mut frame, 0, Corners::Draft, None);
         let text = buffer_text(frame.buffer);
-        assert_eq!(text.contains('×'), first_row == 0);
+        assert_eq!(
+            frame
+                .image_placements
+                .iter()
+                .any(|p| p.area == Rect::new(36, 1, 2, 1)),
+            first_row == 0
+        );
         assert!(!text.contains("Open externally"));
         assert_eq!(text.contains("Widen"), first_row == 2);
         assert_eq!(text.contains("Full screen"), first_row == 2);
@@ -156,32 +175,25 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let point = center(tile);
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, point.x, point.y));
     app.render_owned_transcript(&mut tui, size)?;
-    let hovered = last_rendered_buffer(&tui.terminal);
-    assert!(buffer_text(hovered).contains('⛶'));
-    assert!(buffer_text(hovered).contains("←→"));
-    assert!(buffer_text(hovered).contains('×'));
     let toolbar = app.chat_widget.fork.previews.controls.clone();
     assert_eq!(toolbar.len(), 3);
     for hit in &toolbar {
         assert_eq!(hit.area.intersection(tile), hit.area);
         assert_eq!(app.hovered_preview(Some(center(hit.area))), Some(tile));
     }
-    let highlighted = |buffer: &ratatui::buffer::Buffer| {
+    let highlighted = |images: &[ImagePlacement]| {
         toolbar
             .iter()
-            .filter(|hit| buffer[center(hit.area)].fg == ratatui::style::Color::Rgb(62, 181, 255))
+            .filter(|hit| corner_is_blue(images, hit))
             .map(|hit| hit.action)
             .collect::<Vec<_>>()
     };
-    assert!(highlighted(hovered).is_empty());
+    assert!(highlighted(&tui.retained_images).is_empty());
     for hit in &toolbar {
         let point = center(hit.area);
         app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, point.x, point.y));
         app.render_owned_transcript(&mut tui, size)?;
-        assert_eq!(
-            highlighted(last_rendered_buffer(&tui.terminal)),
-            [hit.action]
-        );
+        assert_eq!(highlighted(&tui.retained_images), [hit.action]);
     }
     let gap = Position::new(tile.x, tile.bottom());
     assert_eq!(app.hovered_preview(Some(gap)), None);
@@ -196,11 +208,11 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
         app.observe_pointer(&mut tui, &event);
         app.preview_input(&tui, &event, |_, _| panic!("release outside the button"));
         app.render_owned_transcript(&mut tui, size)?;
-        let active = highlighted(last_rendered_buffer(&tui.terminal));
         if matches!(kind, MouseEventKind::Up(_)) {
-            assert!(active.is_empty());
+            assert!(app.chat_widget.fork.previews.controls.is_empty());
+            assert!(tui.retained_images.iter().any(|image| image.area == tile));
         } else {
-            assert_eq!(active, [Action::Remove]);
+            assert_eq!(highlighted(&tui.retained_images), [Action::Remove]);
         }
     }
     hover_draft(&mut app, &mut tui, tile)?;
@@ -210,10 +222,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
             .iter()
             .filter(|p| p.area.contains(pos))
             .count();
-        assert_eq!(
-            covered,
-            usize::from(!toolbar.iter().any(|hit| hit.area.contains(pos)))
-        );
+        assert_eq!(covered, 1);
     }
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, 0, 0));
     app.render_owned_transcript(&mut tui, size)?;
@@ -416,7 +425,7 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
             assert!(!button.modifier.contains(ratatui::style::Modifier::REVERSED));
             assert_eq!(button.bg, buffer[(hit.hover.x, hit.hover.y)].bg);
             assert_eq!(
-                buffer[center(hit.area)].fg == ratatui::style::Color::Rgb(62, 181, 255),
+                corner_is_blue(&tui.retained_images, hit),
                 hit.action == expected
             );
         }

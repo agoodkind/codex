@@ -432,7 +432,6 @@ impl App {
             .overlay
             .highlighted(&placement.image);
         let viewer = &mut self.chat_widget.fork.previews;
-        viewer.overlay.show(frame, index, corners);
         viewer.controls.extend(hits.into_iter().filter(|hit| {
             hit.hover == area && !matches!(hit.action, Action::Toggle | Action::CollapseRow)
         }));
@@ -451,6 +450,11 @@ impl App {
             })
             .map(|hit| hit.area)
             .or_else(|| self.hovered_image_button(pointer));
+        self.chat_widget
+            .fork
+            .previews
+            .overlay
+            .show(frame, index, corners, active);
         if let Some(button) = active {
             frame.buffer.set_style(
                 button,
