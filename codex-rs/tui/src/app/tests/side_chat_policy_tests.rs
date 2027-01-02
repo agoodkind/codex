@@ -23,8 +23,9 @@ pub(super) async fn ask(
     thread: ThreadId,
     text: &str,
 ) -> Result<responses::ResponsesRequest> {
-    let mock = responses::mount_sse_once(
+    let mock = responses::mount_sse_once_match(
         model,
+        wiremock::matchers::header("thread-id", thread.to_string()),
         responses::sse(vec![
             responses::ev_assistant_message("reply", "Answer"),
             responses::ev_completed("done"),
