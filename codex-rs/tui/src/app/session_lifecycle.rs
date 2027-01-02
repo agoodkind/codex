@@ -552,6 +552,7 @@ impl App {
                     self.sync_agent_picker_thread(thread_id);
                 }
                 if started.blocks_direct_input {
+                    self.remember_sidebar_model(thread_id, Some(&started.session.model)); // [ag]
                     self.agents_mut().mark_parent_owned(thread_id);
                 }
                 (started.session, started.turns, true)
@@ -579,6 +580,7 @@ impl App {
                 }
                 // `thread/read` can seed replay state, but it does not attach the app-server
                 // listener that `thread/resume` establishes, so treat this path as replay-only.
+                self.remember_sidebar_model(thread_id, thread.model.as_deref()); // [ag]
                 session.model.clear();
                 if external_writer {
                     app_server.freeze_viewed_receipt(thread_id);

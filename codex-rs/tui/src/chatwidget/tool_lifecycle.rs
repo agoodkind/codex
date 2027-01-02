@@ -219,6 +219,7 @@ impl ChatWidget {
     }
 
     fn handle_sub_agent_activity_now(&mut self, item: ThreadItemPayload) {
+        let item = self.label_agent_activity(item); // [ag]
         if let Some(cell) = multi_agents::sub_agent_activity_history_cell(&item, |id| {
             self.collab_agent_metadata(id)
         }) {

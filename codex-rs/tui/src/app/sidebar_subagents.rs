@@ -218,6 +218,27 @@ impl App {
         active
     }
 
+    pub(super) fn remember_sidebar_model(&mut self, id: ThreadId, model: Option<&str>) {
+        if let Some(root) = self.root_thread_id()
+            && root != id
+            && self.is_sidebar_agent(id)
+            && let Some(parent) = self.view_for_thread_mut(root)
+        {
+            parent.chat_widget.remember_agent_model(id, model);
+        }
+    }
+
+    pub(super) fn agent_footer(&self, width: u16) -> ratatui::text::Line<'static> {
+        let model = self
+            .docked_agent()
+            .and_then(|(root, id)| self.view_for_thread(root)?.chat_widget.agent_model_name(id));
+        crate::multi_agents::identity::model_footer(
+            model,
+            width,
+            self.local_settings.tui.status_line_use_colors,
+        )
+    }
+
     pub(super) fn displayed_docked_agent(&self) -> Option<(ThreadId, ThreadId)> {
         self.docked_agent()
             .filter(|(_, agent)| Some(*agent) == self.current_displayed_thread_id())
@@ -444,6 +465,7 @@ impl App {
                     && let Ok(child) = ThreadId::from_string(&e.thread.id)
                     && self.confirm_sidebar_agent(parent, child)
                 {
+                    self.remember_sidebar_model(child, e.thread.model.as_deref());
                     self.upsert_agent_picker_thread(
                         child,
                         e.thread.agent_nickname.clone(),
@@ -486,6 +508,9 @@ impl App {
                 };
                 if let Some(activity) = sub_agent_activity_display(item) {
                     if self.register_sidebar_agent(parent, activity.thread_id) {
+                        if let ThreadItemPayload::SubAgentActivity { model, .. } = item {
+                            self.remember_sidebar_model(activity.thread_id, model.as_deref());
+                        }
                         self.discover_observed_sidebar_agent(activity.thread_id);
                         self.record_sub_agent_activity(activity);
                         self.chat_widget.request_redraw();

@@ -84,6 +84,7 @@ pub(super) fn activity(
         kind,
         agent_path,
         agent_thread_id,
+        model,
         ..
     } = item
     else {
@@ -106,6 +107,11 @@ pub(super) fn activity(
     } else {
         title.line.push_span(job(agent_path));
     }
+    if let Some(name) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        title
+            .line
+            .push_span(format!(" [{name}]").dim().italic().not_bold());
+    }
     Some((collab_event(title, Vec::new()), missing))
 }
 
@@ -114,6 +120,26 @@ pub(crate) fn chat_heading(id: ThreadId, action: &str, peer: String) -> Hyperlin
     title.line.spans.extend(styled(id, peer).spans);
     title.line = title.line.dim();
     title
+}
+
+pub(crate) fn model_footer(
+    model: Option<String>,
+    width: u16,
+    use_theme_colors: bool,
+) -> Line<'static> {
+    let Some(model) = model else {
+        return Line::default();
+    };
+    let line = crate::bottom_pane::status_line_from_segments(
+        [(crate::bottom_pane::StatusLineItem::ModelName, model)],
+        use_theme_colors,
+        /*thread_id*/ None,
+        /*pull_request_url*/ None,
+    );
+    crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
+        line.map(|segment| segment.line).unwrap_or_default(),
+        usize::from(width),
+    )
 }
 
 #[cfg(test)]
