@@ -21,13 +21,8 @@ impl Message {
         format!("{} {}", self.action, self.label)
     }
 
-    pub(crate) fn lines(&self) -> Vec<HyperlinkLine> {
-        crate::multi_agents::identity::chat_message(
-            self.id,
-            self.action,
-            self.label.clone(),
-            &self.body,
-        )
+    pub(crate) fn title(&self) -> HyperlinkLine {
+        crate::multi_agents::identity::chat_heading(self.id, self.action, self.label.clone())
     }
 
     pub(crate) fn from_cell(cell: &dyn HistoryCell) -> Option<&Self> {

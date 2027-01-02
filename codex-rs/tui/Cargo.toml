@@ -69,6 +69,7 @@ codex-arg0 = { workspace = true }
 codex-backend-client = { workspace = true }
 codex-install-context = { workspace = true }
 codex-cloud-config = { workspace = true }
+codex-chat-tools = { workspace = true }
 codex-command-results = { workspace = true }
 codex-compaction-policy = { workspace = true }
 codex-config = { workspace = true }

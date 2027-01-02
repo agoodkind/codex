@@ -96,7 +96,7 @@ fn tool_definitions() -> Vec<Tool> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         (
             "send_message_to_claude",
-            "Send plain text to a local Claude Code chat by exact sessionId from list_claude_sessions, a Claude mention or an incoming message. Send only when requested. A successful write does not confirm the recipient read it.",
+            codex_chat_tools::SEND_TO_CLAUDE,
             json!({"sessionId": thread_id, "prompt": prompt}),
             vec!["sessionId", "prompt"],
             false,
@@ -153,7 +153,7 @@ fn tool_definitions() -> Vec<Tool> {
         ),
         (
             "send_message_to_thread",
-            "Send a message to an existing Codex chat. An active chat receives it during work. An idle chat starts a turn. Acceptance does not confirm that the model read it. Omit model unless the user explicitly requests an override.",
+            codex_chat_tools::SEND_TO_THREAD,
             json!({
                 "threadId": thread_id,
                 "prompt": prompt,

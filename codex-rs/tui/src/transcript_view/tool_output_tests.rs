@@ -58,6 +58,10 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
         },
         false,
     );
+    let mut live = TranscriptView::default();
+    let sending = parked_screen(&mut live, &[], Some(&sent));
+    assert!(sending.contains("Sending message to"), "{sending}");
+    assert!(!sending.contains("private outgoing"), "{sending}");
     sent.complete(
         Duration::ZERO,
         Ok(CallToolResult {
@@ -75,33 +79,60 @@ fn ag_thread_message_disclosures_keep_each_body_and_sender_separate() {
     ];
     let mut view = TranscriptView::default();
     let narrow = parked_screen(&mut view, &cells, None);
-    assert!(narrow.contains("Second reply"), "{narrow}");
+    assert!(
+        !narrow.contains("reply") && !narrow.contains("private outgoing"),
+        "{narrow}"
+    );
+    for width in [40, 100] {
+        let buffer = render(&mut view, &cells, width, 22);
+        let closed = text(&buffer);
+
+        assert_eq!(
+            closed.matches("▸ Received message from").count(),
+            2,
+            "{closed}"
+        );
+        assert!(
+            !closed.contains("reply") && !closed.contains("private outgoing"),
+            "{closed}"
+        );
+        for label in ["▸ Sent message to", "▸ Received message from"] {
+            let (row, line) = closed
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains(label))
+                .unwrap();
+            let column = line[..line.find(label).unwrap()].chars().count() as u16;
+            for offset in [0, 2] {
+                assert!(
+                    buffer[(column + offset, row as u16)]
+                        .modifier
+                        .contains(ratatui::style::Modifier::DIM)
+                );
+            }
+        }
+    }
     let closed = turn_screen(&mut view, &cells);
     assert!(closed.contains("(Main chat)"), "{closed}");
-    assert!(closed.contains("▸ Sent message to"), "{closed}");
-    assert_eq!(
-        closed.matches("▸ Received message from").count(),
-        2,
-        "{closed}"
-    );
-    assert!(
-        closed.contains("Second reply") && closed.contains("private outgoing"),
-        "{closed}"
-    );
-    let row = closed
-        .lines()
-        .position(|l| l.contains("Received message"))
-        .unwrap() as u16;
-    assert!(view.toggle_disclosure_at(&cells, 4, row));
-    let opened = turn_screen(&mut view, &cells);
-    assert!(
-        opened.contains("First reply")
-            && !opened.contains("**First reply**")
-            && opened.contains("**Second reply**"),
-        "{opened}"
-    );
-    assert!(view.toggle_disclosure_at(&cells, 4, row));
-    assert!(turn_screen(&mut view, &cells).contains("**First reply**"));
+    for (label, visible, hidden) in [
+        ("Sent message to", "private outgoing", "First reply"),
+        ("Received message from", "First reply", "private outgoing"),
+    ] {
+        let row = closed
+            .lines()
+            .position(|line| line.contains(label))
+            .unwrap() as u16;
+        assert!(view.toggle_disclosure_at(&cells, 4, row));
+        let opened = turn_screen(&mut view, &cells);
+        assert!(opened.contains(visible), "{opened}");
+        assert!(
+            !opened.contains(hidden) && !opened.contains("Second reply"),
+            "{opened}"
+        );
+        assert!(!opened.contains("**First reply**"), "{opened}");
+        assert!(view.toggle_disclosure_at(&cells, 4, row));
+        assert_eq!(turn_screen(&mut view, &cells), closed);
+    }
 }
 
 #[test]
