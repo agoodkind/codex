@@ -5,6 +5,24 @@ use codex_tool_policy::Picker;
 use codex_tool_policy::Questions;
 use codex_tool_policy::spawn::Providers;
 
+#[cfg(test)]
+mod tests;
+
+// A user-configured server can replace the daemon under the same name.
+pub(super) fn prefer_direct_chat_read(
+    source: &codex_mcp::McpServerSource,
+    server: &str,
+    tool: &str,
+    strict: bool,
+    omitted: ToolExposures,
+) -> bool {
+    !strict
+        && !omitted.contains(ToolExposures::DIRECT)
+        && server == "codex_threads"
+        && matches!(tool, "read_thread" | "list_threads")
+        && matches!(source, codex_mcp::McpServerSource::Extension { id, .. } if id == "daemon_threads_mcp")
+}
+
 pub(super) fn questions(turn: &TurnContext) -> Questions {
     Questions {
         enabled: turn.config.experimental_request_user_input_enabled,
