@@ -61,6 +61,17 @@ pub(super) fn describe(action: &Action, call: Option<&ExecCall>) -> Option<Phras
 fn result(result: &Outcome) -> Option<Phrase> {
     let short = result.compact.as_deref().unwrap_or(result);
     let parts = short.parts.as_slice();
+    if let ("searched", [Part::Name(scope), Part::Text(" for "), Part::Name(query)]) =
+        (short.verb, parts)
+    {
+        let mut target = HyperlinkLine::default();
+        target.push_span(Span::raw(query.clone()).bold(), None);
+        return Some(Phrase::new(
+            Family::Search(scope.clone()),
+            "Searched",
+            target,
+        ));
+    }
     if let Some(detail) = review_detail(result, short) {
         let (label, link) = match parts {
             [Part::Link(label, url)] | [Part::Text("PR "), Part::Link(label, url)] => {

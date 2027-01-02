@@ -158,6 +158,14 @@ impl Brief {
         let mut failed_read = false;
         let mut previous = "";
         let mut last_result: Option<&Outcome> = None;
+        // Leave enough room for the quoted query before shortening a live file search.
+        let reserve = if matches!(self.actions.first().map(|entry| &entry.action),
+            Some(Action::Result(ops)) if matches!(ops.as_slice(), [op] if op.verb == "looked for files containing"))
+        {
+            reserve.min(self.suffix(self.executed).len())
+        } else {
+            reserve
+        };
         let limit = available
             .saturating_sub(reserve)
             .max(available.min("Ran 2 commands".len()));
@@ -436,6 +444,18 @@ fn result_line(
     };
     group.summary.outcomes.push(results.to_vec());
     let line = group.result_line(false);
+    if line.width() > budget
+        && let [op] = results
+        && op.verb == "looked for files containing"
+        && let [Part::Name(query), Part::Text(" in "), Part::Name(scope)] = op.parts.as_slice()
+    {
+        let mut short = named("Searched for ", query);
+        if short.width() + 4 + Span::raw(scope.as_str()).width() <= budget {
+            short.push_span(" in ".into(), None);
+            short.push_span(Span::raw(scope.clone()).bold(), None);
+        }
+        return (key, short);
+    }
     if line.width() > budget
         && let [op] = results
         && op.verb == "created worktree"

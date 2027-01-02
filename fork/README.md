@@ -529,6 +529,8 @@ Expand a command group to see each action under its original heading. Codex show
 
 Open a successful action to see the original command. Open the command to read its output. Codex omits the last arrow when a successful command prints nothing or repeats the action label, including quotes around a branch name. Extra lines remain available.
 
+Ripgrep headings show the search scope and pattern, as in **Searched src and tests for timeout or retry**. Codex distinguishes file listings, matching filenames, line counts, extracted matches and context around a match. Expand a search to see its original command and result.
+
 Some commands use nonzero exit codes for ordinary results. Codex excludes empty searches, pending checks and differences between files from the failure count. When GitHub reports that a branch lacks a pull request, Codex shows the branch, as in **Checked PR for feat/delegation-mode**. If the output omits the branch, Codex keeps `gh pr view`.
 
 Codex reads literal parts of a command without expanding wildcards or evaluating shell expressions. If a command redirects output, the heading can show the log filename. Codex does not read that file to guess why the command failed.
@@ -1340,6 +1342,7 @@ Fork Rust tests:
 | [Background terminals](../codex-rs/tui/src/chatwidget/tests/background_terminals.rs) | The test checks the count across turns, interruptions, restored terminals, and command exits. |
 | [Command associations](../codex-rs/command-results/src/group/tests.rs) | The tests check failed commands, worktree associations and separate review rows. |
 | [Transcript controls](../codex-rs/transcript-format/src/disclosure/tests.rs) | The tests check link priority and navigation between groups and individual tools. |
+| [Ripgrep headings](../codex-rs/command-results/src/activity/ripgrep/tests.rs) | Tests cover search modes, paths, filters, literal patterns, alternatives and ambiguous arguments. |
 | [Tool summaries](../codex-rs/tui/src/transcript_view/outcome_tests.rs) | Tests cover inline results, review links at different widths, Make targets, directory labels, tool counts, turn collapse, and replay. |
 | [Command groups](../codex-rs/tui/src/transcript_view/outcome_tests/ordered.rs) | Tests check command order, failure totals, counter growth, rapid updates and the position of earlier text. |
 | [Mixed command results](../codex-rs/tui/src/transcript_view/outcome_tests/mixed.rs) | Tests check action labels, failure colors, row alignment after a failure, resizing and access to commands and errors. |

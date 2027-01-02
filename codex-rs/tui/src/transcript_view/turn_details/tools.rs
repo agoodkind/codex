@@ -133,6 +133,13 @@ impl TurnRow {
                 });
             let marker = state.map_or("", brief::State::mark);
             let label = title.replace(char::is_control, " ");
+            let label = if let Some(target) = label.strip_prefix("Looked for files containing ")
+                && Span::raw(label.as_str()).width() + 2 > usize::from(body_width)
+            {
+                format!("Searched for {target}")
+            } else {
+                label
+            };
             let mut line = command_line(
                 &format!("{arrow} {marker}"),
                 &label,

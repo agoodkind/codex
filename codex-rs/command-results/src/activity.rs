@@ -7,6 +7,7 @@ use super::tools::identifier;
 use super::tools::operands;
 use super::tools::option;
 mod failures;
+pub(crate) mod ripgrep; // [ag]
 mod git;
 mod github;
 mod invocation; // [ag] Identify operations inside command wrappers.

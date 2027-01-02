@@ -74,7 +74,7 @@ fn ag_closed_lookups_show_the_action_or_command() {
             "no pull requests found for branch \"feat/delegation-mode\"",
             "Checked PR for feat/delegation-mode",
         ),
-        ("rg needle src", "", "Searched files"),
+        ("rg needle src", "", "Searched src for needle"),
         ("pgrep missing", "", "Checked processes"),
     ] {
         let mut lookup = new_active_exec_command(
