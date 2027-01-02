@@ -342,7 +342,15 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
         .set_pet_image_support_for_tests(PetImageSupport::Supported(ImageProtocol::Kitty));
     app.chat_widget
         .attach_images([first.clone(), second], ClipboardPasteContext::Composer);
+    let mut frames = crate::tui::test_support::record_frame_requests(&mut tui);
     app.render_owned_transcript(&mut tui, size)?;
+    while tui.retained_images.len() < 2 {
+        frames
+            .recv()
+            .await
+            .expect("draft image should request a redraw");
+        app.render_owned_transcript(&mut tui, size)?;
+    }
     let mut opened = Vec::new();
     let mut press = |app: &mut App, tui: &Tui, key| {
         app.preview_input(
@@ -356,6 +364,13 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
     app.render_owned_transcript(&mut tui, size)?;
     let hints = buffer_text(last_rendered_buffer(&tui.terminal));
     assert!(hints.contains("Enter Enlarge"));
+    let controls = &app.chat_widget.fork.previews.controls;
+    assert_eq!(controls.len(), 3);
+    assert!(
+        controls
+            .iter()
+            .all(|hit| Some(&hit.attachment) == app.chat_widget.fork.previews.draft_focus.as_ref())
+    );
     assert!(hints.contains("Esc Back"));
     assert!(press(&mut app, &tui, KeyCode::Enter));
     app.render_owned_transcript(&mut tui, size)?;

@@ -160,7 +160,7 @@ async fn ag_split_chat_reply_uses_the_configured_thumbnail_size() -> color_eyre:
 }
 
 #[tokio::test]
-async fn ag_question_panel_keeps_transcript_previews_visible() -> color_eyre::Result<()> {
+async fn ag_question_panel_allows_transcript_image_actions() -> color_eyre::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("screen.png");
     image::RgbImage::new(320, 320).save(&path)?;
@@ -216,7 +216,7 @@ async fn ag_question_panel_keeps_transcript_previews_visible() -> color_eyre::Re
     app.render_owned_transcript(&mut tui, size)?;
     let screen = buffer_text(last_rendered_buffer(&tui.terminal));
     assert!(screen.contains("Which option?"));
-    assert!(!screen.contains("Full screen"));
+    assert!(!screen.contains("Full"));
     let hit = app
         .transcript_view
         .preview_hits()
@@ -228,17 +228,26 @@ async fn ag_question_panel_keeps_transcript_previews_visible() -> color_eyre::Re
             .iter()
             .any(|image| image.area == hit.hover)
     );
-    for kind in [
-        MouseEventKind::Down(MouseButton::Left),
-        MouseEventKind::Up(MouseButton::Left),
-    ] {
-        assert!(
-            !app.preview_input(&tui, &mouse(kind, hit.area.x, hit.area.y), |_, _| panic!(
-                "preview should not open"
-            ))
-        );
-    }
-    assert!(app.chat_widget.fork.previews.expanded_images().is_empty());
+    let escape = TuiEvent::Key(KeyCode::Esc.into());
+    let area = hit.hover;
+    app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, area.x, area.y));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Full"));
+    assert_eq!(click(&mut app, &tui, area, Action::External).len(), 1);
+    click(&mut app, &tui, area, Action::Fullscreen);
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Close"));
+    assert!(app.preview_input(&tui, &escape, |_, _| unreachable!()));
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Which option?"));
+    click(&mut app, &tui, area, Action::Toggle);
+    assert_eq!(app.chat_widget.fork.previews.expanded_images().len(), 1);
+    assert!(!app.preview_input(&tui, &escape, |_, _| unreachable!()));
+    assert!(!app.preview_input(
+        &tui,
+        &TuiEvent::Key(KeyCode::Enter.into()),
+        |_, _| unreachable!()
+    ));
     tui.set_owned_screen(false)?;
     Ok(())
 }

@@ -598,7 +598,9 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-Hover over a preview to show its controls. Small previews show a separate row for each action beneath the image. The labels grow from **Open** and **Full** to **Open externally** and **Full screen** as the preview widens. Larger previews show controls in the corners. While a question panel is open, transcript previews remain visible and the panel keeps control of input.
+Hover over a preview or highlight a draft image with the keyboard to show its controls. Compact previews show each action on a separate row below the image. The labels grow from **Open** and **Full** to **Open externally** and **Full screen** as the preview widens. Larger previews show controls in the corners.
+
+While answering a question, click a transcript image to enlarge or shrink it. The controls also let you open the image externally or view it in full screen. The question keeps keyboard focus until the full-screen viewer opens. Press **Esc** to return to the unfinished answer.
 
 Click **Remove** to delete a draft attachment. Codex removes its inline reference and renumbers the remaining images. Undo restores the attachment. Sent images do not have a remove button.
 
@@ -1029,7 +1031,7 @@ Fork Rust tests:
 | Attachment previews | The tests check large transparent PNGs, HEIF conversion, thumbnail sizes, removing and undoing draft attachments, click targets, fullscreen viewing, desktop file handling, and local and embedded images in sent messages. They also check aspect ratios, display resolution, cache reuse, and the pixel limit for Kitty and Sixel. |
 | [Terminal input framing](../codex-rs/terminal-drop/src/framing/tests.rs) | The tests distinguish partial drop reports from keyboard input. |
 | [Terminal transfers](../codex-rs/terminal-drop/src/tests.rs) | The tests check chunk completion, cancellation and local file limits. |
-| Chat image previews | The tests check text labels at each width, space for controls below wrapped previews, independent expansion, wrapping, draft keyboard actions, and preview visibility while a question panel owns input. They also cover repeated files, split chats, and full-screen corner controls in narrow terminals. |
+| Chat image previews | The tests check text labels at each width, space for controls below wrapped previews, independent expansion, wrapping, draft keyboard actions, controls on hover or keyboard focus, and image actions while answering a question. They also cover repeated files, split chats, and full-screen corner controls in narrow terminals. |
 | Terminal image instructions | The tests check that the terminal preserves custom instructions and includes image guidance once with the visualization feature on or off. |
 | Side chat model selection | `ag_side_chat_picker_only_offers_supported_session_choices`, `ag_model_changes_only_the_selected_side_chat` |
 | Side chat messaging instructions | `temporary_side_chat_sends_policy_on_its_first_request`, `saved_side_chats_preserve_the_parent_prefix_and_retire_persistent_mode`, `ag_main_chat_preserves_custom_instructions_across_side_policy_versions` |

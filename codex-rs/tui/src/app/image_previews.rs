@@ -97,6 +97,7 @@ impl App {
         self.chat_widget
             .composer_images
             .iter()
+            .filter(|_| !self.chat_widget.question_panel_visible())
             .flat_map(|images| images.draft.hits.borrow().clone())
             .chain(self.transcript_view.preview_hits())
             .collect()
@@ -105,11 +106,8 @@ impl App {
     pub(super) fn hovered_preview(&self, position: Option<Position>) -> Option<Rect> {
         let point = position?;
         let controls = &self.chat_widget.fork.previews.controls;
-        if let (Some(first), Some(last)) = (controls.first(), controls.last())
-            && first.area.y == first.hover.bottom()
-            && first.area.union(last.area).contains(point)
-        {
-            return Some(first.hover);
+        if let Some(hit) = controls.iter().find(|hit| hit.area.contains(point)) {
+            return Some(hit.hover);
         }
         self.preview_targets()
             .into_iter()
@@ -173,15 +171,22 @@ impl App {
         event: &TuiEvent,
         open: impl FnOnce(&mut App, Attachment),
     ) -> bool {
+        let question = self.chat_widget.question_panel_visible();
         if !tui.is_owned_screen()
             || self.overlay.is_some()
-            || !self.chat_widget.no_modal_or_popup_active()
+            || (!question && !self.chat_widget.no_modal_or_popup_active())
             || self.agents_overview_present()
         {
             return false;
         }
         let fullscreen = self.chat_widget.fork.previews.state.fullscreen.is_some();
-        if !fullscreen && let Some(effect) = self.draft_preview_input(event) {
+        if question && !fullscreen && !matches!(event, TuiEvent::Mouse(_)) {
+            return false;
+        }
+        if !question
+            && !fullscreen
+            && let Some(effect) = self.draft_preview_input(event)
+        {
             return self.apply_preview_effect(tui, event, effect, open);
         }
         let (input, hit) = match event {
@@ -193,6 +198,7 @@ impl App {
                             | MouseEventKind::Up(MouseButton::Left)
                     ) {
                     self.attachment_hit(mouse.column, mouse.row)
+                        .filter(|hit| !question || hit.owner.is_some())
                 } else {
                     None
                 };
@@ -339,7 +345,10 @@ impl App {
                     .map(|hit| hit.hover)
             });
         self.chat_widget.fork.previews.controls.clear();
-        if self.overlay.is_some() || !self.chat_widget.no_modal_or_popup_active() {
+        if self.overlay.is_some()
+            || (!self.chat_widget.no_modal_or_popup_active()
+                && !self.chat_widget.question_panel_visible())
+        {
             return;
         }
         let Some(protocol) = self.transcript_view.image_protocol else {
@@ -351,8 +360,18 @@ impl App {
             viewer.image.paint(view, frame, frames, protocol, cell_size);
             return;
         }
-        let Some(area) = hover else { return };
+        if hover.is_none() && viewer.draft_focus.is_none() {
+            return;
+        }
         let hits = self.preview_targets();
+        let Some(area) = hover.or_else(|| {
+            let focus = self.chat_widget.fork.previews.draft_focus.as_ref()?;
+            hits.iter()
+                .find(|hit| hit.owner.is_none() && &hit.attachment == focus)
+                .map(|hit| hit.hover)
+        }) else {
+            return;
+        };
         let Some(hit) = hits
             .iter()
             .find(|hit| hit.hover == area && hit.action != Action::CollapseRow)
