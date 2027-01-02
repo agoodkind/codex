@@ -364,6 +364,15 @@ fn apply_mcp_tool_exposure_policy(
                     .copied()
                     .collect::<ToolExposures>();
 
+                if fork::prefer_direct_chat_read(
+                    server.source(),
+                    server.name(),
+                    &tool.tool.name,
+                    strict,
+                    omitted,
+                ) {
+                    omitted.insert(ToolExposures::DEFERRED);
+                }
                 if !strict
                     && turn_context.config.use_search_mcp == Some(true)
                     && crate::mcp_tool_exposure::is_search_web_run(tool, catalog)

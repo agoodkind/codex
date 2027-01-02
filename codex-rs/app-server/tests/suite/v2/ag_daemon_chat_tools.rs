@@ -36,6 +36,8 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
+mod discovery;
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 async fn start_turn(app: &mut TestAppServer, params: TurnStartParams) -> Result<TurnStartResponse> {

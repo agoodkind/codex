@@ -23,8 +23,9 @@ pub(super) async fn ask(
     thread: ThreadId,
     text: &str,
 ) -> Result<responses::ResponsesRequest> {
-    let mock = responses::mount_sse_once(
+    let mock = responses::mount_sse_once_match(
         model,
+        wiremock::matchers::header("thread-id", thread.to_string()),
         responses::sse(vec![
             responses::ev_assistant_message("reply", "Answer"),
             responses::ev_completed("done"),
@@ -562,7 +563,8 @@ async fn check_side_chat_first_request(storage: SideChatStorage) -> Result<()> {
         .find(|text| text.contains("<side_conversation>"))
         .expect("first child request must contain the side-chat developer policy");
     // [ag] Both storage modes must identify the chat that opened this side chat.
-    assert!(policy.contains(&parent.to_string()));
+    assert!(policy.contains(&format!("read_thread with {parent} as threadId")));
+    assert!(policy.contains("list_threads"));
     assert!(policy.contains("send_message_to_thread only when the user explicitly asks"));
     if storage == SideChatStorage::Temporary {
         assert!(policy.contains("Scheduled updates"));

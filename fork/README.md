@@ -394,6 +394,8 @@ Use `/persistent` to toggle Persistent mode. If the current model lacks support,
 
 The Codex daemon provides local chat tools through `codex_threads`. Local chats can use them on start, resume, fork and recovery. Remote Control sessions without a local client, subagents and isolated tasks do not receive these tools.
 
+By default, Codex includes `list_threads` and `read_thread` in the first model request even when tool search is active. Strict Code Mode keeps these tools available through discovery. Other chat tools follow the usual discovery and approval rules.
+
 The terminal uses `codex_tui` for worktrees, sidebar previews and Cloud reads. It also supplies local chat tools when an older daemon lacks them.
 
 Type `@` to open **Chats**. Press the right arrow for **All Results**. When chat search is disabled, Codex opens **All Results** directly.
@@ -422,9 +424,11 @@ In Claude Code, type `@codex-` to choose an open Codex chat. Each main chat and 
 
 A message starts a turn in an idle chat or adds context to an active turn. Codex asks before delivering a message when only one chat skips permission prompts. A message cannot approve an action. A successful socket write does not confirm that the other model read the message.
 
-## Send a message from a side chat
+## Read or message the main chat from a side chat
 
-Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” Codex gives new saved and temporary side chats the parent chat ID. The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
+Ask a side chat to check the main chat for an update. Codex gives new saved and temporary side chats the parent chat ID. The side chat can read recent messages and status without sending a message or starting a turn in the main chat.
+
+Ask the side chat to send a specific message, for example, “Let the main chat know the test passed.” The prompt tells the model to send only when the user explicitly asks in that side chat. Asking for a draft, mentioning the main chat, or quoting an earlier request does not authorize sending.
 
 ## Fork a chat
 
@@ -1181,6 +1185,8 @@ Fork Rust tests:
 | [Daemon chat tools eligibility and approval persistence](../codex-rs/app-server/src/daemon_threads/tests.rs) | `ag_daemon_threads_eligibility_checks_exclusions_and_promotion`, `ag_pending_chat_approval_extraction_and_decisions`, `ag_pending_approvals_file_rejects_mismatched_writer_and_consumes_once`, `ag_question_recovery_checks_the_writer_and_claims_the_original_turn_once` |
 | [Claude Code messaging](../codex-rs/app-server/src/daemon_threads/claude/tests.rs) | The tests check message text, sender and recipient identity, optional session IDs and permission decisions. |
 | [Claude chat mentions](../codex-rs/tui/src/task_mentions/fork/tests.rs) | The picker selects the Claude session without requesting Codex chat history. |
+| [Direct chat reads](../codex-rs/core/src/tools/spec_plan/fork/tests.rs) | The tests check server identity and restrictions on direct tools. |
+| [Chat tool discovery](../codex-rs/app-server/tests/suite/v2/ag_daemon_chat_tools/discovery.rs) | The test checks the first request on start, fork and resume. It also verifies that search still finds the send tool. |
 | [Daemon chat tools end-to-end](../codex-rs/app-server/tests/suite/v2/ag_daemon_chat_tools.rs) | `ag_daemon_exposes_codex_threads_without_terminal_mcp_and_runs_read_tools`, `ag_send_message_to_thread_prompts_for_approval_and_steers_when_busy`, `ag_daemon_chat_tools_create_fork_rename_archive_list_and_wait` |
 | [Terminal restart during a daemon update](../codex-rs/tui/src/app/cli_update/handoff_tests.rs) | `ag_cli_restart_waits_for_daemon_handoff_and_keeps_edits`, `ag_cli_restart_paints_both_editors_before_the_first_focus_change` |
 | [Update notice spacing and draft restoration](../codex-rs/tui/src/chatwidget/rendering/update_notice/tests.rs) | `ag_restart_countdown_replaces_the_composer_only_during_restart`, `ag_update_result_expires_beside_the_background_terminal_count` |
