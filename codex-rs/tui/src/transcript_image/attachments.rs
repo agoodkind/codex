@@ -25,11 +25,11 @@ pub(crate) fn preview(source: &Attachment) -> Option<Preview> {
 }
 
 impl TranscriptImage {
-    pub(crate) fn rows_with_controls(&self, interactive: bool) -> u16 {
+    pub(crate) fn rows_with_controls(&self, interactive: bool, width: u16) -> u16 {
         let area = Rect::new(0, 0, self.columns, self.rows);
-        if interactive {
+        if interactive && Corners::small(area) && !area.is_empty() {
             self.rows
-                .saturating_add(Corners::Preview.control_rows(area))
+                .saturating_add(1 + Corners::Preview.extra_rows(width))
         } else {
             self.rows
         }

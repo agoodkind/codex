@@ -190,7 +190,7 @@ pub(super) fn place(layout: &mut TextLayout, mut images: Vec<InlineImage>) {
             let indent = prefix.width();
             inline.region = Some((layout.rows.len(), indent as u16));
             let mut offset = inline.label.start;
-            for _ in 0..image.rows_with_controls(inline.request.tile.is_some()) {
+            for _ in 0..image.rows_with_controls(inline.request.tile.is_some(), layout.width) {
                 layout.insert_presentation_row(layout.rows.len(), offset, indent, prefix.clone());
                 prefix = &line.subsequent_indent;
                 offset = inline.label.end;

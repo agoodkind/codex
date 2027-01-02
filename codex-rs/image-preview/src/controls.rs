@@ -42,10 +42,7 @@ impl Corners {
         area.width < 31 || area.height < 4
     }
 
-    pub fn control_rows(self, image: Rect) -> u16 {
-        if !Self::small(image) || image.is_empty() {
-            return 0;
-        }
+    fn action_count(self) -> usize {
         match self {
             Self::Draft => 3,
             Self::Preview => 2,
@@ -53,7 +50,11 @@ impl Corners {
         }
     }
 
-    fn draft_buttons(width: u16) -> Option<([&'static str; 3], u16)> {
+    fn button_row(self, width: u16) -> Option<([&'static str; 3], u16)> {
+        let count = self.action_count();
+        if count == 0 {
+            return None;
+        }
         [
             ["[Open externally]", "[Full screen]", "[Remove]"],
             ["[Open]", "[Full screen]", "[Remove]"],
@@ -61,18 +62,32 @@ impl Corners {
         ]
         .into_iter()
         .find_map(|labels| {
-            let needed = labels.iter().map(|label| label.len() as u16).sum::<u16>() + 2;
+            let needed = labels[..count]
+                .iter()
+                .map(|label| label.len() as u16)
+                .sum::<u16>()
+                + count as u16
+                - 1;
             (needed <= width).then_some((labels, needed))
         })
     }
 
+    pub fn horizontal(self, width: u16) -> bool {
+        self.button_row(width).is_some()
+    }
+
+    // PreviewRows already leaves one row between images. Use it as the gap
+    // above the buttons and keep transcript text one row below them.
     pub fn extra_rows(self, width: u16) -> u16 {
-        match self {
-            Self::Draft if Self::draft_buttons(width).is_some() => 0,
-            Self::Draft => 2,
-            Self::Preview => 1,
-            Self::Hidden => 0,
+        if self == Self::Hidden {
+            return 0;
         }
+        let buttons = if self.horizontal(width) {
+            1
+        } else {
+            self.action_count() as u16
+        };
+        buttons + u16::from(self == Self::Preview)
     }
 
     pub fn below(
@@ -80,7 +95,8 @@ impl Corners {
         image: Rect,
         bounds: Rect,
     ) -> impl Iterator<Item = (Rect, &'static str, Action)> {
-        let row = Self::draft_buttons(bounds.width).filter(|_| self == Self::Draft);
+        let row = self.button_row(bounds.width);
+        let top = image.bottom().saturating_add(1);
         let mut left = image.x;
         let labels = if let Some((labels, width)) = row {
             left = left.min(bounds.right().saturating_sub(width));
@@ -97,21 +113,20 @@ impl Corners {
         labels
             .into_iter()
             .zip(actions)
-            .take(usize::from(self.control_rows(image)))
+            .take(if Self::small(image) && !image.is_empty() {
+                self.action_count()
+            } else {
+                0
+            })
             .enumerate()
             .map(move |(index, (label, action))| {
                 let width = label.len() as u16;
                 let area = if row.is_some() {
-                    let button = Rect::new(left, image.bottom(), width, 1);
+                    let button = Rect::new(left, top, width, 1);
                     left = button.right().saturating_add(1);
                     button
                 } else {
-                    Rect::new(
-                        image.x,
-                        image.bottom().saturating_add(index as u16),
-                        image.width,
-                        1,
-                    )
+                    Rect::new(image.x, top.saturating_add(index as u16), image.width, 1)
                 };
                 (area, label, action)
             })

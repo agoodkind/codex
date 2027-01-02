@@ -56,7 +56,7 @@ fn click(app: &mut App, tui: &Tui, area: Rect, action: Action) -> Vec<Attachment
     };
     assert!(
         area.intersection(target) == target
-            || target.y >= area.bottom() && target.y < area.bottom() + 3
+            || target.y >= area.bottom() && target.y <= area.bottom() + 3
     );
     click_at(app, tui, center(target))
 }
@@ -164,13 +164,16 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     assert_eq!(toolbar.len(), 3);
     assert!(buffer_text(hovered).contains("[Open externally] [Full screen] [Remove]"));
     for hit in &toolbar {
-        assert_eq!(hit.area.y, tile.bottom());
+        assert_eq!(hit.area.y, tile.bottom() + 1);
         assert_eq!(app.hovered_preview(Some(center(hit.area))), Some(tile));
     }
     assert_eq!(
         app.hovered_preview(Some(center(toolbar[1].area))),
         Some(tile)
     );
+    let gap = Position::new(tile.x, tile.bottom());
+    assert_eq!(app.hovered_preview(Some(gap)), Some(tile));
+    assert!(app.attachment_hit(gap.x, gap.y).is_none());
     let button = center(toolbar[0].area);
     let mut opened = Vec::new();
     for kind in [
@@ -198,7 +201,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     assert_eq!(draft_tile(&app), Some(tile));
     assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), mixed);
     assert!(
-        app.attachment_hit(toolbar[0].area.x, tile.bottom())
+        app.attachment_hit(toolbar[0].area.x, toolbar[0].area.y)
             .is_none()
     );
     hover_draft(&mut app, &mut tui, tile)?;

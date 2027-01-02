@@ -232,7 +232,12 @@ async fn ag_question_panel_allows_transcript_image_actions() -> color_eyre::Resu
     let area = hit.hover;
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, area.x, area.y));
     app.render_owned_transcript(&mut tui, size)?;
-    assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Full"));
+    let text = buffer_text(last_rendered_buffer(&tui.terminal));
+    let lines = text.lines().collect::<Vec<_>>();
+    let buttons = usize::from(area.bottom()) + 1;
+    assert!(lines[buttons - 1].trim().is_empty());
+    assert!(lines[buttons].contains("[Open externally] [Full screen]"));
+    assert!(lines[buttons + 1].trim().is_empty());
     assert_eq!(click(&mut app, &tui, area, Action::External).len(), 1);
     click(&mut app, &tui, area, Action::Fullscreen);
     app.render_owned_transcript(&mut tui, size)?;

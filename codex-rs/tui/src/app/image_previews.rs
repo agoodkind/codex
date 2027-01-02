@@ -419,10 +419,10 @@ impl App {
                 }
             };
             let mut anchor = area;
-            if corners == Corners::Draft && corners.extra_rows(bounds.width) == 0 {
+            if corners.horizontal(bounds.width) {
                 // Align the controls below the tallest sibling in this row.
                 for sibling in hits.iter().filter(|other| {
-                    other.owner.is_none()
+                    other.owner.is_none() == hit.owner.is_none()
                         && other.hover.y == area.y
                         && other.action == Action::Toggle
                 }) {
