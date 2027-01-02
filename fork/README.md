@@ -598,15 +598,15 @@ Set `image_preview_size` under `[tui]` to choose a preferred thumbnail size. Cod
 | `medium` | 12 | 6 |
 | `large` | 18 | 9 |
 
-Hover over a preview or select a draft attachment with the keyboard. A blue outline marks the active image. Only the selected, hovered, or pressed corner has a highlighted background. Larger images include text beside the icons when space allows.
+Hover over a preview or select a draft attachment with the keyboard. A blue outline marks the active image. Only the selected, hovered, or pressed icon turns blue. The background stays unchanged. Larger images include text beside the icons when space allows.
 
 | Corner | Action |
 | --- | --- |
-| Upper right | **[x]** removes a draft attachment. Codex renumbers the remaining references. Undo restores the attachment. |
-| Lower left | **↔** widens or shrinks the image. Clicking the image itself also toggles its size. |
+| Upper right | **×** removes a draft attachment. Codex renumbers the remaining references. Undo restores the attachment. |
+| Lower left | **←→** widens or shrinks the image. Clicking the image itself also toggles its size. |
 | Lower right | **⛶** opens the full-screen viewer. |
 
-Press **Up** from the first line of the composer to select **[x]** on the first attachment. Press **Enter** to activate the selected corner. The keyboard hints wrap in narrow panes.
+Press **Up** from the first line of the composer to select **×** on the first attachment. Press **Enter** to activate the selected corner. The keyboard hints wrap in narrow panes.
 
 | Selected corner | Up | Down | Left | Right |
 | --- | --- | --- | --- | --- |
@@ -616,7 +616,7 @@ Press **Up** from the first line of the composer to select **[x]** on the first 
 
 Left and Right follow attachment order across rows. At the first and last attachments, a key that would leave the list keeps the current selection. **Esc** shrinks an enlarged image or returns to the draft. **R**, **Backspace**, and **Delete** remove the selected draft attachment.
 
-Each image keeps its size when another image changes. Click the empty space to the right of a row to shrink the enlarged images on that row. Transcript images omit **[x]**. While answering a question, click a transcript image or its corners to inspect it. The question keeps keyboard focus until the full-screen viewer opens.
+Each image keeps its size when another image changes. Click the empty space to the right of a row to shrink the enlarged images on that row. Transcript images omit **×**. While answering a question, click a transcript image or its corners to inspect it. The question keeps keyboard focus until the full-screen viewer opens.
 
 Only the full-screen viewer offers **Open externally**. Click it or press **O** or **Right Arrow** to open the image in the system viewer. Click **Close** or press **Left Arrow** or **Esc** to return to the conversation or unfinished answer. Draft images also offer **Remove** in the lower left.
 

@@ -60,10 +60,10 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                         .all(|p| area.intersection(p.area) == p.area)
                 );
                 let controls = buffer_text(frame.buffer);
-                assert!(controls.contains('↔'));
+                assert!(controls.contains("←→"));
                 assert!(controls.contains('⛶'));
                 assert!(!controls.contains("Open externally"));
-                assert!(!controls.contains("[x]"));
+                assert!(!controls.contains('×'));
                 return area;
             }
             app.transcript_view
@@ -229,7 +229,7 @@ async fn ag_question_panel_allows_transcript_image_actions() -> color_eyre::Resu
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, area.x, area.y));
     app.render_owned_transcript(&mut tui, size)?;
     let text = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert!(text.contains('↔'));
+    assert!(text.contains("←→"));
     assert!(text.contains('⛶'));
     assert!(!text.contains("Open externally"));
     click(&mut app, &tui, area, Action::Fullscreen);

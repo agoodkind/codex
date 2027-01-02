@@ -456,8 +456,7 @@ impl App {
                 button,
                 ratatui::style::Style::default()
                     .fg(ratatui::style::Color::Rgb(62, 181, 255))
-                    .bg(ratatui::style::Color::Black)
-                    .add_modifier(ratatui::style::Modifier::REVERSED),
+                    .add_modifier(ratatui::style::Modifier::BOLD),
             );
         }
     }

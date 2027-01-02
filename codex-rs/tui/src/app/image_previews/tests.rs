@@ -85,7 +85,7 @@ async fn ag_inline_controls_scroll_with_their_image_rows() -> color_eyre::Result
         });
         overlay.show(&mut frame, 0, Corners::Draft);
         let text = buffer_text(frame.buffer);
-        assert_eq!(text.contains("[x]"), first_row == 0);
+        assert_eq!(text.contains('×'), first_row == 0);
         assert!(!text.contains("Open externally"));
         assert_eq!(text.contains("Widen"), first_row == 2);
         assert_eq!(text.contains("Full screen"), first_row == 2);
@@ -158,6 +158,8 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     app.render_owned_transcript(&mut tui, size)?;
     let hovered = last_rendered_buffer(&tui.terminal);
     assert!(buffer_text(hovered).contains('⛶'));
+    assert!(buffer_text(hovered).contains("←→"));
+    assert!(buffer_text(hovered).contains('×'));
     let toolbar = app.chat_widget.fork.previews.controls.clone();
     assert_eq!(toolbar.len(), 3);
     for hit in &toolbar {
@@ -167,11 +169,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let highlighted = |buffer: &ratatui::buffer::Buffer| {
         toolbar
             .iter()
-            .filter(|hit| {
-                buffer[center(hit.area)]
-                    .modifier
-                    .contains(ratatui::style::Modifier::REVERSED)
-            })
+            .filter(|hit| buffer[center(hit.area)].fg == ratatui::style::Color::Rgb(62, 181, 255))
             .map(|hit| hit.action)
             .collect::<Vec<_>>()
     };
@@ -414,10 +412,11 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
         assert_eq!(controls.len(), 3);
         for hit in controls {
             assert!(hit.same_image(&tiles[index]));
+            let button = &buffer[center(hit.area)];
+            assert!(!button.modifier.contains(ratatui::style::Modifier::REVERSED));
+            assert_eq!(button.bg, buffer[(hit.hover.x, hit.hover.y)].bg);
             assert_eq!(
-                buffer[center(hit.area)]
-                    .modifier
-                    .contains(ratatui::style::Modifier::REVERSED),
+                buffer[center(hit.area)].fg == ratatui::style::Color::Rgb(62, 181, 255),
                 hit.action == expected
             );
         }

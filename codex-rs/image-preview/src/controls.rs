@@ -3,7 +3,7 @@ use crate::Action;
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
-pub const TRASH: &str = "X";
+pub const TRASH: &str = "×";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Corners {
@@ -15,14 +15,14 @@ pub enum Corners {
 impl Corners {
     pub fn buttons(self, area: Rect) -> impl Iterator<Item = (Rect, &'static str, Action)> {
         let visible = self != Self::Hidden && area.width >= 4 && area.height >= 2;
-        let remove = "[x]";
+        let remove = TRASH;
         // Leave a second cell for fonts that draw the full-screen symbol wider than one cell.
         let (widen, fullscreen) = if area.width >= 24 && area.height >= 4 {
-            ("↔ Widen", "Full screen ⛶ ")
+            ("←→ Widen", "Full screen ⛶ ")
         } else if area.width >= 14 && area.height >= 4 {
-            ("↔ Widen", "⛶ ")
+            ("←→ Widen", "⛶ ")
         } else {
-            ("↔ ", "⛶ ")
+            ("←→", "⛶ ")
         };
         let right = |y, label: &str| {
             let width = label.width() as u16;
