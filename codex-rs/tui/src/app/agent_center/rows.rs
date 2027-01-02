@@ -8,9 +8,11 @@ use super::navigation::visible_page;
 use super::render::line;
 use super::render::row;
 use super::*;
+use crate::bottom_pane::picker_style::ForkPickerStyles;
 use crate::bottom_pane::selection_style;
 use crate::resume_picker::format_relative_time;
 use crate::status::format_directory_display;
+use ratatui::style::Styled;
 use std::ops::Range;
 
 fn columns(area: Rect, widths: Option<(u16, u16)>) -> (Rect, Rect, Rect) {
@@ -130,6 +132,7 @@ impl AgentsOverviewView {
         starting_row: Option<&StartingTask>,
         progress_in_footer: bool,
     ) -> bool {
+        let styles = ForkPickerStyles::new(/*background*/ None, /*focus*/ None);
         let row_width = area.width;
         let TaskListLayout {
             area,
@@ -165,7 +168,7 @@ impl AgentsOverviewView {
                 } else {
                     "No matching tasks"
                 }
-                .dim(),
+                .set_style(styles.secondary),
                 area,
                 buf,
             );
@@ -228,9 +231,9 @@ impl AgentsOverviewView {
         }
         if padding > 0 && self.dock_focused.is_none() {
             let (title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1), widths);
-            line(heading.dim(), title, buf);
-            line("Status".dim(), status, buf);
-            Line::from(sort.label().dim())
+            line(Span::styled(heading, styles.heading()), title, buf);
+            line(Span::styled("Status", styles.heading()), status, buf);
+            Line::styled(sort.label(), styles.heading())
                 .right_aligned()
                 .render(updated, buf);
         }
@@ -252,7 +255,11 @@ impl AgentsOverviewView {
                         &group,
                         usize::from(rect.width).saturating_sub(3).min(64),
                     );
-                    line(format!("{group}  1").dim(), rect, buf);
+                    line(
+                        Span::styled(format!("{group}  1"), styles.heading()),
+                        rect,
+                        buf,
+                    );
                     continue;
                 }
                 TaskListRow::Starting | TaskListRow::StartingContext => {
@@ -296,7 +303,11 @@ impl AgentsOverviewView {
                         .iter()
                         .filter(|&&index| self.dot_row(index).is_some_and(|row| row.shared))
                         .count();
-                    line(format!("Shared with me  {count}").dim(), rect, buf);
+                    line(
+                        Span::styled(format!("Shared with me  {count}"), styles.heading()),
+                        rect,
+                        buf,
+                    );
                     continue;
                 }
                 TaskListRow::Group(index) | TaskListRow::Task(index) => *index,
@@ -308,7 +319,7 @@ impl AgentsOverviewView {
                     let style = if is_selected(*index) {
                         selected_style
                     } else {
-                        Style::default().dim()
+                        styles.secondary
                     };
                     buf.set_style(background, style);
                     let (status, _, opening) = status_for(task);
@@ -337,7 +348,7 @@ impl AgentsOverviewView {
                     continue;
                 }
                 TaskListRow::DotNotice(notice) => {
-                    line(notice.dim(), rect, buf);
+                    line(Span::styled(*notice, styles.secondary), rect, buf);
                     continue;
                 }
                 TaskListRow::Dot(index) => {
@@ -358,14 +369,21 @@ impl AgentsOverviewView {
                         let suffix = "  /dot";
                         if dot.primary && name.width() + suffix.width() <= usize::from(title.width)
                         {
-                            name.push_span(suffix.dim());
+                            name.push_span(Span::styled(
+                                suffix,
+                                if selected { style } else { styles.secondary },
+                            ));
                         }
                         line(name, title, buf);
-                        line(Line::from(dot.status).style(style), status, buf);
+                        line(
+                            Line::styled(dot.status, if selected { style } else { styles.value }),
+                            status,
+                            buf,
+                        );
                         if !updated.is_empty() {
                             let age = dot.timestamp(sort).map_or_else(|| "—".to_owned(), age);
                             Line::from(age)
-                                .style(if selected { style } else { style.dim() })
+                                .style(if selected { style } else { styles.secondary })
                                 .right_aligned()
                                 .render(updated, buf);
                         }
@@ -461,7 +479,11 @@ impl AgentsOverviewView {
                 } else {
                     group
                 };
-                line(format!("{group}  {count}").dim(), rect, buf);
+                line(
+                    Span::styled(format!("{group}  {count}"), styles.heading()),
+                    rect,
+                    buf,
+                );
                 continue;
             }
             state
@@ -542,20 +564,28 @@ impl AgentsOverviewView {
                 task_title.spans.insert(0, prefix);
             }
             line(task_title, title, buf);
-            line(Line::from(status).style(style), status_area, buf);
+            line(
+                Line::styled(status, if selected { style } else { styles.value }),
+                status_area,
+                buf,
+            );
             if !updated.is_empty() {
                 Line::from(task_age(task))
-                    .style(if selected { style } else { style.dim() })
+                    .style(if selected { style } else { styles.secondary })
                     .right_aligned()
                     .render(updated, buf);
             }
         }
         if padding > 0 && has_previous {
-            line("↑".dim(), row(area, /*offset*/ 0, /*height*/ 1), buf);
+            line(
+                Span::styled("↑", styles.value),
+                row(area, /*offset*/ 0, /*height*/ 1),
+                buf,
+            );
         }
         if padding > 0 && has_next {
             line(
-                "↓".dim(),
+                Span::styled("↓", styles.value),
                 row(
                     area,
                     area.height.saturating_sub(/*rhs*/ 1),

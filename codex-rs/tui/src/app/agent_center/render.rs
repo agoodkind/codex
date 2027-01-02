@@ -1,6 +1,7 @@
 //! Status tabs, task rows, the rename editor and details share a wide/narrow layout.
 
 use super::*;
+use crate::bottom_pane::picker_style::ForkPickerStyles;
 use crate::bottom_pane::render_filled_tab_bar;
 use crate::footer_hint::Hint;
 use crate::footer_hint::shortcut;
@@ -8,10 +9,13 @@ use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::motion::LOADING_FRAME_INTERVAL;
 use crate::motion::loading_glyph_with_delay;
 use crate::style::accent_style;
-use crate::style::secondary_text_style;
+use crate::style::table_separator_style;
 use crossterm::cursor::SetCursorStyle;
 use ratatui::widgets::WidgetRef;
 use unicode_segmentation::UnicodeSegmentation;
+
+const SEARCH_LABEL: &str = "Search › ";
+const RENAME_LABEL: &str = "Rename › ";
 
 pub(super) fn row(area: Rect, offset: u16, height: u16) -> Rect {
     let offset = offset.min(area.height);
@@ -127,13 +131,13 @@ impl Renderable for AgentsOverviewView {
         if state.editing_metadata() && !layout.search.is_empty() {
             if state.rename_target.is_some() {
                 let mut area = layout.search;
-                let prefix_width = 9.min(area.width);
+                let prefix_width = (RENAME_LABEL.width() as u16).min(area.width);
                 area.x += prefix_width;
                 area.width -= prefix_width;
                 return state.input.cursor_pos(area);
             }
             let input = &state.search;
-            let prefix = "Search › ";
+            let prefix = SEARCH_LABEL;
             let available = usize::from(layout.search.width).saturating_sub(prefix.width() + 1);
             return Some((
                 layout.search.x
@@ -148,6 +152,7 @@ impl Renderable for AgentsOverviewView {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         Clear.render(area, buf);
+        let styles = ForkPickerStyles::new(/*background*/ None, /*focus*/ None);
         let layout = self.center_layout(area);
         let inset =
             |area: Rect| area.inner(Margin::new(/*horizontal*/ 2, /*vertical*/ 0));
@@ -210,7 +215,7 @@ impl Renderable for AgentsOverviewView {
             group_label.push_str(&key);
         }
         line(
-            vec![title.bold(), group_label.dim()],
+            vec![title.bold(), Span::styled(group_label, styles.secondary)],
             inset(layout.header),
             buf,
         );
@@ -228,7 +233,7 @@ impl Renderable for AgentsOverviewView {
             .collect::<Vec<_>>();
         let mut tabs = inset(row(layout.header, /*offset*/ 1, /*height*/ 1));
         if tabs.width >= 80 && !filter_keys.is_empty() {
-            let filter_hint = shortcut(&filter_keys, "filter");
+            let filter_hint = styles.hint(shortcut(&filter_keys, "filter"));
             let hint_width = filter_hint.width() as u16;
             filter_hint.render(
                 Rect::new(tabs.right() - hint_width, tabs.y, hint_width, tabs.height),
@@ -251,29 +256,34 @@ impl Renderable for AgentsOverviewView {
             buf.set_style(*tab, crate::style::quiet_workspace_style());
         }
         line(
-            "─"
-                .repeat(usize::from(area.width.saturating_sub(/*rhs*/ 4)))
-                .dim(),
+            Span::styled(
+                "─".repeat(usize::from(area.width.saturating_sub(/*rhs*/ 4))),
+                table_separator_style(),
+            ),
             inset(row(layout.header, /*offset*/ 2, /*height*/ 1)),
             buf,
         );
         if state.editing_metadata() {
-            buf.set_style(layout.search, crate::bottom_pane::active_tab_style());
+            let field = crate::bottom_pane::active_tab_style();
+            let input = ForkPickerStyles::new(field.bg, /*focus*/ None);
+            buf.set_style(layout.search, field);
             if state.rename_target.is_some() {
-                line("Rename › ".cyan().bold(), layout.search, buf);
+                line(
+                    Span::styled(RENAME_LABEL, input.secondary),
+                    layout.search,
+                    buf,
+                );
                 let mut area = layout.search;
-                let prefix_width = 9.min(area.width);
+                let prefix_width = (RENAME_LABEL.width() as u16).min(area.width);
                 area.x += prefix_width;
                 area.width -= prefix_width;
                 WidgetRef::render_ref(&&state.input, area, buf);
             } else {
-                let label = "Search › ";
-                let available = usize::from(layout.search.width).saturating_sub(label.width() + 1);
+                let available =
+                    usize::from(layout.search.width).saturating_sub(SEARCH_LABEL.width() + 1);
+                let query = visible_suffix(&state.search, available).to_owned();
                 line(
-                    vec![
-                        label.cyan().bold(),
-                        visible_suffix(&state.search, available).to_owned().into(),
-                    ],
+                    input.search_line(SEARCH_LABEL, query.into(), /*is_placeholder*/ false),
                     layout.search,
                     buf,
                 );
@@ -352,20 +362,20 @@ impl Renderable for AgentsOverviewView {
                 vec![
                     Span::styled(glyph, accent_style()),
                     " ".into(),
-                    Span::styled(label, secondary_text_style()),
+                    Span::styled(label, styles.secondary),
                 ],
                 footer,
                 buf,
             );
         } else if let Some(notice) = notice.filter(|_| !help) {
-            line(notice.dim(), footer, buf);
+            line(Span::styled(notice, styles.secondary), footer, buf);
         } else {
             let hints = self
                 .center_footer_hints()
                 .into_iter()
                 .map(|(key, label)| Hint::key(key, label));
             let row = self.hint_focus.render_row(hints, footer.width);
-            line(row.line, footer, buf);
+            line(styles.hint(row.line), footer, buf);
         }
         if help {
             return;
@@ -374,7 +384,7 @@ impl Renderable for AgentsOverviewView {
             if layout.gap.width > 1 {
                 buf[(layout.gap.x + 1, y)]
                     .set_symbol("│")
-                    .set_style(Style::default().dim());
+                    .set_style(table_separator_style());
             }
         }
         if !layout.details.is_empty() && starting_row.is_none() {
