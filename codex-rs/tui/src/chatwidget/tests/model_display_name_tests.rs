@@ -4,6 +4,67 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn ag_replay_keeps_each_subagent_model_on_later_rows() {
+    use codex_app_server_protocol::SubAgentActivityKind;
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("parent")).await;
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.model = "provider-model".into();
+    preset.display_name = "Neon xyz".into();
+    set_test_model_catalog(&mut chat, vec![preset]);
+    let first = ThreadId::new();
+    let second = ThreadId::new();
+    for (index, (thread, path, kind, model)) in [
+        (
+            first,
+            "tooling_pr",
+            SubAgentActivityKind::Started,
+            Some("provider-model"),
+        ),
+        (
+            second,
+            "monitoring_pr",
+            SubAgentActivityKind::Started,
+            Some("other"),
+        ),
+        (first, "tooling_pr", SubAgentActivityKind::Completed, None),
+        (
+            ThreadId::new(),
+            "legacy",
+            SubAgentActivityKind::Completed,
+            None,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        chat.replay_thread_item(
+            ThreadItemPayload::SubAgentActivity {
+                id: index.to_string(),
+                kind,
+                agent_thread_id: thread.to_string(),
+                agent_path: format!("/root/{path}"),
+                model: model.map(str::to_owned),
+                reasoning_effort: None,
+            },
+            "turn".into(),
+            ReplayKind::ThreadSnapshot,
+        );
+    }
+    let rows = drain_insert_history(&mut events)
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rows.contains("Spawned Tooling pr [Neon xyz]"), "{rows}");
+    assert!(rows.contains("Spawned Monitoring pr [other]"), "{rows}");
+    assert!(rows.contains("Completed Tooling pr [Neon xyz]"), "{rows}");
+    assert!(
+        rows.contains("Completed Legacy") && !rows.contains("Legacy ["),
+        "{rows}"
+    );
+}
+
+#[tokio::test]
 async fn model_command_popup_tracks_current_display_name() {
     let (mut chat, _events, _ops) = make_chatwidget_manual(Some("provider-model")).await;
     let mut preset = get_available_model(&chat, "gpt-5.5");

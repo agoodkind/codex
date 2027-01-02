@@ -230,7 +230,9 @@ Codex saves the replacement for this chat immediately, even if the chat closes b
 
 ### Identify a subagent
 
-The terminal shows the worker's nickname and job, such as **Turing** (UI planner). The nickname uses the thread color from the active theme. When Codex learns the nickname after the first activity, it updates the existing row.
+The terminal shows each worker's nickname, job, and model, such as **Goodall** (Tooling pr) [Neon xyz]. The nickname uses the thread color from the active theme. When Codex learns the nickname after the first activity, it updates the existing row.
+
+Chat shows the model name in square brackets using dim, regular-weight italics. The watch-only transcript shows the model name at the bottom left without brackets. It uses the active theme’s model color when status line colors are enabled. Codex omits the label when it does not know the worker's model.
 
 Codex chooses new nicknames from a list of historical figures unless the role supplies its own choices. Saved workers keep their nicknames.
 
@@ -1022,7 +1024,8 @@ Fork Rust tests:
 | [Emoji completion](../codex-rs/emoji-completion/src/tests.rs) | The tests check byte offsets, protected input elements and the order of matching emoji. |
 | [Emoji picker](../codex-rs/tui/src/bottom_pane/chat_composer/emoji_tests.rs) | The tests check search, selection, literal colons, and placement above the draft. |
 | [Reaction display](../codex-rs/tui/src/app/tests/reaction_tests.rs) | The tests check live updates, duplicate events, and saved history. They check that text reactions keep the bottom edge flat in the transcript and terminal scrollback after resizing. The macOS graphics test checks that the emoji crosses the edge in light and dark themes. |
-| [Subagent labels](../codex-rs/tui/src/multi_agents/identity/tests.rs) | `ag_nested_activity_refresh_keeps_the_job_link_and_thread_color` |
+| [Subagent labels](../codex-rs/tui/src/multi_agents/identity/tests.rs) | `ag_nested_activity_refresh_keeps_the_job_link_and_thread_color`, `ag_agent_model_footer_fits_narrow_panes` |
+| [Subagent models in saved chats](../codex-rs/tui/src/chatwidget/tests/model_display_name_tests.rs) | `ag_replay_keeps_each_subagent_model_on_later_rows` |
 | [Agent reactions](../codex-rs/app-server/tests/suite/v2/turn_reactions.rs) | The tests check whether each message permits reactions and whether a reaction ends the turn without a reply. |
 | [Pending questions](../codex-rs/tui/src/chatwidget/tests/question_turn_end_tests/fork.rs) | `ag_unanswered_questions_survive_turn_end_and_accept_a_late_answer`, `ag_skip_reports_the_question_without_starting_a_turn`, `ag_last_skip_does_not_send_or_queue_earlier_drafts` |
 | Provider configuration and navigation | `ag_provider_entries_merge_models_by_id`, `ag_provider_tables_and_lists_load_the_same_accounts`, `ag_provider_entries_reject_duplicates_and_old_models`, `ag_provider_edits_keep_the_format_of_the_file`, `ag_provider_picker_browses_accounts_without_switching_chats`, `ag_provider_picker_skips_single_group_and_selects_exact_account` |

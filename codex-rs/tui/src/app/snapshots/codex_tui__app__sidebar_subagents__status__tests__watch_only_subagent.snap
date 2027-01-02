@@ -4,8 +4,6 @@ expression: "agent_rows.replace(&child.to_string(), \"[agent id]\")"
 ---
  reviewer      ×                                      +  ›
 esc close · Watch only
-• Spawned reviewer
+• Spawned reviewer [Neon xyz]
 › Review result
-• Agent thread [agent id] could
-not be resumed live. Replaying saved transcript.
-↑/↓ read · f3 find · ⌃x [ select
+Neon xyz  ↑/↓ read · f3 find · ⌃x [ select

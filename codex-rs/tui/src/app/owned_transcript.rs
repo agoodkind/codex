@@ -613,6 +613,12 @@ impl App {
                                 });
                         }
                     }
+                    if watch_only && panes.passive.height > 0 {
+                        let area = panes.passive;
+                        let width = self.local_settings.conversation_width(area.width);
+                        self.agent_footer(width)
+                            .render(Rect::new(area.x, area.bottom() - 1, width, 1), frame.buffer);
+                    }
                 }
                 Some(sidebar::SidebarLayout::Panel { sidebar, focus, .. }) => {
                     let focused = *focus == PaneFocus::Sidebar;
@@ -1297,6 +1303,7 @@ impl App {
             height: area.height.saturating_sub(1),
             ..area
         };
+        let mut model = self.agent_footer(body.width);
         let thread_view = self.thread_views.current_mut();
         let view = &mut thread_view.transcript_view;
         let footer = hint_focus
@@ -1317,7 +1324,23 @@ impl App {
                 sidebar_document::footer::PagerHints::SingleKeys,
                 /*link*/ None,
             );
-            hint_focus.render_row(hints, body.width).line.into()
+            let width = if model.width() == 0 {
+                body.width
+            } else {
+                body.width
+                    .saturating_sub(model.width() as u16)
+                    .saturating_sub(2)
+            };
+            let hints = hint_focus.render_row(hints, width).line;
+            if model.width() == 0 {
+                hints.into()
+            } else {
+                if hints.width() > 0 {
+                    model.push_span("  ");
+                    model.spans.extend(hints.spans);
+                }
+                model.into()
+            }
         };
         let footer_height = body.height.saturating_sub(1).min(text.height() as u16);
         body.height -= footer_height;

@@ -19,6 +19,42 @@ impl<'a> ComposerRenderOptions<'a> {
     }
 }
 
+impl ChatWidget {
+    pub(super) fn label_agent_activity(
+        &mut self,
+        mut item: ThreadItemPayload,
+    ) -> ThreadItemPayload {
+        if let ThreadItemPayload::SubAgentActivity {
+            agent_thread_id,
+            model,
+            ..
+        } = &mut item
+            && let Ok(id) = ThreadId::from_string(agent_thread_id)
+        {
+            self.remember_agent_model(id, model.as_deref());
+            *model = self.agent_model_name(id);
+        }
+        item
+    }
+
+    pub(crate) fn remember_agent_model(&mut self, id: ThreadId, model: Option<&str>) {
+        if let Some(raw) = model.map(str::trim).filter(|s| !s.is_empty()) {
+            // A resumed thread can report the session default when its history lacks settings.
+            self.fork
+                .agent_models
+                .entry(id)
+                .or_insert_with(|| raw.to_owned());
+        }
+    }
+
+    pub(crate) fn agent_model_name(&self, id: ThreadId) -> Option<String> {
+        self.fork
+            .agent_models
+            .get(&id)
+            .map(|raw| self.model_catalog.display_name(raw).to_owned())
+    }
+}
+
 mod continuation;
 mod coordination;
 
@@ -119,6 +155,7 @@ impl ChatWidget {
 #[derive(Default)]
 pub(crate) struct WidgetForkState {
     pub(super) active_agent_label: Option<String>,
+    agent_models: HashMap<ThreadId, String>,
     continuation: continuation::State,
     // Only a live push can trigger a GitHub request.
     pub(crate) live_pushes: HashSet<String>,

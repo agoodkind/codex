@@ -541,7 +541,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
         agent_thread_id: child.to_string(),
         kind: SubAgentActivityKind::Started,
         agent_path: "/root/reviewer".into(),
-        model: None,
+        model: Some("Neon xyz".into()),
         reasoning_effort: None,
     };
     // Parent notifications can expose a running row before an earlier lookup has finished.
@@ -728,7 +728,13 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
                 return Some(parent.trim_end());
             }
             let sidebar = sidebar.trim_end();
-            if sidebar.is_empty() || sidebar.starts_with("  >_") || sidebar.starts_with("     ") {
+            // A live attachment omits the notice that saved history shows below the reply.
+            if sidebar.is_empty()
+                || sidebar.starts_with("  >_")
+                || sidebar.starts_with("     ")
+                || sidebar.starts_with("• Agent thread ")
+                || sidebar.ends_with("saved transcript.")
+            {
                 return None;
             }
             Some(sidebar)
@@ -763,7 +769,7 @@ async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_
         .unwrap()
         .1
         .trim();
-    insta::assert_snapshot!(footer, @"↑/↓ read · f3 find · ⌃x [ select");
+    insta::assert_snapshot!(footer, @"Neon xyz  ↑/↓ read · f3 find · ⌃x [ select");
     assert!(app.transcript_view.is_following());
     // The docked pager owns F11 and leaves the main chat's chord prefix alone.
     let prefix = KeyCode::F(10).into();
