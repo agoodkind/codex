@@ -225,13 +225,19 @@ pub(crate) fn readable_color_on(preferred: Color, background: Option<Color>) -> 
 
 /// Secondary text uses a measured foreground instead of terminal-dependent dimming.
 pub(crate) fn secondary_text_style() -> Style {
-    let preferred = default_fg()
-        .zip(default_bg())
-        .map_or(Color::Reset, |(fg, bg)| {
+    secondary_text_style_on(Color::Reset, /*background*/ None)
+}
+
+// [ag] Use the shared secondary text on picker panels and focused rows.
+pub(crate) fn secondary_text_style_on(foreground: Color, background: Option<Color>) -> Style {
+    let preferred = explicit_rgb(foreground)
+        .or_else(default_fg)
+        .zip(background_rgb(background))
+        .map_or(foreground, |(fg, bg)| {
             rgb_color(blend(fg, bg, /*alpha*/ 0.6))
         });
     Style::default()
-        .fg(readable_color_on(preferred, /*background*/ None))
+        .fg(readable_color_on(preferred, background))
         .not_dim()
         .not_bold()
 }

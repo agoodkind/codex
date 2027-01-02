@@ -35,6 +35,9 @@ use hyperlinks::wrap_two_column_row;
 /// into `name`, and `wrap_indent` is interpreted in terminal cell columns.
 #[derive(Default)]
 pub(crate) struct GenericDisplayRow {
+    pub fork_style: bool, // [ag]
+    pub is_back: bool,    // [ag]
+    pub gap_before: bool, // [ag]
     pub name: String,
     /// Rich label already laid out at the picker width, including its gutter and links.
     pub wrapped_name: Vec<crate::terminal_hyperlinks::HyperlinkLine>,
@@ -320,7 +323,8 @@ fn is_selected_visible_in_wrapped_viewport(
     for (idx, row) in rows_all.iter().enumerate().skip(start_idx).take(max_items) {
         let row_lines = wrap_row_lines(row, desc_col, viewport.width, viewport.description_layout)
             .len()
-            .max(1);
+            .max(1)
+            + usize::from(row.gap_before && used_lines > 0);
         // Keep rendering semantics in sync: always show the first row, even if
         // it overflows the viewport.
         if used_lines > 0 && used_lines.saturating_add(row_lines) > viewport_height {
@@ -389,7 +393,8 @@ pub(crate) struct RenderedRows {
     pub(crate) has_below: bool,
 }
 
-fn render_rows_inner(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_rows_inner(
     area: Rect,
     buf: &mut Buffer,
     rows_all: &[GenericDisplayRow],
@@ -397,6 +402,7 @@ fn render_rows_inner(
     max_results: usize,
     empty_message: &str,
     column_width: ColumnWidthConfig,
+    mut hit_areas: Option<&mut Vec<(Rect, usize)>>, // [ag]
 ) -> RenderedRows {
     if rows_all.is_empty() {
         if area.height > 0 {
@@ -443,10 +449,12 @@ fn render_rows_inner(
     let mut rendered_items = 0;
     let mut clipped = false;
     for (i, row) in rows_all.iter().enumerate().skip(start_idx).take(max_items) {
-        if cur_y >= area.y + area.height {
+        let gap = u16::from(row.gap_before && rendered_items > 0);
+        if area.bottom().saturating_sub(cur_y) <= gap {
             break;
         }
-
+        cur_y += gap;
+        rendered_lines += gap;
         let wrapped = styled_row_lines(
             row,
             Some(i) == state.selected_idx,
@@ -457,7 +465,7 @@ fn render_rows_inner(
         clipped |= wrapped.len() > usize::from(area.bottom().saturating_sub(cur_y));
 
         // Render the wrapped lines.
-        let mut rendered_item = false;
+        let row_y = cur_y;
         for line in wrapped {
             if cur_y >= area.y + area.height {
                 break;
@@ -473,10 +481,12 @@ fn render_rows_inner(
             );
             cur_y = cur_y.saturating_add(1);
             rendered_lines = rendered_lines.saturating_add(1);
-            rendered_item = true;
         }
-        if rendered_item {
+        if cur_y > row_y {
             rendered_items += 1;
+            if let Some(hit_areas) = hit_areas.as_deref_mut() {
+                hit_areas.push((Rect::new(area.x, row_y, area.width, cur_y - row_y), i));
+            }
         }
     }
 
@@ -501,7 +511,7 @@ pub(crate) fn styled_row_lines(
         apply_row_state_style(
             std::slice::from_mut(&mut line.line),
             selected && !row.is_disabled,
-            row.is_disabled,
+            row.is_disabled && !row.fork_style,
             row.selection_style,
         );
     }
@@ -532,6 +542,7 @@ pub(crate) fn render_rows(
         max_results,
         empty_message,
         ColumnWidthConfig::default(),
+        /*hit_areas*/ None,
     )
     .lines
 }
@@ -559,6 +570,7 @@ pub(crate) fn render_rows_with_col_width_mode(
         max_results,
         empty_message,
         column_width,
+        /*hit_areas*/ None,
     )
 }
 
@@ -573,6 +585,29 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
     max_results: usize,
     empty_message: &str,
     column_width: ColumnWidthConfig,
+) -> RenderedRows {
+    render_rows_single_line_inner(
+        area,
+        buf,
+        rows_all,
+        state,
+        max_results,
+        empty_message,
+        column_width,
+        /*hit_areas*/ None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_rows_single_line_inner(
+    area: Rect,
+    buf: &mut Buffer,
+    rows_all: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+    empty_message: &str,
+    column_width: ColumnWidthConfig,
+    mut hit_areas: Option<&mut Vec<(Rect, usize)>>, // [ag]
 ) -> RenderedRows {
     if rows_all.is_empty() {
         if area.height > 0 {
@@ -590,15 +625,21 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
         .min(rows_all.len())
         .min(area.height.max(1) as usize);
 
-    let mut start_idx = state.scroll_top.min(rows_all.len().saturating_sub(1));
-    if let Some(sel) = state.selected_idx {
-        if sel < start_idx {
-            start_idx = sel;
-        } else if visible_items > 0 {
-            let bottom = start_idx + visible_items - 1;
-            if sel > bottom {
-                start_idx = sel + 1 - visible_items;
-            }
+    let mut start_idx = compute_item_window_start(rows_all, state, visible_items);
+    if let Some(selected) = state
+        .selected_idx
+        .filter(|selected| *selected < rows_all.len())
+    {
+        let rows_through_selection = &rows_all[start_idx..=selected];
+        let mut required_height = rows_through_selection.len()
+            + rows_through_selection
+                .iter()
+                .skip(1)
+                .filter(|row| row.gap_before)
+                .count();
+        while start_idx < selected && required_height > usize::from(area.height) {
+            start_idx += 1;
+            required_height -= 1 + usize::from(rows_all[start_idx].gap_before);
         }
     }
 
@@ -606,18 +647,28 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
 
     let mut cur_y = area.y;
     let mut rendered_lines: u16 = 0;
+    let mut rendered_items = 0;
     for (i, row) in rows_all
         .iter()
         .enumerate()
         .skip(start_idx)
         .take(visible_items)
     {
-        if cur_y >= area.y + area.height {
+        let gap = u16::from(row.gap_before && rendered_items > 0);
+        if area.bottom().saturating_sub(cur_y) <= gap {
             break;
         }
+        cur_y += gap;
+        rendered_lines += gap;
 
-        let mut full_line =
-            build_full_line(row, desc_col, area.width, column_width.description_layout);
+        let mut full_line = row
+            .wrapped_name
+            .first()
+            .filter(|_| row.is_back)
+            .map_or_else(
+                || build_full_line(row, desc_col, area.width, column_width.description_layout),
+                |line| line.line.clone(),
+            );
         apply_row_state_style(
             std::slice::from_mut(&mut full_line),
             Some(i) == state.selected_idx && !row.is_disabled,
@@ -634,25 +685,39 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
             link.columns.end = link.columns.end.min(visible_width);
             !link.columns.is_empty()
         });
-        (&full_line).render(
-            Rect {
-                x: area.x,
-                y: cur_y,
-                width: area.width,
-                height: 1,
-            },
-            buf,
-        );
+        let row_area = Rect::new(area.x, cur_y, area.width, /*height*/ 1);
+        (&full_line).render(row_area, buf);
+        if let Some(hit_areas) = hit_areas.as_deref_mut() {
+            hit_areas.push((row_area, i));
+        }
         cur_y = cur_y.saturating_add(1);
         rendered_lines = rendered_lines.saturating_add(1);
+        rendered_items += 1;
     }
 
     RenderedRows {
         lines: rendered_lines,
-        items: rendered_lines as usize,
+        items: rendered_items,
         has_above: start_idx > 0,
-        has_below: start_idx + usize::from(rendered_lines) < rows_all.len(),
+        has_below: start_idx + rendered_items < rows_all.len(),
     }
+}
+
+pub(super) fn measure_rows_single_line_height(
+    rows: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+) -> u16 {
+    let visible_items = rows.len().min(max_results);
+    let start_idx = compute_item_window_start(rows, state, visible_items);
+    let separators = rows
+        .iter()
+        .skip(start_idx)
+        .take(visible_items)
+        .skip(1)
+        .filter(|row| row.gap_before)
+        .count();
+    (visible_items + separators).clamp(1, usize::from(u16::MAX)) as u16
 }
 
 /// Compute the number of terminal rows required to render up to `max_results`
@@ -742,7 +807,9 @@ fn measure_rows_height_inner(
             column_width.description_layout,
         )
         .len();
-        total = total.saturating_add(wrapped_lines as u16);
+        total = total
+            .saturating_add(u16::from(row.gap_before && total > 0))
+            .saturating_add(wrapped_lines as u16);
     }
     total.max(1)
 }

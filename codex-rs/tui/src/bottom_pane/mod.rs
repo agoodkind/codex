@@ -173,7 +173,7 @@ mod mentions_v2;
 pub(crate) use mentions_v2::plugin_mention_name;
 mod picker_presets;
 mod picker_rows;
-mod picker_style;
+pub(crate) mod picker_style; // [ag] Share picker styles with settings screens.
 mod picker_usage;
 mod shortcut_hud;
 mod shortcut_overlay;

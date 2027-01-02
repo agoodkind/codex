@@ -2,6 +2,9 @@
 //!
 //! Resolve RGB colors when rendering so terminal palette fallbacks stay effective.
 
+mod fork; // [ag]
+pub(crate) use fork::ForkPickerStyles;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
