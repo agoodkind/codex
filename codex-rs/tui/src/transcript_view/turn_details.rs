@@ -71,8 +71,7 @@ impl TurnRow {
         if let Some(message) =
             cell.and_then(crate::history_cell::thread_message::Message::from_cell)
         {
-            let mut lines = message.lines().into_iter();
-            let mut title = lines.next().expect("chat message title");
+            let mut title = message.title();
             title.line.spans[0] = if expanded { "▾ " } else { "▸ " }.into();
             let mut body = if expanded {
                 crate::markdown::render_markdown_for_viewport_with_list_spacing(
@@ -81,7 +80,7 @@ impl TurnRow {
                     crate::markdown_render::ListSpacing::Uniform,
                 )
             } else {
-                lines.collect()
+                Vec::new()
             };
             body.extend(auxiliary);
             return TextLayout::new(body, width).with_chat_header(title);

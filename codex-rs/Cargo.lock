@@ -6017,6 +6017,7 @@ dependencies = [
  "codex-arg0",
  "codex-backend-client",
  "codex-build-info",
+ "codex-chat-tools",
  "codex-cli-replacement",
  "codex-cloud-config",
  "codex-command-results",

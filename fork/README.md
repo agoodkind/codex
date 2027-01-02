@@ -402,7 +402,9 @@ If Codex cannot read other chats, the picker shows **Chat mentions unavailable**
 
 Codex adds incoming messages to the active turn. The chat displays each message as soon as it accepts it. The model reads it with its next request. An idle chat starts a turn immediately. Older clients can still send `queueWhenBusy`, but the daemon ignores that setting.
 
-Each message shows the other chat’s title and a preview. **Side chat** identifies a child of the current chat. **Main chat** identifies its parent. **External chat** identifies another conversation. Open a message to read the full text. Codex uses the last eight characters of the thread ID only when it cannot find a title.
+When asked to coordinate, Codex should check existing work before contacting another chat. The messaging instructions ask agents to combine necessary requests, omit routine updates and stop replying once they resolve the issue.
+
+The full-screen transcript shows a dimmed heading with the other chat’s title for each incoming and outgoing message. **Side chat** identifies a child of the current chat. **Main chat** identifies its parent. **External chat** identifies another conversation. Open a message to read the full text. Codex uses the last eight characters of the thread ID only when it cannot find a title.
 
 ## Message a local Claude Code session
 
@@ -1301,7 +1303,7 @@ Fork Rust tests:
 | [GitHub push links](../codex-rs/push-links/src/tests.rs) | Tests cover branch matching, login selection, shared requests, rate limits and offline replay. |
 | [Push lookup policy](../codex-rs/push-policy/src/tests.rs) | An in-memory cache and a test clock check when a branch match expires and when GitHub requests can resume. |
 | [Expanded activity details](../codex-rs/tui/src/transcript_view/detail_tests.rs) | The tests collapse results with the header offscreen and check command grouping, text selection, links, search highlights, diff colors, and image placement after scrolling. |
-| [Thread messages](../codex-rs/tui/src/history_cell/thread_message.rs) | Tests check renamed chats, missing titles, sender relationships, previews, and independent expansion. |
+| [Thread messages](../codex-rs/tui/src/history_cell/thread_message.rs) | Tests check renamed chats, missing titles, sender relationships, dimmed headings, hidden message bodies, and independent expansion. |
 | [Side chat continuation](../codex-rs/tui/src/app/tests/side_chat_policy_tests.rs) | Tests check that canceling the wait removes the notice and preserves queued input. |
 | [Tool output](../codex-rs/tui/src/transcript_view/tool_output_tests.rs) | The tests check that one blank row separates a prompt or manual interruption from a tool group as it finishes and expands. They also open results and inputs independently, check controls for concurrent calls, and copy JSON after resizing the terminal. |
 | [JSON in tool results](../codex-rs/tui/src/history_cell/mcp_details_tests.rs) | The tests check highlighting, nested JSON, links, and duplicate results. They verify that incomplete and oversized records remain readable. |

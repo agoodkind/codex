@@ -93,7 +93,7 @@ impl DeliveredPromptCell {
 
         if let Some(message) = self.chat_message() {
             return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
-                &message.lines(),
+                &[message.title()],
                 RtOptions::new(usize::from(width)),
             );
         }

@@ -50,11 +50,7 @@ impl McpToolCallCell {
             ),
         };
         if let Some(heading) = &self.message_heading {
-            return heading
-                .lines()
-                .into_iter()
-                .map(|line| clipped_line(line.line, width))
-                .collect();
+            return vec![clipped_line(heading.title().line, width)];
         }
         let mut lines = vec![clipped_line(
             Line::from(vec![

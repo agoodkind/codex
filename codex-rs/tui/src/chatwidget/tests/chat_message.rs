@@ -43,11 +43,11 @@ async fn ag_thread_message_appears_before_completion_once_in_order() {
         .collect();
     assert_eq!(rows.len(), 2);
     assert!(
-        rows[0].contains("(Side chat)") && rows[0].contains("Message one"),
+        rows[0].contains("(Side chat)") && !rows[0].contains("Message one"),
         "{rows:?}"
     );
     assert!(
-        rows[1].contains("(External chat)") && rows[1].contains("Message two"),
+        rows[1].contains("(External chat)") && !rows[1].contains("Message two"),
         "{rows:?}"
     );
     for item in items {

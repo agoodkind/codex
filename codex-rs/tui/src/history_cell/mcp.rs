@@ -451,7 +451,7 @@ impl HistoryCell for McpToolCallCell {
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         if let Some(message) = self.chat_message() {
             return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
-                &message.lines(),
+                &[message.title()],
                 crate::wrapping::RtOptions::new(usize::from(width.max(1))),
             );
         }

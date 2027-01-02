@@ -220,7 +220,7 @@ pub(crate) fn tool_specs() -> Vec<DynamicToolSpec> {
         ),
         (
             "send_message_to_thread",
-            "Send a follow-up prompt to an existing Codex task in the background. Omit model unless the user explicitly requests an override.",
+            codex_chat_tools::SEND_TO_THREAD,
             json!({"threadId": thread_id, "prompt": prompt, "model": {"type": "string", "minLength": 1}}),
             vec!["threadId", "prompt"],
         ),
