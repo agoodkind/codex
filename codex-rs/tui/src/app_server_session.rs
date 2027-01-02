@@ -2931,6 +2931,7 @@ impl AppServerSession {
             .request_typed(ClientRequest::ThreadShellCommand {
                 request_id,
                 params: ThreadShellCommandParams {
+                    resume_agent: Some(true),
                     thread_id: thread_id.to_string(),
                     command,
                     timeout_ms: None,

@@ -206,6 +206,16 @@ pub async fn run_user_shell_command(
     command: String,
     timeout_ms: Option<u64>,
 ) {
+    start_shell_command(sess, sub_id, command, timeout_ms, false).await;
+}
+
+async fn start_shell_command(
+    sess: &Arc<Session>,
+    sub_id: String,
+    command: String,
+    timeout_ms: Option<u64>,
+    resume_agent: bool,
+) {
     if let Some((turn_context, cancellation_token)) =
         sess.active_turn_context_and_cancellation_token().await
     {
@@ -227,6 +237,10 @@ pub async fn run_user_shell_command(
     let turn_context = sess
         .new_turn_with_default_settings(sub_id, Default::default())
         .await;
+    if resume_agent {
+        crate::tasks::shell_reply::start(sess, turn_context, command, timeout_ms).await;
+        return;
+    }
     sess.prepare_turn_replacement().await;
     sess.start_command(
         turn_context,
@@ -1146,6 +1160,13 @@ pub(super) async fn submission_loop(
                 }
                 Op::SetThreadMemoryMode { mode } => {
                     set_thread_memory_mode(&sess, sub.id.clone(), mode).await;
+                    false
+                }
+                Op::RunUserShellCommandAndRespond {
+                    command,
+                    timeout_ms,
+                } => {
+                    start_shell_command(&sess, sub.id.clone(), command, timeout_ms, true).await;
                     false
                 }
                 Op::RunUserShellCommand {

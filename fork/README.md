@@ -489,6 +489,10 @@ If Codex cannot match the card to a task, it shows **Automation details unavaila
 
 ## Read command results in chat
 
+Enter a command with `!` to run it locally and send its result to the agent. Codex includes the command, exit status, duration and output. The agent responds automatically even when the command fails or prints nothing. If the agent is already working, it reads the result on its next request. Canceling a command does not start a reply.
+
+The terminal requests this behavior with `resumeAgent: true` on `thread/shellCommand`. Other clients can omit the field to keep a standalone command from starting an agent response.
+
 Codex hides the background terminal count during a turn. Use `/ps` to inspect running commands or `/stop` to close them. When the turn finishes or stops early, Codex shows the number of terminals still running above the input box.
 
 In full-screen chat, Codex keeps each collapsed command group on one line. Starting another command leaves the completed summary in place. Each redraw includes the results that arrived since the previous redraw.
@@ -1260,6 +1264,7 @@ Fork Rust tests:
 | [Queued follow-ups and steering](../codex-rs/tui/src/app/tests/turn_submission.rs) | `ag_handoff_transfers_tab_once_and_restores_a_late_steer`, `ag_turn_start_update_refusal_locks_the_right_editor_and_restores_the_draft`, `ag_handoff_idle_enter_starts_once` |
 | [Receipt decisions](../codex-rs/update-receipts/src/tests.rs) | The tests cover ambiguous history, partial confirmations and the interrupted turn ID on a recovery request. |
 | [Delivery checks](../codex-rs/tui/src/app_server_session/update_receipts_tests.rs) | `ag_local_update_scans_queue_and_settled_turns_by_id`, `ag_local_update_does_not_steer_an_unrelated_turn`, `ag_local_update_start_requires_idle_and_complete_history` |
+| [Shell replies](../codex-rs/core/tests/suite/user_shell_reply.rs) | The tests cover automatic replies, empty output, failure, cancellation and duplicate results. |
 | [Queued input](../codex-rs/input-dispatch/src/waiting/tests.rs) | The tests cover withdrawal, recall and dispatch of queued shell commands. |
 | [Background suggestions](../codex-rs/suggestion-policy/src/background/tests.rs) | The tests check provider selection, request identity and cached suggestions. |
 | [Input dispatch](../codex-rs/input-dispatch/src/tests.rs) | The tests check which messages can transfer to a retiring server. |

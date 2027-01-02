@@ -59,7 +59,7 @@ pub(crate) async fn execute_user_shell_command(
     timeout_ms: Option<u64>,
     cancellation_token: CancellationToken,
     mode: UserShellCommandMode,
-) {
+) -> bool {
     session
         .services
         .session_telemetry
@@ -76,7 +76,7 @@ pub(crate) async fn execute_user_shell_command(
             "shell is unavailable in this session",
         )
         .await;
-        return;
+        return false;
     };
 
     // Execute the user's script under the environment's shell; this
@@ -93,7 +93,7 @@ pub(crate) async fn execute_user_shell_command(
             "shell working directory is not native to the Codex host",
         )
         .await;
-        return;
+        return false;
     };
     // [ag] Use identical exports for shell capture and command execution.
     let shell_snapshot = crate::shell_snapshot::CAPTURE_ENV
@@ -225,6 +225,7 @@ pub(crate) async fn execute_user_shell_command(
                     }),
                 )
                 .await;
+            return false;
         }
         Ok(Ok(output)) => {
             session
@@ -304,6 +305,7 @@ pub(crate) async fn execute_user_shell_command(
             .await;
         }
     }
+    true
 }
 
 async fn send_user_shell_error(session: &Session, turn_context: &TurnContext, message: &str) {

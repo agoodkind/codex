@@ -919,6 +919,13 @@ pub enum Op {
     /// Request to shut down codex instance.
     Shutdown,
 
+    /// [ag] Run a user shell command and request an agent response.
+    #[debug("RunUserShellCommandAndRespond {{ timeout_ms: {timeout_ms:?} }}")]
+    RunUserShellCommandAndRespond {
+        command: String,
+        timeout_ms: Option<u64>,
+    },
+
     /// Execute a user-initiated one-off shell command (triggered by "!cmd").
     ///
     /// The command string is executed using the user's default shell and may
@@ -1144,6 +1151,7 @@ impl Op {
             Self::Review { .. } => "review",
             Self::ApproveGuardianDeniedAction { .. } => "approve_guardian_denied_action",
             Self::Shutdown => "shutdown",
+            Self::RunUserShellCommandAndRespond { .. } => "run_user_shell_command_and_respond",
             Self::RunUserShellCommand { .. } => "run_user_shell_command",
         }
     }

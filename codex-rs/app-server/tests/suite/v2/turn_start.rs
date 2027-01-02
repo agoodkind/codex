@@ -5299,6 +5299,7 @@ async fn direct_input_to_multi_agent_v2_subagent_is_rejected(
 
     let direct_shell_req = mcp
         .send_thread_shell_command_request(ThreadShellCommandParams {
+            resume_agent: None,
             thread_id: child_thread_id.clone(),
             command: "echo blocked".to_string(),
             timeout_ms: None,
