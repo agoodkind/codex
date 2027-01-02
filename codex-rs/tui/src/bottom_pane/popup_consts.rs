@@ -8,6 +8,7 @@ use crate::key_hint::ShortcutHint;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
 use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
 
 /// Maximum number of rows any popup should attempt to display.
 /// Keep this consistent across all popups for a uniform feel.
@@ -37,6 +38,34 @@ pub(crate) fn picker_hint_line_for_keymap(list_keymap: &ListKeymap) -> Line<'sta
         }
     }
     spans.into()
+}
+
+// [ag] Checkbox pickers support Space as well as the configured accept action.
+pub(crate) fn checkbox_picker_hint_line(list_keymap: &ListKeymap) -> Line<'static> {
+    let mut toggle_keys = list_keymap
+        .primary_hint(ListAction::Accept)
+        .into_iter()
+        .map(ShortcutHint::display_label)
+        .collect::<Vec<_>>();
+    let space_event = KeyEvent::from(KeyCode::Char(' '));
+    if matches!(
+        list_keymap.action_for(space_event),
+        None | Some(ListAction::Accept)
+    ) && !list_keymap.has_chord_prefix(space_event)
+    {
+        let space_label = key_hint::plain(space_event.code).display_label();
+        if !toggle_keys.contains(&space_label) {
+            toggle_keys.push(space_label);
+        }
+    }
+    let mut hints = Vec::new();
+    if !toggle_keys.is_empty() {
+        hints.push((toggle_keys.join("/"), "toggle".into()));
+    }
+    if let Some(cancel) = list_keymap.primary_hint(ListAction::Cancel) {
+        hints.push((cancel.display_label(), "back".into()));
+    }
+    super::footer_hint_items_line(&hints)
 }
 
 pub(crate) fn accept_cancel_hint_line(

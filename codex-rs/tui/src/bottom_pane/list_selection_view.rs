@@ -3,7 +3,11 @@
 //! Controls and overflow indicators keep their own rows outside the result viewport.
 //! Letter-labeled children are indented and do not consume numeric shortcuts.
 
+#[cfg(test)]
+mod ag_picker_tests; // [ag]
 pub(super) mod delegation; // [ag] Lay out agent teams and their members.
+mod groups; // [ag] Separate visible groups without adding selectable rows.
+mod pointer; // [ag]
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -43,6 +47,7 @@ use crate::wrapping::word_wrap_lines;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::bottom_pane_view::ViewCompletion;
+use super::picker_style::ForkPickerStyles;
 pub(crate) use super::picker_style::PickerSurface;
 use super::picker_style::render_scroll_indicators;
 use super::picker_style::selection_style;
@@ -52,14 +57,16 @@ use super::selection_popup_common::ColumnWidthConfig;
 pub(crate) use super::selection_popup_common::ColumnWidthMode;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height_with_col_width_mode;
-use super::selection_popup_common::render_rows_single_line_with_col_width_mode;
-use super::selection_popup_common::render_rows_with_col_width_mode;
+use super::selection_popup_common::measure_rows_single_line_height;
+use super::selection_popup_common::render_rows_inner;
+use super::selection_popup_common::render_rows_single_line_inner;
 use super::selection_popup_common::should_show_selected_description_below;
 pub(crate) use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_tabs::SelectionTab;
 use super::selection_tabs::render_tab_bar;
 use super::selection_tabs::tab_bar_height;
 use std::cell::Cell;
+use std::cell::RefCell;
 use unicode_width::UnicodeWidthStr;
 
 /// Minimum list width (in content columns) required before the side-by-side
@@ -174,6 +181,7 @@ pub(crate) type OnCancelCallback = Option<Box<dyn Fn(&AppEventSender) + Send + S
 #[derive(Default)]
 pub(crate) struct SelectionItem {
     pub delegation_group: Option<Box<delegation::Group>>,
+    pub group: usize, // [ag] SelectionItem::grouped assigns the group before filtering.
     pub name: String,
     /// Indent beneath the preceding parent, using this letter instead of a numeric shortcut.
     pub child_label: Option<char>,
@@ -220,6 +228,10 @@ impl SelectionItem {
             ..Self::default()
         }
     }
+
+    fn is_back(&self) -> bool {
+        self.cancel_on_select && self.name == "Back"
+    }
 }
 
 /// Construction-time configuration for [`ListSelectionView`].
@@ -235,6 +247,7 @@ impl SelectionItem {
 /// `description_layout` optionally hides descriptions when their column would become too narrow.
 pub(crate) struct SelectionViewParams {
     pub delegation_columns: Option<Box<delegation::Tables>>,
+    pub fork_style: bool, // [ag]
     pub presentation: super::ViewPresentation,
     pub picker_surface: PickerSurface,
     /// Upper row budget; compact completion menus retain the default of eight.
@@ -313,6 +326,7 @@ impl Default for SelectionViewParams {
     fn default() -> Self {
         Self {
             delegation_columns: None,
+            fork_style: false,
             picker_surface: PickerSurface::default(),
             max_visible_rows: MAX_POPUP_ROWS,
             reserve_result_rows: false,
@@ -371,6 +385,7 @@ pub(crate) enum SearchMode {
 /// change.
 pub(crate) struct ListSelectionView {
     delegation_columns: Option<Box<delegation::Tables>>,
+    fork_picker: Option<pointer::ForkPicker>,
     presentation: super::ViewPresentation,
     picker_surface: PickerSurface,
     max_visible_rows: usize,
@@ -505,7 +520,17 @@ impl ListSelectionView {
         let mut header = params.header;
         if params.title.is_some() || params.subtitle.is_some() {
             let title = params.title.map(|title| Line::from(title.bold()));
-            let subtitle = params.subtitle.map(|subtitle| Line::from(subtitle.dim()));
+            let subtitle = params.subtitle.map(|subtitle| {
+                if params.fork_style {
+                    let styles = ForkPickerStyles::new(
+                        Self::picker_background(params.picker_surface),
+                        /*focus*/ None,
+                    );
+                    Line::styled(subtitle, styles.secondary)
+                } else {
+                    Line::from(subtitle.dim())
+                }
+            });
             header = Box::new(ColumnRenderable::with([
                 header,
                 Box::new(
@@ -529,8 +554,18 @@ impl ListSelectionView {
         let search_active = matches!(params.search_mode, SearchMode::Immediate)
             || params.initial_search_query.is_some();
         let search_query = params.initial_search_query.unwrap_or_default();
+        let has_back = params
+            .items
+            .iter()
+            .chain(&params.search_items)
+            .chain(params.tabs.iter().flat_map(|tab| &tab.items))
+            .any(SelectionItem::is_back);
         let mut s = Self {
             delegation_columns: params.delegation_columns,
+            fork_picker: (params.fork_style || has_back).then(|| pointer::ForkPicker {
+                fork_style: params.fork_style,
+                row_hit_areas: RefCell::default(),
+            }),
             picker_surface: params.picker_surface,
             max_visible_rows: params.max_visible_rows.max(/*other*/ 1),
             reserve_result_rows: params.reserve_result_rows,
@@ -704,6 +739,9 @@ impl ListSelectionView {
     }
 
     fn apply_filter(&mut self) {
+        if let Some(picker) = &mut self.fork_picker {
+            picker.row_hit_areas.get_mut().clear();
+        }
         if let Some(editor) = &mut self.search_editor
             && editor.text() != self.search_query
         {
@@ -790,7 +828,7 @@ impl ListSelectionView {
             .filter(|actual_idx| {
                 self.active_items()
                     .get(**actual_idx)
-                    .is_some_and(|item| Self::item_is_enabled(item) && item.child_label.is_none())
+                    .is_some_and(Self::item_has_number)
             })
             .count()
             .max(1)
@@ -818,6 +856,8 @@ impl ListSelectionView {
                             || format!("{prefix} "),
                             |shortcut| format!("{prefix} {}. ", shortcut.display_label()),
                         )
+                    } else if item.is_back() {
+                        format!("{prefix} {}", " ".repeat(enabled_row_number_width + 2))
                     } else if is_disabled {
                         if let Some(disabled_gutter_marker) = item.disabled_gutter_marker {
                             let marker_width = UnicodeWidthStr::width(disabled_gutter_marker);
@@ -852,6 +892,9 @@ impl ListSelectionView {
                     let wrap_indent = (description.is_none() && item.disabled_reason.is_none())
                         .then_some(wrap_prefix_width);
                     GenericDisplayRow {
+                        fork_style: self.has_fork_style(),
+                        is_back: item.is_back(),
+                        gap_before: self.group_gap(visible_idx, item), // [ag]
                         category_tag: item.category_tag.clone(),
                         selection_style: row_selection_style,
                         name: name_with_marker,
@@ -925,6 +968,10 @@ impl ListSelectionView {
         item.disabled_reason.is_none() && !item.is_disabled
     }
 
+    fn item_has_number(item: &SelectionItem) -> bool {
+        Self::item_is_enabled(item) && item.child_label.is_none() && !item.is_back()
+    }
+
     fn actual_idx_for_enabled_number(&self, number: usize) -> Option<usize> {
         if number == 0 {
             return None;
@@ -933,7 +980,7 @@ impl ListSelectionView {
         self.active_items()
             .iter()
             .enumerate()
-            .filter(|(_, item)| Self::item_is_enabled(item) && item.child_label.is_none())
+            .filter(|(_, item)| Self::item_has_number(item))
             .nth(number - 1)
             .map(|(idx, _)| idx)
     }
@@ -1127,6 +1174,10 @@ impl ListSelectionView {
             return Vec::new();
         };
         let mut lines = wrap_styled_line(hint, width);
+        if self.has_fork_style() {
+            let styles = ForkPickerStyles::new(/*background*/ None, /*focus*/ None);
+            lines = lines.into_iter().map(|line| styles.hint(line)).collect();
+        }
         if self.reserve_result_rows {
             let height = self
                 .tab_footer_hints
@@ -1167,7 +1218,15 @@ impl ListSelectionView {
         if let Some(columns) = self.active_columns() {
             return self.delegation_notes(columns, width);
         }
-        let wrap = |line| word_wrap_lines([line], usize::from(width.max(1)));
+        let wrap = |line: Line<'static>| {
+            let line = if self.has_fork_style() {
+                let styles = ForkPickerStyles::new(/*background*/ None, /*focus*/ None);
+                line.patch_style(styles.secondary)
+            } else {
+                line
+            };
+            word_wrap_lines([line], usize::from(width.max(1)))
+        };
         let note = if show_selected_description {
             self.selected_actual_idx()
                 .and_then(|idx| self.active_items().get(idx))
@@ -1185,7 +1244,7 @@ impl ListSelectionView {
                 .chain(self.search_items.iter())
                 .chain(self.tabs.iter().flat_map(|tab| tab.items.iter()))
                 .filter_map(|item| item.description.as_deref())
-                .map(|description| wrap(Line::from(description).dim()).len())
+                .map(|description| wrap(Line::from(description.to_owned()).dim()).len())
                 .chain(self.footer_note.iter().map(|note| wrap(note.clone()).len()))
                 .max()
                 .unwrap_or(lines.len());
@@ -1199,6 +1258,22 @@ impl ListSelectionView {
             lines.extend(wrap(Line::from(note.clone()).dim()));
         }
         lines
+    }
+
+    fn picker_background(surface: PickerSurface) -> Option<ratatui::style::Color> {
+        (surface == PickerSurface::Panel)
+            .then(|| crate::style::user_message_style().bg)
+            .flatten()
+    }
+
+    fn fork_background(&self) -> Option<ratatui::style::Color> {
+        Self::picker_background(self.picker_surface)
+    }
+
+    fn has_fork_style(&self) -> bool {
+        self.fork_picker
+            .as_ref()
+            .is_some_and(|picker| picker.fork_style)
     }
 
     fn result_area_height(&self, measured_height: u16) -> u16 {
@@ -1339,6 +1414,14 @@ impl ListSelectionView {
 }
 
 impl BottomPaneView for ListSelectionView {
+    fn selectable_area(&self) -> Option<Rect> {
+        self.painted_rows_area()
+    }
+
+    fn handle_rendered_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
+        self.handle_picker_mouse(mouse);
+    }
+
     fn cancel_vim_count(&mut self) {
         if self.search_field_visible()
             && let Some(editor) = &mut self.search_editor
@@ -1699,7 +1782,7 @@ impl Renderable for ListSelectionView {
                 column_width,
             ),
             SelectionRowDisplay::SingleLine => {
-                rows.len().clamp(/*min*/ 1, self.max_visible_rows) as u16
+                measure_rows_single_line_height(&rows, &self.state, self.max_visible_rows)
             }
         };
 
@@ -1707,7 +1790,11 @@ impl Renderable for ListSelectionView {
         let tab_height = tab_bar_height(&self.tabs, inner_width);
         let search_field_visible = self.search_field_visible();
         let mut height = self.header_height(inner_width);
-        let header_gap = if height == 0 { 0 } else { self.header_gap };
+        let header_gap = if height == 0 {
+            0
+        } else {
+            self.effective_header_gap()
+        };
         let tab_gap = u16::from(tab_height > 0 && search_field_visible);
         height = height.saturating_add(tab_height + tab_gap);
         height = height.saturating_add(rows_height + 2 + header_gap);
@@ -1750,6 +1837,13 @@ impl Renderable for ListSelectionView {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.rendered_item_count.set(/*val*/ 0);
+        let mut row_hit_areas = self
+            .fork_picker
+            .as_ref()
+            .map(|picker| picker.row_hit_areas.borrow_mut());
+        if let Some(areas) = row_hit_areas.as_deref_mut() {
+            areas.clear();
+        }
         self.search_cursor.set(/*val*/ None);
         if area.height == 0 || area.width == 0 {
             return;
@@ -1789,7 +1883,7 @@ impl Renderable for ListSelectionView {
                 column_width,
             ),
             SelectionRowDisplay::SingleLine => {
-                rows.len().clamp(/*min*/ 1, self.max_visible_rows) as u16
+                measure_rows_single_line_height(&rows, &self.state, self.max_visible_rows)
             }
         };
 
@@ -1855,7 +1949,7 @@ impl Renderable for ListSelectionView {
             content_area,
             PickerLayoutSizes {
                 header: header_height,
-                header_gap: self.header_gap,
+                header_gap: self.effective_header_gap(),
                 tabs: tab_height,
                 search: u16::from(search_field_visible),
                 rows: rows_height,
@@ -1912,7 +2006,17 @@ impl Renderable for ListSelectionView {
             let query_span: Span<'static> = if self.search_query.is_empty() {
                 self.search_placeholder
                     .as_ref()
-                    .map(|placeholder| placeholder.clone().dim())
+                    .map(|placeholder| {
+                        if self.has_fork_style() {
+                            Span::styled(
+                                placeholder.clone(),
+                                ForkPickerStyles::new(self.fork_background(), /*focus*/ None)
+                                    .placeholder(),
+                            )
+                        } else {
+                            placeholder.clone().dim()
+                        }
+                    })
                     .unwrap_or_else(|| "".into())
             } else {
                 self.search_query.clone().into()
@@ -1933,8 +2037,11 @@ impl Renderable for ListSelectionView {
                 self.search_cursor.set(editor.cursor_pos(field));
             } else if self.on_demand_search_active() {
                 let label = "Search › ";
-                buf.set_style(search_area, crate::bottom_pane::active_tab_style());
-                Line::from(vec![label.cyan().bold(), query_span]).render(search_area, buf);
+                let field = crate::bottom_pane::active_tab_style();
+                buf.set_style(search_area, field);
+                ForkPickerStyles::new(field.bg, /*focus*/ None)
+                    .search_line(label, query_span, self.search_query.is_empty())
+                    .render(search_area, buf);
                 let cursor_offset = (label.width() + self.search_query.width())
                     .min(usize::from(search_area.width.saturating_sub(/*rhs*/ 1)));
                 self.search_cursor.set(Some((
@@ -1947,7 +2054,11 @@ impl Renderable for ListSelectionView {
         }
 
         if let Some(columns) = self.active_columns() {
-            columns.render_headings(above_area, buf);
+            columns.render_headings(
+                above_area,
+                buf,
+                ForkPickerStyles::new(self.fork_background(), /*focus*/ None),
+            );
         }
 
         // -- List rows --
@@ -1959,7 +2070,7 @@ impl Renderable for ListSelectionView {
                 height: list_area.height,
             };
             let rendered_rows = match self.row_display {
-                SelectionRowDisplay::Wrapped => render_rows_with_col_width_mode(
+                SelectionRowDisplay::Wrapped => render_rows_inner(
                     render_area,
                     buf,
                     &rows,
@@ -1967,8 +2078,9 @@ impl Renderable for ListSelectionView {
                     render_area.height as usize,
                     "no matches",
                     column_width,
+                    row_hit_areas.as_deref_mut(),
                 ),
-                SelectionRowDisplay::SingleLine => render_rows_single_line_with_col_width_mode(
+                SelectionRowDisplay::SingleLine => render_rows_single_line_inner(
                     render_area,
                     buf,
                     &rows,
@@ -1976,6 +2088,7 @@ impl Renderable for ListSelectionView {
                     render_area.height as usize,
                     "no matches",
                     column_width,
+                    row_hit_areas.as_deref_mut(),
                 ),
             };
             self.rendered_item_count.set(rendered_rows.items);
@@ -2077,7 +2190,12 @@ impl Renderable for ListSelectionView {
                     width: hint_area.width.saturating_sub(2),
                     height: hint_area.height,
                 };
-                Paragraph::new(hint_lines).dim().render(hint_area, buf);
+                let hints = Paragraph::new(hint_lines);
+                if self.has_fork_style() {
+                    hints.render(hint_area, buf);
+                } else {
+                    hints.dim().render(hint_area, buf);
+                }
             }
         }
     }

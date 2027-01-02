@@ -2,6 +2,9 @@
 //!
 //! Resolve RGB colors when rendering so terminal palette fallbacks stay effective.
 
+mod fork; // [ag]
+pub(crate) use fork::ForkPickerStyles;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -10,10 +13,11 @@ use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
 use super::selection_popup_common::RenderedRows;
-use crate::color::is_light;
+use crate::color::blend;
 pub(crate) use crate::style::selection_style;
 use crate::terminal_palette::best_color;
 use crate::terminal_palette::default_bg;
+use crate::terminal_palette::default_fg;
 use ratatui::style::Color;
 
 /// The shared picker can blend into the transcript or form a shaded browser panel.
@@ -31,15 +35,12 @@ pub(crate) fn active_tab_style() -> Style {
         .bold()
         .not_dim()
         .underlined();
-    let Some(background) = default_bg() else {
+    let Some((foreground, background)) = default_fg().zip(default_bg()) else {
         return fallback;
     };
-    let fill = best_color(if is_light(background) {
-        (220, 220, 220)
-    } else {
-        (76, 76, 76)
-    });
-    if fill == Color::Reset {
+    let panel = crate::style::user_message_bg_rgb(background);
+    let fill = best_color(blend(foreground, panel, /*alpha*/ 0.1));
+    if fill == Color::Reset || fill == best_color(panel) {
         return fallback;
     }
     Style::default()
