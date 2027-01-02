@@ -78,6 +78,7 @@ impl Attachment {
 pub enum Action {
     Remove,
     Toggle,
+    Widen,
     CollapseRow,
     Fullscreen,
     External,

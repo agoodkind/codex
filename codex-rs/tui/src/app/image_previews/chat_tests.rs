@@ -60,14 +60,10 @@ async fn render_image(app: &mut App, tui: &mut Tui, cells: &[Arc<dyn HistoryCell
                         .all(|p| area.intersection(p.area) == p.area)
                 );
                 let controls = buffer_text(frame.buffer);
-                if Corners::small(area) {
-                    assert!(controls.contains("Open"));
-                    assert!(controls.contains("Full"));
-                } else {
-                    assert!(controls.contains("Open externally"));
-                    assert!(controls.contains("Full screen"));
-                }
-                assert!(!controls.contains("Remove"));
+                assert!(controls.contains('↔'));
+                assert!(controls.contains('⛶'));
+                assert!(!controls.contains("Open externally"));
+                assert!(!controls.contains("[x]"));
                 return area;
             }
             app.transcript_view
@@ -233,20 +229,16 @@ async fn ag_question_panel_allows_transcript_image_actions() -> color_eyre::Resu
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, area.x, area.y));
     app.render_owned_transcript(&mut tui, size)?;
     let text = buffer_text(last_rendered_buffer(&tui.terminal));
-    let lines = text.lines().collect::<Vec<_>>();
-    let buttons = usize::from(area.bottom()) + 1;
-    assert!(lines[buttons - 1].trim().is_empty());
-    assert_eq!(lines[buttons].trim(), "[Open]");
-    assert_eq!(lines[buttons + 1].trim(), "[Full]");
-    assert!(lines[buttons + 2].trim().is_empty());
-    assert_eq!(click(&mut app, &tui, area, Action::External).len(), 1);
+    assert!(text.contains('↔'));
+    assert!(text.contains('⛶'));
+    assert!(!text.contains("Open externally"));
     click(&mut app, &tui, area, Action::Fullscreen);
     app.render_owned_transcript(&mut tui, size)?;
     assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Close"));
     assert!(app.preview_input(&tui, &escape, |_, _| unreachable!()));
     app.render_owned_transcript(&mut tui, size)?;
     assert!(buffer_text(last_rendered_buffer(&tui.terminal)).contains("Which option?"));
-    click(&mut app, &tui, area, Action::Toggle);
+    click(&mut app, &tui, area, Action::Widen);
     assert_eq!(app.chat_widget.fork.previews.expanded_images().len(), 1);
     assert!(!app.preview_input(&tui, &escape, |_, _| unreachable!()));
     assert!(!app.preview_input(
@@ -313,11 +305,7 @@ async fn ag_chat_images_share_expansion_lightbox_and_desktop_controls() -> color
             view.set_presentation(true, HistoryRenderMode::Rich);
         }
         let tile = render_image(&mut app, &mut tui, &cells).await;
-        assert_eq!(
-            click(&mut app, &tui, tile, Action::External),
-            [source.clone()]
-        );
-        assert!(click(&mut app, &tui, tile, Action::Toggle).is_empty());
+        assert!(click(&mut app, &tui, tile, Action::Widen).is_empty());
         let wide = render_image(&mut app, &mut tui, &cells).await;
         assert!(wide.height > tile.height);
         assert!(click(&mut app, &tui, wide, Action::Fullscreen).is_empty());

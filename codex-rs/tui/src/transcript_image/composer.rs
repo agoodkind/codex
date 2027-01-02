@@ -86,20 +86,12 @@ impl ComposerImages {
     }
 
     fn legend(&self, width: u16, available: u16) -> Vec<String> {
-        let Some(focus) = &self.draft.focus else {
-            return Vec::new();
-        };
-        if width < WIDTH {
+        if self.draft.focus.is_none() || width < WIDTH {
             return Vec::new();
         }
-        let (enter, escape) = if self.draft.expanded.contains(focus) {
-            ("Enter Full screen", "Esc Shrink")
-        } else {
-            ("Enter Enlarge", "Esc Back")
-        };
         let mut lines: Vec<String> = Vec::new();
         let width = usize::from(width);
-        for shortcut in ["Arrow keys Select image", enter, escape] {
+        for shortcut in ["Arrow keys Navigate", "Enter Select", "Esc Back"] {
             if let Some(line) = lines.last_mut()
                 && line.len() + 3 + shortcut.len() <= width
             {
@@ -136,7 +128,7 @@ impl ComposerImages {
         images: &[LocalImageAttachment],
     ) -> u16 {
         let hint = Self::legend_height(&self.legend(width, available));
-        let budget = self.draft.image_budget(available - hint);
+        let budget = available - hint;
         self.available.set(budget);
         let mut rows = codex_image_preview::PreviewRows::new(width);
         let cache = self.cache.borrow();
@@ -150,7 +142,7 @@ impl ComposerImages {
             let tile = ImageFile::at(&attachment.path)
                 .and_then(|file| cache.get(&(file, extent)).and_then(Option::as_deref));
             let (columns, height) = tile.map_or(extent, |image| (image.columns, image.rows));
-            rows.place_preview(columns, height, self.draft.corners());
+            rows.place(columns, height);
         }
         if rows.height() == 0 {
             return 0;
@@ -237,7 +229,7 @@ impl ComposerImages {
             let (columns, height) = image
                 .as_ref()
                 .map_or(extent, |image| (image.columns, image.rows));
-            let tile = rows.place_preview(columns, height, self.draft.corners());
+            let tile = rows.place(columns, height);
             let attachment = Attachment::Draft(Arc::new(attachment.clone()));
             tiles.push(Hit {
                 hover: tile,

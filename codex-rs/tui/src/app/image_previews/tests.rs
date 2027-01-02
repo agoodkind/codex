@@ -54,10 +54,7 @@ fn click(app: &mut App, tui: &Tui, area: Rect, action: Action) -> Vec<Attachment
         assert!(matches.next().is_none(), "duplicate {action:?} control");
         hit.area
     };
-    assert!(
-        area.intersection(target) == target
-            || target.y >= area.bottom() && target.y <= area.bottom() + 3
-    );
+    assert_eq!(area.intersection(target), target);
     click_at(app, tui, center(target))
 }
 
@@ -88,8 +85,9 @@ async fn ag_inline_controls_scroll_with_their_image_rows() -> color_eyre::Result
         });
         overlay.show(&mut frame, 0, Corners::Draft);
         let text = buffer_text(frame.buffer);
-        assert_eq!(text.contains("X Remove"), first_row == 0);
-        assert_eq!(text.contains("Open externally"), first_row == 0);
+        assert_eq!(text.contains("[x]"), first_row == 0);
+        assert!(!text.contains("Open externally"));
+        assert_eq!(text.contains("Widen"), first_row == 2);
         assert_eq!(text.contains("Full screen"), first_row == 2);
         let middle = frame
             .image_placements
@@ -159,18 +157,13 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, point.x, point.y));
     app.render_owned_transcript(&mut tui, size)?;
     let hovered = last_rendered_buffer(&tui.terminal);
-    assert!(buffer_text(hovered).contains("Full screen"));
+    assert!(buffer_text(hovered).contains('⛶'));
     let toolbar = app.chat_widget.fork.previews.controls.clone();
     assert_eq!(toolbar.len(), 3);
-    for (index, hit) in toolbar.iter().enumerate() {
-        assert_eq!(hit.area.y, tile.bottom() + 1 + index as u16);
-        assert!(hit.area.x >= tile.x && hit.area.right() <= tile.right());
+    for hit in &toolbar {
+        assert_eq!(hit.area.intersection(tile), hit.area);
         assert_eq!(app.hovered_preview(Some(center(hit.area))), Some(tile));
     }
-    assert_eq!(
-        app.hovered_preview(Some(center(toolbar[1].area))),
-        Some(tile)
-    );
     let highlighted = |buffer: &ratatui::buffer::Buffer| {
         toolbar
             .iter()
@@ -193,7 +186,7 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
         );
     }
     let gap = Position::new(tile.x, tile.bottom());
-    assert_eq!(app.hovered_preview(Some(gap)), Some(tile));
+    assert_eq!(app.hovered_preview(Some(gap)), None);
     assert!(app.attachment_hit(gap.x, gap.y).is_none());
     let button = center(toolbar[0].area);
     for (kind, point) in [
@@ -209,38 +202,26 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
         if matches!(kind, MouseEventKind::Up(_)) {
             assert!(active.is_empty());
         } else {
-            assert_eq!(active, [Action::External]);
+            assert_eq!(active, [Action::Remove]);
         }
     }
-    let mut opened = Vec::new();
-    for kind in [
-        MouseEventKind::Moved,
-        MouseEventKind::Down(MouseButton::Left),
-        MouseEventKind::Up(MouseButton::Left),
-    ] {
-        let event = mouse(kind, button.x, button.y);
-        app.observe_pointer(&mut tui, &event);
-        app.preview_input(&tui, &event, |_, source| opened.push(source));
-        app.render_owned_transcript(&mut tui, size)?;
-    }
-    assert_eq!(opened, [Attachment::File(image.as_path().into())]);
-    let hovered = last_rendered_buffer(&tui.terminal);
+    hover_draft(&mut app, &mut tui, tile)?;
     for pos in tile.positions() {
         let covered = tui
             .retained_images
             .iter()
             .filter(|p| p.area.contains(pos))
             .count();
-        assert_eq!(covered, usize::from(hovered[pos].symbol() == " "));
+        assert_eq!(
+            covered,
+            usize::from(!toolbar.iter().any(|hit| hit.area.contains(pos)))
+        );
     }
     app.observe_pointer(&mut tui, &mouse(MouseEventKind::Moved, 0, 0));
     app.render_owned_transcript(&mut tui, size)?;
     assert_eq!(draft_tile(&app), Some(tile));
     assert_eq!(buffer_text(last_rendered_buffer(&tui.terminal)), mixed);
-    assert!(
-        app.attachment_hit(toolbar[0].area.x, toolbar[0].area.y)
-            .is_none()
-    );
+    assert!(app.chat_widget.fork.previews.controls.is_empty());
     hover_draft(&mut app, &mut tui, tile)?;
     let cursor = tui.terminal.last_known_cursor_pos;
     let external = |app: &mut App, tui: &Tui, area: Rect| {
@@ -249,7 +230,6 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
             [Attachment::File(image.as_path().into())]
         );
     };
-    external(&mut app, &tui, tile);
     assert!(click(&mut app, &tui, tile, Action::Fullscreen).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
     while tui.retained_images.is_empty() {
@@ -301,7 +281,6 @@ async fn ag_attachment_preview_click_resize_and_escape_preserve_the_draft() -> c
     let wide = draft_tile(&app).expect("expanded draft preview");
     assert!(wide.height > tile.height);
     hover_draft(&mut app, &mut tui, wide)?;
-    external(&mut app, &tui, wide);
     assert!(click(&mut app, &tui, wide, Action::Fullscreen).is_empty());
     app.render_owned_transcript(&mut tui, size)?;
     while tui.retained_images.is_empty() {
@@ -400,40 +379,56 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
             |_, source| opened.push(source),
         )
     };
-    assert!(press(&mut app, &tui, KeyCode::Up));
-    assert!(press(&mut app, &tui, KeyCode::Left));
-    app.render_owned_transcript(&mut tui, size)?;
+    use Action::Fullscreen;
+    use Action::Remove;
+    use Action::Widen;
+    use KeyCode::Down;
+    use KeyCode::Left;
+    use KeyCode::Right;
+    use KeyCode::Up;
+    for (key, index, expected) in [
+        (Up, 0, Remove),
+        (Down, 0, Fullscreen),
+        (Up, 0, Remove),
+        (Right, 1, Remove),
+        (Left, 0, Remove),
+        (Down, 0, Fullscreen),
+        (Right, 1, Remove),
+        (Down, 1, Fullscreen),
+        (Left, 1, Widen),
+        (Left, 0, Fullscreen),
+        (Left, 0, Widen),
+    ] {
+        assert!(press(&mut app, &tui, key));
+        app.render_owned_transcript(&mut tui, size)?;
+        let buffer = last_rendered_buffer(&tui.terminal);
+        let controls = &app.chat_widget.fork.previews.controls;
+        let tiles = app
+            .chat_widget
+            .composer_images
+            .as_ref()
+            .unwrap()
+            .draft
+            .tiles
+            .borrow();
+        assert_eq!(controls.len(), 3);
+        for hit in controls {
+            assert!(hit.same_image(&tiles[index]));
+            assert_eq!(
+                buffer[center(hit.area)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED),
+                hit.action == expected
+            );
+        }
+    }
     let hints = buffer_text(last_rendered_buffer(&tui.terminal));
-    let lines = hints.lines().collect::<Vec<_>>();
-    let legend = lines
-        .iter()
-        .position(|line| line.contains("Arrow keys Select image"))
-        .unwrap();
-    assert!(lines[legend - 1].trim().is_empty());
-    assert_eq!(
-        lines[legend].trim(),
-        "Arrow keys Select image   Enter Enlarge"
-    );
-    assert_eq!(lines[legend + 1].trim(), "Esc Back");
-    assert!(lines[legend + 2].trim().is_empty());
-    let controls = &app.chat_widget.fork.previews.controls;
-    assert_eq!(controls.len(), 3);
-    assert!(controls.iter().all(|hit| {
-        !last_rendered_buffer(&tui.terminal)[center(hit.area)]
-            .modifier
-            .contains(ratatui::style::Modifier::REVERSED)
-    }));
-    assert!(
-        controls
-            .iter()
-            .all(|hit| Some(&hit.attachment) == app.chat_widget.fork.previews.draft_focus.as_ref())
-    );
+    assert!(hints.contains("Arrow keys Navigate"));
+    assert!(hints.contains("Enter Select"));
     assert!(hints.contains("Esc Back"));
     assert!(press(&mut app, &tui, KeyCode::Enter));
     app.render_owned_transcript(&mut tui, size)?;
-    let hints = buffer_text(last_rendered_buffer(&tui.terminal));
-    assert!(hints.contains("Enter Full screen"));
-    assert!(hints.contains("Esc Shrink"));
+    assert!(press(&mut app, &tui, Right));
     assert!(press(&mut app, &tui, KeyCode::Enter));
     assert!(press(&mut app, &tui, KeyCode::Char('o')));
     assert!(app.chat_widget.fork.previews.state.fullscreen.is_some());
@@ -458,7 +453,8 @@ async fn ag_keyboard_operates_on_the_highlighted_draft_image() -> color_eyre::Re
             .count(),
         0
     );
-    assert!(press(&mut app, &tui, KeyCode::Delete));
+    assert!(press(&mut app, &tui, Up));
+    assert!(press(&mut app, &tui, KeyCode::Enter));
     assert_eq!(opened, [Attachment::File(first.as_path().into())]);
     assert_eq!(app.chat_widget.draft_images().len(), 1);
     assert_eq!(app.chat_widget.composer_text_with_pending(), "[Image #1]");

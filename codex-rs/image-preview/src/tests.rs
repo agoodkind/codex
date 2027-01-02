@@ -128,74 +128,69 @@ fn ag_preview_rows_wrap_and_share_the_blank_collapse_target() {
 }
 
 #[test]
-fn ag_draft_preview_keys_enter_from_the_last_attachment_and_leave_the_last_row() {
-    use crossterm::event::KeyCode;
-
-    let area = ratatui::layout::Rect::new(0, 0, 1, 1);
-    let images = [crate::Hit {
-        owner: None,
-        area,
-        attachment: crate::Attachment::Data("image".into()),
-        action: crate::Action::Toggle,
-        hover: area,
-    }];
-    assert_eq!(
-        crate::draft_navigation(&images, None, KeyCode::Up, true, |_| false),
-        crate::DraftNavigation::Focus(Some(0)),
-    );
-    assert_eq!(
-        crate::draft_navigation(&images, Some(0), KeyCode::Down, true, |_| false),
-        crate::DraftNavigation::Focus(None),
-    );
-    assert_eq!(
-        crate::draft_navigation(&images, Some(0), KeyCode::Enter, true, |_| true),
-        crate::DraftNavigation::Activate(0, crate::Action::Fullscreen),
-    );
-}
-
-#[test]
-fn ag_small_preview_toolbar_fits_beside_larger_siblings() {
-    for (width, expected) in [
-        (6, ["[Open]", "[Full]", "[Del]"]),
-        (11, ["[Open]", "[Full]", "[Remove]"]),
-        (12, ["[Open]", "[Full]", "[Remove]"]),
-        (19, ["[Open externally]", "[Full screen]", "[Remove]"]),
-        (20, ["[Open externally]", "[Full screen]", "[Remove]"]),
-    ] {
-        let image = Rect::new(43, 10, width, 6);
-        for (corners, count) in [(super::Corners::Draft, 3), (super::Corners::Preview, 2)] {
-            if corners == super::Corners::Preview && width >= 13 {
-                continue;
+fn ag_arrow_keys_select_the_same_corners_across_wrapped_rows() {
+    use crate::DraftNavigation::Activate;
+    use crate::DraftNavigation::Focus;
+    use crate::DraftNavigation::Leave;
+    use Action::Fullscreen;
+    use Action::Remove;
+    use Action::Widen;
+    use crossterm::event::KeyCode::Down;
+    use crossterm::event::KeyCode::Enter;
+    use crossterm::event::KeyCode::Left;
+    use crossterm::event::KeyCode::Right;
+    use crossterm::event::KeyCode::Up;
+    let steps = [
+        (Up, 0, Remove),
+        (Down, 0, Fullscreen),
+        (Up, 0, Remove),
+        (Right, 1, Remove),
+        (Left, 0, Remove),
+        (Down, 0, Fullscreen),
+        (Right, 1, Remove),
+        (Down, 1, Fullscreen),
+        (Left, 1, Widen),
+        (Left, 0, Fullscreen),
+        (Left, 0, Widen),
+    ];
+    for width in [12, 25] {
+        let mut rows = super::PreviewRows::new(width);
+        let images = ["first", "second"].map(|name| {
+            let area = rows.place(12, 6);
+            Hit {
+                owner: None,
+                area,
+                hover: area,
+                attachment: Attachment::Data(name.into()),
+                action: Action::Toggle,
             }
-            let buttons = corners.below(image).collect::<Vec<_>>();
-            assert_eq!(buttons.len(), count);
-            for (index, (area, label, action)) in buttons.into_iter().enumerate() {
-                assert_eq!(
-                    area,
-                    Rect::new(image.x, image.bottom() + 1 + index as u16, width, 1)
-                );
-                assert_eq!(label, expected[index]);
-                assert_eq!(
-                    action,
-                    [Action::External, Action::Fullscreen, Action::Remove][index]
-                );
-            }
+        });
+        let mut focus = None;
+        assert_eq!(
+            crate::draft_navigation(&images, focus, Up, false),
+            crate::DraftNavigation::Clear
+        );
+        for (key, index, action) in steps {
+            assert_eq!(
+                crate::draft_navigation(&images, focus, key, true),
+                Focus(index, action)
+            );
+            focus = Some((index, action));
+            assert_eq!(
+                crate::draft_navigation(&images, focus, Enter, true),
+                Activate(index, action)
+            );
         }
+        assert_eq!(crate::draft_navigation(&images, focus, Down, true), Leave);
     }
-    let image = Rect::new(43, 10, 31, 4);
-    assert_eq!(super::Corners::Draft.below(image).count(), 0);
-    assert_eq!(super::Corners::Draft.buttons(image).count(), 3);
 }
 
 #[test]
-fn ag_controls_stay_inside_the_active_thumbnail() {
-    for corners in [super::Corners::Draft, super::Corners::Preview] {
-        for width in 6..=30 {
-            let mut rows = super::PreviewRows::new(12 + width);
-            rows.place_preview(11, 6, corners);
-            let right = rows.place_preview(width, 6, corners);
-            let next = rows.place_preview(11, 6, corners);
-            let buttons = corners.below(right).collect::<Vec<_>>();
+fn ag_corner_icons_stay_in_the_image_at_every_size() {
+    for (width, height) in [(6, 2), (6, 3), (12, 6), (18, 9), (36, 6)] {
+        let area = Rect::new(7, 4, width, height);
+        for corners in [super::Corners::Preview, super::Corners::Draft] {
+            let buttons = corners.buttons(area).collect::<Vec<_>>();
             assert_eq!(
                 buttons.len(),
                 if corners == super::Corners::Draft {
@@ -204,21 +199,17 @@ fn ag_controls_stay_inside_the_active_thumbnail() {
                     2
                 }
             );
-            for (area, label, _) in buttons {
-                assert!(area.x >= right.x && area.right() <= right.right());
-                assert!(area.y > right.bottom() && area.bottom() <= next.y);
-                assert!(label.len() <= usize::from(area.width));
+            for (rect, _, action) in buttons {
+                assert_eq!(area.intersection(rect), rect);
+                match action {
+                    Action::Remove => assert_eq!((rect.right(), rect.y), (area.right(), area.y)),
+                    Action::Widen => assert_eq!((rect.x, rect.bottom()), (area.x, area.bottom())),
+                    Action::Fullscreen => {
+                        assert_eq!((rect.right(), rect.bottom()), (area.right(), area.bottom()))
+                    }
+                    _ => panic!("unexpected inline action"),
+                }
             }
         }
     }
-}
-
-#[test]
-fn ag_wrapped_previews_leave_room_for_every_remove_button() {
-    let mut rows = super::PreviewRows::new(20);
-    let small = rows.place_preview(6, 3, super::Corners::Draft);
-    let neighbor = rows.place_preview(12, 4, super::Corners::Draft);
-    let wrapped = rows.place_preview(20, 5, super::Corners::Draft);
-    assert_eq!(neighbor.y, small.y);
-    assert_eq!(wrapped.y, neighbor.bottom() + 4);
 }
