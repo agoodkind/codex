@@ -211,7 +211,7 @@ pub(crate) fn publish(daemon: &Path, release: &Path) -> Result<()> {
     let Some(version) = release
         .file_name()
         .and_then(|s| s.to_str())
-        .and_then(|name| name.strip_suffix(&format!("-{}", crate::FORK_TARGET)))
+        .and_then(release_version)
         .and_then(fork_version)
     else {
         return Ok(());
@@ -228,6 +228,16 @@ pub(crate) fn publish(daemon: &Path, release: &Path) -> Result<()> {
         );
     }
     select(daemon, &root, release)
+}
+
+pub(crate) fn shares_cli_package(daemon: &Path, release: &str) -> bool {
+    cli_root(daemon).is_some() && release_version(release).and_then(fork_version).is_some()
+}
+
+fn release_version(release: &str) -> Option<&str> {
+    release
+        .strip_suffix(crate::FORK_TARGET)
+        .and_then(|name| name.strip_suffix('-'))
 }
 
 // macOS can report either name of a hard-linked executable. Only the installed

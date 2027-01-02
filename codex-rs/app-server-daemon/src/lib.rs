@@ -37,6 +37,9 @@ mod remote_control_client;
 mod settings;
 pub mod telemetry;
 mod thread_recovery;
+// [ag] Share the managed update deadline with local terminals.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub mod update_countdown;
 mod update_loop;
 pub use update_loop::CliUpdate;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

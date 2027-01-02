@@ -128,16 +128,22 @@ impl ChatWidget {
 pub(crate) enum StatusUpdate<'a> {
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     Countdown(u64),
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    DaemonCountdown(u64),
     Recovery(&'a ChatWidget),
 }
 
 impl<'a> StatusUpdate<'a> {
     pub(super) fn for_chat(chat: &'a ChatWidget) -> Option<Self> {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        if let Some(crate::cli_restart::RestartNotice::Countdown(seconds)) =
-            crate::fork_update::restart_notice()
-        {
-            return Some(Self::Countdown(seconds));
+        match crate::fork_update::restart_notice() {
+            Some(crate::cli_restart::RestartNotice::Countdown(seconds)) => {
+                return Some(Self::Countdown(seconds));
+            }
+            Some(crate::cli_restart::RestartNotice::DaemonCountdown(seconds)) => {
+                return Some(Self::DaemonCountdown(seconds));
+            }
+            _ => {}
         }
         chat.recovery_notice().map(|_| Self::Recovery(chat))
     }
@@ -146,6 +152,10 @@ impl<'a> StatusUpdate<'a> {
         match self {
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             Self::Countdown(seconds) => Some(super::rendering::update_notice::countdown(seconds)),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            Self::DaemonCountdown(seconds) => {
+                Some(super::rendering::update_notice::daemon_countdown(seconds))
+            }
             Self::Recovery(chat) => {
                 let mut line = chat.recovery_notice()?;
                 if let Some(last) = line.spans.last_mut()

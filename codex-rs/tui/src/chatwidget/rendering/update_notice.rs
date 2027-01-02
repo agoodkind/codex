@@ -20,6 +20,14 @@ pub(in crate::chatwidget) fn countdown(seconds: u64) -> Line<'static> {
     .fg(crate::style::accent_color())
 }
 
+pub(in crate::chatwidget) fn daemon_countdown(seconds: u64) -> Line<'static> {
+    let unit = if seconds == 1 { "second" } else { "seconds" };
+    Line::from(format!(
+        "◉ The Codex background server will restart in {seconds} {unit} (F6 to postpone)"
+    ))
+    .fg(crate::style::accent_color())
+}
+
 pub(super) fn current() -> Option<Notice> {
     let notice = crate::fork_update::restart_notice()?;
     let text = match notice {
@@ -28,6 +36,12 @@ pub(super) fn current() -> Option<Notice> {
         RestartNotice::Countdown(seconds) => {
             return Some(Notice {
                 message: Paragraph::new(countdown(seconds)).wrap(Wrap { trim: true }),
+                updating: false,
+            });
+        }
+        RestartNotice::DaemonCountdown(seconds) => {
+            return Some(Notice {
+                message: Paragraph::new(daemon_countdown(seconds)).wrap(Wrap { trim: true }),
                 updating: false,
             });
         }

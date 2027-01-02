@@ -27,10 +27,16 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 mod controls; // [ag] Handle the last opportunity to cancel an automatic restart.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod coordinated; // [ag] Follow the local daemon's update deadline.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[path = "cli_update/coordinated/unsupported.rs"]
+mod coordinated; // [ag] These platforms do not have a managed updater.
 mod snapshot; // [ag] Finalize the restart snapshot.
 
 struct Countdown {
     path: PathBuf,
+    version: String,
     timer: codex_restart_policy::Countdown,
 }
 
@@ -38,6 +44,7 @@ impl Countdown {
     fn start(path: PathBuf, now: Instant) -> Self {
         Self {
             path,
+            version: String::new(),
             timer: codex_restart_policy::Countdown::start(now.into_std()),
         }
     }
@@ -76,8 +83,10 @@ pub(super) struct Updates {
     manual: Option<Manual>,
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     _monitor: Option<crate::fork_update::Monitor>,
-    receiver: mpsc::UnboundedReceiver<PathBuf>,
+    receiver: mpsc::UnboundedReceiver<(String, Option<PathBuf>)>,
     countdown: Option<Countdown>,
+    rejected: Option<String>,
+    coordinated: coordinated::Update,
     #[cfg(any(unix, windows))]
     last_save: Option<(codex_protocol::ThreadId, Instant)>,
     temporary: HashMap<codex_protocol::ThreadId, (uuid::Uuid, Instant)>,
@@ -88,7 +97,7 @@ pub(super) struct Updates {
 
 impl Updates {
     pub(super) fn new(app: &App) -> Self {
-        let (tx, receiver) = mpsc::unbounded_channel::<PathBuf>();
+        let (tx, receiver) = mpsc::unbounded_channel();
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         let monitor = if crate::uses_fork_updates() && app.config.check_for_update_on_startup {
             let sender = app.app_event_tx.clone();
@@ -102,10 +111,11 @@ impl Updates {
                 crate::fork_update::monitor(
                     redraw,
                     move || servers.newest_server_release(owner, &home),
-                    move |path| {
-                        if crate::cli_restart::failed_candidate() != Some(path.as_path()) {
-                            let _ = tx.send(path);
-                        }
+                    move |version, path| {
+                        let path = path.filter(|path| {
+                            crate::cli_restart::failed_candidate() != Some(path.as_path())
+                        });
+                        let _ = tx.send((version, path));
                     },
                 )
                 .map(Some)
@@ -124,12 +134,20 @@ impl Updates {
         };
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let _ = (tx, app);
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        let supports_restart = monitor
+            .as_ref()
+            .is_some_and(|monitor| monitor.supports_restart);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        let supports_restart = false;
         Self {
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             _monitor: monitor,
             receiver,
             cancel_until: None,
             countdown: None,
+            rejected: None,
+            coordinated: coordinated::Update::new(app, supports_restart),
             manual: None,
             #[cfg(any(unix, windows))]
             last_save: None,
@@ -175,6 +193,7 @@ impl Updates {
         self.wake = self.countdown.as_ref().map(|_| Instant::now());
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         crate::fork_update::defer_completion(false);
+        self.coordinated.cancel_cli_when_finished(app);
         notice(app, None);
         app.chat_widget.add_error_message(message);
     }
@@ -208,13 +227,22 @@ impl Updates {
                     }
                 }
             }
-            Some(path) = self.receiver.recv() => {
-                if let Some(active) = &mut self.countdown {
+            Some((version, path)) = self.receiver.recv() => {
+                if let Some(path) = path {
+                    self.rejected = None;
+                    let active = self.countdown.get_or_insert_with(|| {
+                        Countdown::start(path.clone(), Instant::now())
+                    });
                     active.path = path;
+                    active.version = version;
                 } else {
-                    self.countdown = Some(Countdown::start(path, Instant::now()));
+                    if self.countdown.as_ref().is_some_and(|active| active.version == version) {
+                        self.countdown = None;
+                    }
+                    self.rejected = Some(version);
                 }
             }
+            () = self.coordinated.tick() => {}
             _ = async {
                 match wake {
                     Some(at) => tokio::time::sleep_until(at).await,
@@ -252,6 +280,21 @@ impl Updates {
         reporter: Option<&super::terminal_resume::Reporter>,
     ) -> Option<Restart> {
         let now = Instant::now();
+        if app.reconnect.offline {
+            self.temporary.clear();
+            self.reservation = None;
+            #[cfg(any(unix, windows))]
+            {
+                self.last_save = None;
+            }
+        }
+        let shared = self
+            .coordinated
+            .poll(app, now, self.rejected.as_deref(), &mut self.countdown);
+        if shared == coordinated::Restart::Wait && self.manual.is_none() {
+            self.wake = None;
+            return None;
+        }
         let (path, kind, progress) = match &self.manual {
             Some(Manual::Checking(_)) => return None,
             Some(Manual::Checked(Err(error))) => {
@@ -280,7 +323,14 @@ impl Updates {
                 (
                     &countdown.path,
                     RestartKind::Update,
-                    countdown.timer.poll(now.into_std(), focused),
+                    if shared == coordinated::Restart::Ready {
+                        codex_restart_policy::Progress {
+                            remaining: 0,
+                            status: Status::Ready,
+                        }
+                    } else {
+                        countdown.timer.poll(now.into_std(), focused)
+                    },
                 )
             }
         };
@@ -291,14 +341,6 @@ impl Updates {
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         crate::fork_update::defer_completion(progress.status != Status::Postponed);
         self.wake = Some(now + POLL_INTERVAL);
-        if app.reconnect.offline {
-            self.temporary.clear();
-            self.reservation = None;
-            #[cfg(any(unix, windows))]
-            {
-                self.last_save = None;
-            }
-        }
         let terminal = TerminalState {
             local_daemon: matches!(app.app_server_target, AppServerTarget::LocalDaemon { .. }),
             offline: app.reconnect.offline,
@@ -314,18 +356,22 @@ impl Updates {
                 != crate::chatwidget::ExternalEditorState::Closed,
         };
         if !terminal.allows_restart() {
-            notice(app, None);
+            if shared == coordinated::Restart::Independent {
+                notice(app, None);
+            }
             return None;
         }
         let waiting_for_daemon = app.reconnect.offline || self.reservation.is_some();
-        match progress.notice(focused, waiting_for_daemon || kind == RestartKind::Manual) {
-            Notice::Hidden => notice(app, None),
-            Notice::Countdown { remaining, wake_at } => {
-                self.wake = Some(Instant::from_std(wake_at));
-                notice(app, Some(RestartNotice::Countdown(remaining)));
+        if shared == coordinated::Restart::Independent {
+            match progress.notice(focused, waiting_for_daemon || kind == RestartKind::Manual) {
+                Notice::Hidden => notice(app, None),
+                Notice::Countdown { remaining, wake_at } => {
+                    self.wake = Some(Instant::from_std(wake_at));
+                    notice(app, Some(RestartNotice::Countdown(remaining)));
+                }
+                Notice::Waiting => notice(app, Some(waiting_notice.clone())),
+                Notice::Keep => {}
             }
-            Notice::Waiting => notice(app, Some(waiting_notice.clone())),
-            Notice::Keep => {}
         }
         if waiting_for_daemon {
             return None;
@@ -371,7 +417,10 @@ impl Updates {
                     }
                 });
             }
-            if progress.status == Status::Ready && focused {
+            if shared == coordinated::Restart::Independent
+                && progress.status == Status::Ready
+                && focused
+            {
                 notice(app, Some(waiting_notice));
             }
             return None;
@@ -394,7 +443,9 @@ impl Updates {
                 Ok(Some(restart)) => return Some(restart),
                 Ok(None) => {
                     self.wake = Some(now + POLL_INTERVAL);
-                    notice(app, focused.then_some(waiting_notice));
+                    if shared == coordinated::Restart::Independent {
+                        notice(app, focused.then_some(waiting_notice));
+                    }
                 }
                 Err(error) => {
                     tracing::warn!("Cannot save input for CLI restart: {error:#}");
@@ -409,6 +460,7 @@ impl Updates {
                     crate::fork_update::snapshot_failed(&app.chat_widget.frame_requester());
                     self.countdown = None;
                     self.wake = None;
+                    self.coordinated.cancel_cli(app);
                     notice(app, None);
                 }
             }
@@ -1050,7 +1102,7 @@ mod tests {
                 let mut updates = Updates::new(&app);
                 let (sender, receiver) = mpsc::unbounded_channel();
                 updates.receiver = receiver;
-                sender.send(candidate.into())?;
+                sender.send((String::new(), Some(candidate.into())))?;
                 updates.tick().await;
                 let start = Instant::now();
                 if focused {

@@ -34,6 +34,7 @@ impl HeaderUpdateStatus {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RequestStatus {
     servers: Arc<Mutex<HashSet<BackendId>>>,
+    coordinated_update: Arc<Mutex<Option<BackendId>>>,
     threads: Arc<Mutex<HashMap<ThreadKey, ThreadServerChangedNotification>>>,
     refusals: Arc<Mutex<HashMap<ThreadKey, String>>>,
     pub(crate) connection: Option<String>,
@@ -71,10 +72,15 @@ impl RequestStatus {
     }
 
     pub(crate) fn updating(&self, owner: BackendId) -> bool {
-        self.servers
+        self.coordinated_update
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(&owner)
+            .is_some_and(|backend| backend == owner)
+            || self
+                .servers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&owner)
     }
 }
 
@@ -82,6 +88,20 @@ impl RequestStatus {
 mod releases; // [ag] Compare installed and assigned releases.
 
 impl AppEventSender {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    pub(crate) fn set_coordinated_update(&self, owner: Option<BackendId>) -> bool {
+        let mut current = self
+            .request_status
+            .coordinated_update
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *current == owner {
+            return false;
+        }
+        *current = owner;
+        true
+    }
+
     pub(crate) fn header_update_status(&self, thread: ThreadKey) -> HeaderUpdateStatus {
         HeaderUpdateStatus {
             thread,
@@ -162,12 +182,17 @@ impl AppEventSender {
     }
 
     pub(crate) fn any_daemon_updating(&self) -> bool {
-        !self
-            .request_status
-            .servers
+        self.request_status
+            .coordinated_update
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
+            .is_some()
+            || !self
+                .request_status
+                .servers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
     }
 
     pub(crate) fn daemon_updating(&self, owner: BackendId) -> bool {

@@ -20,6 +20,9 @@ impl Updates {
 
     pub(in crate::app) fn control_input(&mut self, app: &mut App, event: &TuiEvent) -> bool {
         if self.cancel_until.is_none() {
+            if let Some(consumed) = self.coordinated.input(app, event) {
+                return consumed;
+            }
             return self.input(event);
         }
         let TuiEvent::Key(key) = event else {
@@ -38,6 +41,8 @@ impl Updates {
             crate::fork_update::defer_completion(false);
             if retry {
                 self.request(app);
+            } else {
+                self.coordinated.cancel_cli(app);
             }
             return true;
         }
