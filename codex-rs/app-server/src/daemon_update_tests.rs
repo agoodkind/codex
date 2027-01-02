@@ -9,6 +9,37 @@ use codex_protocol::ThreadId;
 use pretty_assertions::assert_eq;
 use tokio::sync::mpsc;
 
+#[tokio::test(start_paused = true)]
+async fn ag_update_retirement_waits_for_writes_but_bounds_a_stalled_terminal() {
+    let (tx, mut messages) = mpsc::channel(2);
+    let outgoing =
+        OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+    let mut retirement = Box::pin(notify_retirement(
+        &outgoing,
+        vec![ConnectionId(1), ConnectionId(2)],
+    ));
+    assert!(futures::poll!(&mut retirement).is_pending());
+    let mut receipts = Vec::new();
+    for _ in 0..2 {
+        let OutgoingEnvelope::ToConnection {
+            message: OutgoingMessage::AppServerNotification(notice),
+            write_complete_tx: Some(receipt),
+            ..
+        } = messages.try_recv().unwrap()
+        else {
+            panic!("Expected an update notification");
+        };
+        assert!(
+            matches!(notice.notification, ServerNotification::DaemonUpdateStatusChanged(status) if status.updating)
+        );
+        receipts.push(receipt);
+    }
+    receipts.pop().unwrap().send(()).unwrap();
+    assert!(futures::poll!(&mut retirement).is_pending());
+    tokio::time::advance(Duration::from_millis(150)).await;
+    assert!(futures::poll!(&mut retirement).is_ready());
+}
+
 #[tokio::test]
 async fn ag_update_waits_for_turns_and_replies_before_restart() {
     let (tx, mut messages) = mpsc::channel(4);

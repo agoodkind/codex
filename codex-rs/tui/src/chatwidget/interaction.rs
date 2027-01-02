@@ -229,17 +229,7 @@ impl ChatWidget {
         key_event: KeyEvent,
         activation_key: Option<crate::key_hint::KeyBinding>,
     ) -> KeyEventAction {
-        // [ag] Interrupt the running turn directly so Ctrl+C cannot clear the hidden draft.
         if self.update_blocks_composer() {
-            let interrupt = self.chat_keymap.interrupt_turn.is_pressed(key_event)
-                || key_hint::ctrl(KeyCode::Char('c')).is_press(key_event);
-            if interrupt && self.is_cancellable_work_active() {
-                if self.submit_op(AppCommand::interrupt()) {
-                    self.pause_active_goal_for_interrupt();
-                }
-            } else {
-                self.handle_question_key(key_event);
-            }
             return KeyEventAction::None;
         }
         if self.cloud_connection_pending() && !self.bottom_pane.has_active_view() {

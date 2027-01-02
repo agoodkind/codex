@@ -546,7 +546,11 @@ impl App {
                 }
                 if let Some(id) = self.reconnect_thread_id()
                     && matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. })
-                    && thread_open::handoff_in_progress(&self.app_event_tx, backend_id.thread(id))
+                    && (self.app_event_tx.daemon_updating(backend_id)
+                        || thread_open::handoff_in_progress(
+                            &self.app_event_tx,
+                            backend_id.thread(id),
+                        ))
                     && !self.chat_widget.is_external_writer_view()
                 {
                     ReconnectPresentation::Handoff(backend_id.thread(id))
@@ -655,7 +659,8 @@ impl App {
     ) -> Result<()> {
         // Keep input paused while the disconnected view is replaced so its keys cannot reach the
         // restored composer. The final drain below drops anything typed during the handoff.
-        let discard_replaced_view_input = self.chat_widget.cancel_active_disconnected_view();
+        let discard_replaced_view_input = self.chat_widget.cancel_active_disconnected_view()
+            || self.chat_widget.update_card_visible();
         if discard_replaced_view_input {
             tui.pause_events();
         }
@@ -934,6 +939,7 @@ impl App {
         self.app_event_tx
             .set_daemon_updating(app_server.backend_id(), false);
         self.reconnect.interrupted_daybreak_switch = None;
+        self.chat_widget.update_timeout = None;
         self.reconnect.offline = false;
         self.reconnect.fork.recovering = None;
         self.reconnect.fork.retry_now = Arc::default();

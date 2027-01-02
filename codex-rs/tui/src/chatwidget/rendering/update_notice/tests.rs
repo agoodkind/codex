@@ -52,11 +52,23 @@ async fn ag_restart_countdown_replaces_the_composer_only_during_restart() {
     assert_eq!(waiting[..2], ["", "◉ F6 to postpone update"]);
     let (inline, _, _) = render(Some(RestartNotice::Countdown(10)), 90, None);
     assert_eq!(inline[0], start[1]);
+    let (pending, _, cursor) = render(Some(RestartNotice::Cancellable), 90, Some(&gap));
+    let row = pending
+        .iter()
+        .find(|line| line.contains("Updating Codex"))
+        .unwrap();
+    assert!(row.ends_with("r retry   ctrl+esc cancel restart"), "{row}");
+    assert_eq!(cursor, None);
+    let (narrow, _, _) = render(Some(RestartNotice::Cancellable), 38, Some(&gap));
+    assert!(narrow.join(" ").contains("cancel restart"));
     let (updating, colors, cursor) = render(Some(RestartNotice::Updating), 90, Some(&gap));
-    assert_eq!(updating[..2], ["", "◉ Updating Codex…"]);
-    assert_eq!(updating.len(), start.len());
-    assert_eq!(updating.join(" ").trim(), "◉ Updating Codex…");
-    assert_eq!(colors, [crate::style::accent_color()]);
+    let card = updating.join(" ");
+    assert!(card.contains("Updating Codex"));
+    assert!(!card.contains("cancel restart"));
+    assert!(card.contains("Your progress has been saved"));
+    assert!(card.contains("Codex will reconnect automatically."));
+    assert!(!card.contains("Unsent draft"));
+    assert!(colors.is_empty());
     assert_eq!(cursor, None);
     let (preparing, _, _) = render(Some(RestartNotice::Preparing), 90, Some(&gap));
     assert!(preparing.join(" ").contains("Unsent draft"));

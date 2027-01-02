@@ -1,11 +1,11 @@
 use super::*;
 
 #[test]
-fn ag_update_preserves_offline_drafts_modals_and_questions() {
-    assert!(update_blocks_composer(true, false, false, false));
-    assert!(!update_blocks_composer(true, true, false, false));
-    assert!(!update_blocks_composer(true, false, true, false));
-    assert!(!update_blocks_composer(true, false, false, true));
+fn ag_update_locks_offline_drafts_but_preserves_modals_and_questions() {
+    assert!(update_blocks_composer(true, false, false));
+    assert!(!update_blocks_composer(false, false, false));
+    assert!(!update_blocks_composer(true, true, false));
+    assert!(!update_blocks_composer(true, false, true));
 }
 
 #[test]

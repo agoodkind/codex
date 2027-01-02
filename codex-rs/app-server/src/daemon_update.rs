@@ -31,6 +31,19 @@ async fn notify(outgoing: &OutgoingMessageSender, clients: Vec<ConnectionId>) {
     }
 }
 
+// The updater allows 600 ms for retirement. Reserve most of that for saving approvals.
+pub(super) async fn notify_retirement(
+    outgoing: &OutgoingMessageSender,
+    clients: Vec<ConnectionId>,
+) {
+    if tokio::time::timeout(Duration::from_millis(150), notify(outgoing, clients))
+        .await
+        .is_err()
+    {
+        tracing::warn!("Timed out writing the retirement notice");
+    }
+}
+
 async fn drain(
     pause: &TurnAdmissionPause,
     mut active: watch::Receiver<usize>,

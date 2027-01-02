@@ -1258,7 +1258,7 @@ pub async fn run_main_with_transport_options(
                             #[cfg(not(unix))]
                             TransportEvent::Handoff { .. } => {}
                             TransportEvent::Successor { command, reply } => {
-                                updates.successor(command, reply, &mut thread_listener_tasks, &mut snapshot_state).await;
+                                updates.successor(command, reply, &connections, &mut thread_listener_tasks, &mut snapshot_state).await;
                             }
                             TransportEvent::DaemonUpdate { ready, acknowledged } => {
                                 updates.start(ready, acknowledged, &connections, &running_turn_count_rx, shutdown_state.requested());

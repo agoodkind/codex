@@ -21,14 +21,14 @@ pub(super) fn current() -> Option<Notice> {
             let unit = if seconds == 1 { "second" } else { "seconds" };
             format!("Codex will restart to install updates in {seconds} {unit} · F6 to postpone")
         }
-        RestartNotice::Updating => "Updating Codex…".to_owned(),
+        RestartNotice::Cancellable | RestartNotice::Updating => return None,
         RestartNotice::Preparing => "Preparing to restart Codex…".to_owned(),
         RestartNotice::Restarting => "Restarting Codex…".to_owned(),
     };
     Some(Notice {
         message: Paragraph::new(Line::from(format!("◉ {text}")).fg(crate::style::accent_color()))
             .wrap(Wrap { trim: true }),
-        updating: matches!(notice, RestartNotice::Updating | RestartNotice::Restarting),
+        updating: notice == RestartNotice::Restarting,
     })
 }
 

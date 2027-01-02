@@ -89,6 +89,12 @@ impl RestartLoop {
         }
         self.awaiting_input = false;
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if crate::fork_update::restart_notice() == Some(crate::cli_restart::RestartNotice::Updating)
+        {
+            crate::fork_update::set_restart_notice(None);
+            app.chat_widget.request_redraw();
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(notice) =
             crate::fork_update::finish_restart(app.current_displayed_thread_id(), || {
                 chrono::Utc::now().timestamp_millis() as u64
@@ -116,8 +122,8 @@ impl RestartLoop {
     }
 
     /// F6 postpones only a pending update. Other keys retain their actions.
-    pub(super) fn input(&mut self, event: &TuiEvent) -> bool {
-        self.updates.input(event)
+    pub(super) fn input(&mut self, app: &mut App, event: &TuiEvent) -> bool {
+        self.updates.control_input(app, event)
     }
 
     /// An active daemon turn alone never delays a terminal update.
@@ -133,6 +139,7 @@ impl RestartLoop {
             app.pending_input_drain.is_some(),
         );
         let focused = tui.is_terminal_focused();
+        let elapsed = self.updates.finish_window(app);
         let restart = self.updates.update(
             app,
             !tui.is_owned_screen(),
@@ -141,6 +148,10 @@ impl RestartLoop {
             tui.terminal_resume.as_deref(),
         )?;
         if !input_is_idle() || focused != tui.is_terminal_focused() {
+            return None;
+        }
+        if !elapsed && restart.kind == crate::cli_restart::RestartKind::Update && focused {
+            self.updates.open_window(app);
             return None;
         }
         let kind = restart.kind;

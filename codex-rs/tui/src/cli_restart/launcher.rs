@@ -143,6 +143,7 @@ pub fn initialize() -> Result<()> {
             .as_deref()
             .is_some_and(|previous| previous != codex_build_info::runtime_version())
     {
+        crate::fork_update::set_restart_notice(Some(crate::cli_restart::RestartNotice::Updating));
         crate::fork_update::begin_restart(
             session.thread,
             session.interrupted_turn.clone(),

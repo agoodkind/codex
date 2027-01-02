@@ -42,6 +42,8 @@ impl Renderable for NewBackendControl<'_> {
     }
 }
 
+mod update_card; // [ag] Share one lock screen across daemon and terminal updates.
+
 struct BlockedThreadNotice<'a> {
     widget: &'a ChatWidget,
     view: BlockedThreadView<'a>,
@@ -122,7 +124,11 @@ impl BlockedThreadNotice<'_> {
                 lines
             }
             BlockedThreadView::ReadOnly(reason) => {
-                let mut lines = Self::read_only_card_lines(reason, width);
+                let mut lines = if reason == ReadOnlyThread::Updating {
+                    self.update_lines(width)
+                } else {
+                    Self::read_only_card_lines(reason, width)
+                };
                 if reason == ReadOnlyThread::Updating
                     && let Some(owner) = self.widget.view_id().backend_id
                     && let Some(thread) = self.widget.thread_id()
@@ -185,6 +191,12 @@ impl BlockedThreadNotice<'_> {
     }
 
     fn footer_lines(&self, width: u16) -> Vec<Line<'static>> {
+        if matches!(
+            self.view,
+            BlockedThreadView::ReadOnly(ReadOnlyThread::Updating)
+        ) {
+            return Vec::new();
+        }
         let mut items = Vec::new();
         match self.view {
             BlockedThreadView::ProviderError(_) => {
@@ -422,6 +434,14 @@ impl ChatWidget {
         &'a self,
         options: crate::bottom_pane::ComposerRenderOptions<'a>,
     ) -> RenderableItem<'a> {
+        if self.update_card_visible() {
+            return options.separate_from_transcript(RenderableItem::Owned(Box::new(
+                BlockedThreadNotice {
+                    widget: self,
+                    view: BlockedThreadView::ReadOnly(ReadOnlyThread::Updating),
+                },
+            )));
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(notice) = update_notice::current()
             && (notice.updating

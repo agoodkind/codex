@@ -179,8 +179,8 @@ impl ChatWidget {
         self.set_disconnected_footer(/*can_retry*/ false);
     }
 
-    // [ag] Keep the draft visible while the app continues reconnecting.
     pub(crate) fn show_daemon_recovery(&mut self, id: ThreadId) {
+        self.update_timeout = Some(id);
         self.bottom_pane.ensure_status_indicator();
         self.set_status(
             "Reconnecting to Codex".to_string(),
@@ -551,6 +551,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn reconnect_failed(&mut self, can_retry: bool) {
+        self.update_timeout = None;
         // [ag] Restore the draft and ordinary retry controls on a failed restart.
         if let Some(owner) = self.view_id().backend_id {
             self.app_event_tx.clear_thread_servers(owner);

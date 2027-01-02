@@ -249,7 +249,7 @@ async fn ag_update_notice_preserves_draft_attachments_and_queued_prompts() {
     assert!(contains_text(&frame, "Updating Codex"));
     assert!(!contains_text(&frame, "draft to keep"));
     for control in ["retry", "fork", "command center", "exit", "transcript"] {
-        assert!(contains_text(&frame, control), "{control}");
+        assert!(!contains_text(&frame, control), "{control}");
     }
     widget.handle_paste("other text".into());
     widget.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -259,6 +259,10 @@ async fn ag_update_notice_preserves_draft_attachments_and_queued_prompts() {
     assert!(ops.try_recv().is_err());
 
     widget.pause_for_disconnect();
+    let offline = render_frame(&widget, 80);
+    assert!(contains_text(&offline, "Updating Codex"));
+    assert!(!contains_text(&offline, "draft to keep"));
+    assert!(!contains_text(&offline, "progress has been saved"));
     widget.handle_restricted_key(
         KeyCode::Enter.into(),
         crate::bottom_pane::RestrictedInputMode::Disconnected,
@@ -322,15 +326,17 @@ async fn ag_update_notice_allows_approval_for_running_turn() {
     assert!(contains_text(&render_frame(&widget, 80), "Updating Codex"));
 
     widget.apply_external_edit("unsent draft".into());
-    widget.chat_keymap.interrupt_turn = vec![crate::key_hint::plain(KeyCode::F(12))];
-    for key in [
-        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-        KeyEvent::from(KeyCode::F(12)),
-    ] {
-        widget.handle_key_event(key);
-        assert!(matches!(ops.try_recv(), Ok(AppCommand::Interrupt)));
-        assert_eq!(widget.composer_text_with_pending(), "unsent draft");
-    }
+    let mut interrupted = || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .chain(std::iter::from_fn(|| ops.try_recv().ok()).map(AppEvent::CodexOp))
+            .any(|event| matches!(event, AppEvent::CodexOp(AppCommand::Interrupt)))
+    };
+    widget.handle_key_event(KeyCode::Esc.into());
+    assert!(!interrupted());
+    assert_eq!(widget.composer_text_with_pending(), "unsent draft");
+    sender.set_daemon_updating(owner, false);
+    widget.handle_key_event(KeyCode::Esc.into());
+    assert!(interrupted());
 }
 
 #[tokio::test]

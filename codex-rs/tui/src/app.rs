@@ -1140,6 +1140,9 @@ impl App {
     ) -> Result<InputTarget> {
         let event = &input.event;
         let selection_event = input.base_command_copy.selection_event(event);
+        if self.handle_update_input(event) {
+            return Ok(InputTarget::Handled);
+        }
         if self.handle_rendered_selection_event(tui, &selection_event)? {
             return Ok(InputTarget::Handled);
         }

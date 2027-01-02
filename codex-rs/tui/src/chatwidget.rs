@@ -638,6 +638,8 @@ pub(crate) struct ChatWidget {
     pub(crate) statusline_blocked_by_policy: bool,
     statusline_read: Option<statusline_reader::ActiveStatuslineRead>,
     pub(crate) statusline_disconnected: bool,
+    // [ag] Identify the chat awaiting update recovery.
+    pub(crate) update_timeout: Option<ThreadId>,
     /// Remote app servers cannot read image paths on the TUI host.
     pub(crate) snapshot_local_images: bool,
     pub(crate) thread_params_mode: crate::app_server_session::ThreadParamsMode,

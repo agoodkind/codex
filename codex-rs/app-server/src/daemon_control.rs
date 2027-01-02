@@ -271,6 +271,7 @@ impl Updates<'_> {
         &mut self,
         command: String,
         reply: oneshot::Sender<String>,
+        connections: &HashMap<ConnectionId, Arc<ConnectionSessionState>>,
         tasks: &mut JoinSet<()>,
         snapshot: &mut codex_handoff_policy::RestartSnapshot,
     ) {
@@ -280,7 +281,16 @@ impl Updates<'_> {
             Command::Control => {
                 let processor = Arc::clone(processor);
                 let standby = self.endpoint.role == Role::Standby;
+                let retiring = !standby && command.starts_with("transfer:retire:");
+                let outgoing = Arc::clone(self.runtime.outgoing);
+                let clients = connections
+                    .iter()
+                    .filter_map(|(id, session)| session.initialized().then_some(*id))
+                    .collect();
                 tasks.spawn(async move {
+                    if retiring {
+                        daemon_update::notify_retirement(&outgoing, clients).await;
+                    }
                     let response = handoff::control(&processor, standby, &command).await;
                     let _ = reply.send(response);
                 });

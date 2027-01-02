@@ -222,6 +222,7 @@ impl ChatWidget {
             statusline_blocked_by_policy: false,
             statusline_read: None,
             statusline_disconnected: false,
+            update_timeout: None,
             snapshot_local_images: false,
             thread_params_mode: crate::app_server_session::ThreadParamsMode::Embedded,
             // [ag] Load commands after thread configuration.

@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+mod controls; // [ag] Handle the last opportunity to cancel an automatic restart.
 mod snapshot; // [ag] Finalize the restart snapshot.
 
 struct Countdown {
@@ -71,6 +72,7 @@ enum Manual {
 }
 
 pub(super) struct Updates {
+    cancel_until: Option<Instant>,
     manual: Option<Manual>,
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     _monitor: Option<crate::fork_update::Monitor>,
@@ -126,6 +128,7 @@ impl Updates {
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             _monitor: monitor,
             receiver,
+            cancel_until: None,
             countdown: None,
             manual: None,
             #[cfg(any(unix, windows))]
@@ -177,6 +180,10 @@ impl Updates {
     }
 
     pub(super) async fn tick(&mut self) {
+        if let Some(deadline) = self.cancel_until {
+            tokio::time::sleep_until(deadline).await;
+            return;
+        }
         if let Some(Manual::Checking(check)) = &mut self.manual {
             let result = check
                 .await
