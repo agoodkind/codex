@@ -23,6 +23,7 @@ pub(crate) struct Selection {
     pub(crate) shared_task: bool,
     members: Option<Vec<Member>>,
     shared_members: Vec<Member>,
+    native_roster: Vec<Member>,
 }
 
 impl ToolRegistry {
@@ -138,7 +139,7 @@ impl Selection {
     }
 
     pub(super) fn generic_model_guidance(&self) -> bool {
-        self.members.is_none() && self.choice.is_none()
+        self.members.is_none() && self.native_roster.is_empty() && self.choice.is_none()
     }
 
     pub(super) fn requires_member(&self) -> bool {
@@ -150,7 +151,8 @@ impl Selection {
     pub(crate) fn native(&self) -> Self {
         Self {
             choice: self.choice.clone().filter(|_| !self.providers.prefer_other),
-            members: self.members.clone(),
+            // The native V2 tool has a fixed schema. Keep the roster in its description.
+            native_roster: self.members.clone().unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -173,6 +175,15 @@ impl Selection {
                 "Plain text assignment to share with the selected account. Include only information intended for that provider.".to_owned()
             )));
         }
+        if !self.native_roster.is_empty() {
+            let mut description = if self.native_roster.len() == 1 {
+                "Omit model and reasoning_effort to use this team's only local subagent.".to_owned()
+            } else {
+                "Choose a listed team model. Specify reasoning_effort if the model has multiple effort levels.".to_owned()
+            };
+            describe_members(&mut description, &self.native_roster);
+            return Some(description);
+        }
         if let Some(members) = &self.members {
             fields.remove("model");
             fields.remove("model_provider");
@@ -183,22 +194,7 @@ impl Selection {
                 "This tool uses its sole eligible Agent Team member when team_member is omitted."
                     .to_owned()
             };
-            for member in members {
-                let target = &member.target;
-                let effort = target
-                    .reasoning_effort
-                    .as_ref()
-                    .map_or("model default", |effort| effort.as_str());
-                description.push_str(&format!(
-                    "\n`{}` ({}, {} / {}, reasoning effort {}). {}",
-                    member.id,
-                    member.capability.label(),
-                    target.provider,
-                    target.model,
-                    effort,
-                    member.capability.description(),
-                ));
-            }
+            describe_members(&mut description, members);
             fields.insert(
                 "team_member".to_owned(),
                 JsonSchema::string_enum(
@@ -250,5 +246,24 @@ impl Selection {
             )),
             SubagentModelMode::Force => unreachable!(),
         }
+    }
+}
+
+fn describe_members(description: &mut String, members: &[Member]) {
+    for member in members {
+        let target = &member.target;
+        let effort = target
+            .reasoning_effort
+            .as_ref()
+            .map_or("model default", |effort| effort.as_str());
+        description.push_str(&format!(
+            "\n`{}` ({}, {} / {}, reasoning effort {}). {}",
+            member.id,
+            member.capability.label(),
+            target.provider,
+            target.model,
+            effort,
+            member.capability.description(),
+        ));
     }
 }

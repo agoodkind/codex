@@ -65,11 +65,24 @@ impl SessionConfiguration {
         }
     }
 
-    pub(super) fn update_active_team(&mut self, previous: &Self) -> ConstraintResult<()> {
-        self.select_active_team();
+    pub(super) fn update_active_team(
+        &mut self,
+        previous: &Self,
+        updates: &SessionSettingsUpdate,
+    ) -> ConstraintResult<()> {
         let team_key = self.coordinator_team_key();
+        // An explicit coordinator selection reloads the saved roster. Ordinary
+        // turns and permission edits keep the roster that started the work.
+        let reselect = team_key.is_some()
+            && updates.persist_effort
+            && updates.step_settings.model.is_some()
+            && updates.step_settings.collaboration_mode.is_some();
+        if reselect {
+            Arc::make_mut(&mut self.original_config_do_not_use).active_team = None;
+        }
+        self.select_active_team();
         if team_key.is_some()
-            && team_key != previous.coordinator_team_key()
+            && (reselect || team_key != previous.coordinator_team_key())
             && self.original_config_do_not_use.active_team.is_none()
         {
             return Err(ConstraintError::InvalidValue {

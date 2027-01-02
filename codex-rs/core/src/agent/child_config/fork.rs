@@ -46,17 +46,39 @@ pub(crate) fn team_members(config: &Config, route: SpawnRoute) -> impl Iterator<
 
 fn team_target<'a>(
     config: &'a Config,
-    route: SpawnRoute,
-    member: Option<&str>,
-    has_override: bool,
+    selection: &ModelSelection<'_>,
 ) -> Result<Option<&'a TeamTarget>, String> {
+    let route = selection.route;
+    let member = selection.team_member;
     if config.active_team.is_none() {
         if member.is_some() {
             return Err("team_member requires an active Agent Team.".to_owned());
         }
         return Ok(None);
     }
-    if has_override {
+    // Native V2 accepts the provider's model and effort fields. Resolve them only
+    // against eligible saved members and use the saved target for child creation.
+    if matches!(route, SpawnRoute::Native) && member.is_none() && selection.provider.is_none() {
+        let mut targets = team_members(config, route)
+            .map(|member| &member.target)
+            .filter(|target| {
+                selection.model.is_none_or(|model| model == target.model)
+                    && selection
+                        .effort
+                        .as_ref()
+                        .is_none_or(|effort| target.reasoning_effort.as_ref() == Some(effort))
+            });
+        let Some(target) = targets.next() else {
+            return Err(
+                "Choose an available team model and its configured reasoning effort.".into(),
+            );
+        };
+        if targets.any(|other| other != target) {
+            return Err("Specify the team model and its reasoning effort.".into());
+        }
+        return Ok(Some(target));
+    }
+    if selection.model.is_some() || selection.provider.is_some() || selection.effort.is_some() {
         return Err(
             "Use team_member to select the provider, model, and reasoning effort.".to_owned(),
         );
@@ -98,12 +120,7 @@ pub(crate) async fn prepare_model(
     selection: ModelSelection<'_>,
 ) -> Result<PreparedModel, String> {
     let turn = &step.turn;
-    let target = team_target(
-        &turn.config,
-        selection.route,
-        selection.team_member,
-        selection.model.is_some() || selection.provider.is_some() || selection.effort.is_some(),
-    )?;
+    let target = team_target(&turn.config, &selection)?;
     let (model, effort) = if let Some(target) = target {
         select_account(config, &target.provider)?;
         (Some(target.model.as_str()), target.reasoning_effort.clone())

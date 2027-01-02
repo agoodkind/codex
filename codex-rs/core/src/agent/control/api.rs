@@ -177,9 +177,8 @@ impl AgentControl for LocalAgentControl {
                     } else {
                         None
                     };
-                    // [ag] Only the original provider can read a private follow-up.
-                    if communication.trigger_turn
-                        && communication.encrypted_content.is_some()
+                    // [ag] Only the original provider can read private messages and follow-ups.
+                    if communication.encrypted_content.is_some()
                         && self
                             .runtime
                             .upgrade()?
@@ -190,9 +189,12 @@ impl AgentControl for LocalAgentControl {
                             .model_provider_id
                             != sender_provider
                     {
-                        return Err(CodexErr::InvalidRequest(
-                            "The worker uses another provider. Send a new shared task with provider_agents.followup_task.".into()
-                        ));
+                        let reason = if communication.trigger_turn {
+                            "The worker uses another provider. Send a new shared task with provider_agents.followup_task."
+                        } else {
+                            "The recipient uses another provider and cannot read a private message. Report the result in your final answer."
+                        };
+                        return Err(CodexErr::InvalidRequest(reason.into()));
                     }
                     if !communication.trigger_turn {
                         start_options.parent_turn_id = None;

@@ -144,7 +144,8 @@ async fn ag_team_members_configure_children_and_nested_spawns() -> Result<()> {
             ev_function_call_with_namespace("team-missing", MULTI_AGENT_V2_NAMESPACE, "spawn_agent", &json!({"task_name":"missing", "message":"Find the settings."}).to_string()),
             ev_function_call_with_namespace("team-override", MULTI_AGENT_V2_NAMESPACE, "spawn_agent", &json!({"task_name":"override", "message":"Find the settings.", "team_member":"review", "reasoning_effort":"low"}).to_string()),
             ev_function_call_with_namespace("team-ineligible", MULTI_AGENT_V2_NAMESPACE, "spawn_agent", &json!({"task_name":"ineligible", "message":"Find the settings.", "team_member":"remote"}).to_string()),
-            ev_function_call_with_namespace(ROOT_CALL, MULTI_AGENT_V2_NAMESPACE, "spawn_agent", &json!({"task_name":"review", "message":CHILD_TASK, "agent_type":"reader", "team_member":"review", "fork_turns":"none"}).to_string()),
+            ev_function_call_with_namespace("team-wrong-effort", MULTI_AGENT_V2_NAMESPACE, "spawn_agent", &json!({"task_name":"wrong", "message":"Find the settings.", "model":REQUESTED_MODEL, "reasoning_effort":"low"}).to_string()),
+            ev_function_call_with_namespace(ROOT_CALL, MULTI_AGENT_V2_NAMESPACE, "spawn_agent", &json!({"task_name":"review", "message":CHILD_TASK, "agent_type":"reader", "model":REQUESTED_MODEL, "reasoning_effort":"high", "fork_turns":"none"}).to_string()),
             ev_completed("team-root"),
         ]),
     ).await;
@@ -172,9 +173,28 @@ async fn ag_team_members_configure_children_and_nested_spawns() -> Result<()> {
         done("team-root-done"),
     )
     .await;
+    let mut report = ev_function_call_with_namespace(
+        "private-report",
+        MULTI_AGENT_V2_NAMESPACE,
+        "send_message",
+        &json!({"target":"remote","message":"private payload"}).to_string(),
+    );
+    report["item"]["encrypted_function_args"] = json!(["message"]);
     mount_sse_once_match(
         &parent,
-        |req: &wiremock::Request| body_contains(req, CHILD_CALL),
+        |req: &wiremock::Request| {
+            body_contains(req, CHILD_CALL) && !body_contains(req, "private-report")
+        },
+        sse(vec![
+            ev_response_created("report"),
+            report,
+            ev_completed("report"),
+        ]),
+    )
+    .await;
+    let report_result = mount_sse_once_match(
+        &parent,
+        |req: &wiremock::Request| body_contains(req, "private-report"),
         done("team-child-done"),
     )
     .await;
@@ -198,29 +218,32 @@ async fn ag_team_members_configure_children_and_nested_spawns() -> Result<()> {
         .context("native spawn")?;
     let shared = namespace_child_tool(&request, "provider_agents", "spawn_agent")
         .context("provider spawn")?;
-    let native_members = &native["parameters"]["properties"]["team_member"];
-    assert_eq!(native_members["enum"], json!(["lookup", "review"]));
     assert!(
-        native_members["description"]
-            .as_str()
-            .is_some_and(|description| description.contains("Complex reasoning")
-                && description.contains("reasoning effort high"))
+        native["parameters"]["properties"]
+            .get("team_member")
+            .is_none()
     );
+    let description = native["description"]
+        .as_str()
+        .context("native description")?;
+    assert!(
+        description.contains("Complex reasoning") && description.contains("reasoning effort high")
+    );
+    assert!(!description.contains("retired"));
     assert_eq!(
         shared["parameters"]["properties"]["team_member"]["enum"],
         json!(["remote"])
     );
-    for tool in [native, shared] {
-        for field in ["model", "model_provider", "reasoning_effort"] {
-            assert!(
-                tool["parameters"]["properties"].get(field).is_none(),
-                "{tool}"
-            );
-        }
+    for field in ["model", "model_provider", "reasoning_effort"] {
+        assert!(
+            shared["parameters"]["properties"].get(field).is_none(),
+            "{shared}"
+        );
     }
     let output = parent_done.single_request();
     for (id, error) in [
-        ("team-missing", "Specify team_member"),
+        ("team-missing", "Specify the team model"),
+        ("team-wrong-effort", "configured reasoning effort"),
         ("team-override", "Use team_member"),
         ("team-ineligible", "unavailable for this spawn tool"),
     ] {
@@ -232,6 +255,13 @@ async fn ag_team_members_configure_children_and_nested_spawns() -> Result<()> {
     assert_eq!(
         remote_thread.config_snapshot().await.model_provider_id,
         "other"
+    );
+    let report = report_result
+        .single_request()
+        .function_call_output("private-report");
+    assert!(
+        report.to_string().contains("cannot read a private message"),
+        "{report}"
     );
     let remote_request = remote_done.single_request().body_json();
     assert_eq!(remote_request["model"], INHERITED_MODEL);
@@ -283,11 +313,16 @@ async fn ag_team_config_reload_preserves_selection_until_a_team_switch() -> Resu
         .unwrap_err();
     assert!(unavailable.to_string().contains("unavailable Agent Team"));
 
+    let mut edited = selected.clone();
+    edited.subagents[0].id = "revised".into();
     let current = test.codex.config().await;
     let mut next = current.as_ref().clone();
     next.config_layer_stack = next.config_layer_stack.with_user_config(
         &next.codex_home.join("config.toml"),
-        toml::from_str(&delegation_config(vec![replacement.clone()])?)?,
+        toml::from_str(&delegation_config(vec![
+            edited.clone(),
+            replacement.clone(),
+        ])?)?,
     )?;
     assert_eq!(
         test.codex.refresh_runtime_config(current, next).await,
@@ -296,24 +331,33 @@ async fn ag_team_config_reload_preserves_selection_until_a_team_switch() -> Resu
 
     let responses = mount_sse_sequence(
         &server,
-        vec![done("current-roster"), done("replacement-roster")],
+        vec![
+            done("current-roster"),
+            done("edited-roster"),
+            done("replacement-roster"),
+        ],
     )
     .await;
     test.submit_text_turn("Keep the selected team.").await?;
+    let mut selection = team_settings(&edited);
+    selection.model = Some(edited.coordinator.model.clone());
+    test.codex.update_thread_settings(selection).await?;
+    test.submit_text_turn("Use the edited team.").await?;
     test.codex
         .update_thread_settings(team_settings(&replacement))
         .await?;
     test.submit_text_turn("Use the replacement team.").await?;
     let requests = responses.requests();
-    for (request, member_id) in requests.iter().zip(["current", "new"]) {
+    for (request, member_id) in requests.iter().zip(["current", "revised", "new"]) {
         let body = request.body_json();
         let native = namespace_child_tool(&body, MULTI_AGENT_V2_NAMESPACE, "spawn_agent")
             .context("native spawn")?;
-        assert_eq!(
-            native["parameters"]["properties"]["team_member"]["enum"],
-            json!([member_id])
+        assert!(
+            native["description"]
+                .as_str()
+                .is_some_and(|text| text.contains(&format!("`{member_id}`")))
         );
     }
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     Ok(())
 }

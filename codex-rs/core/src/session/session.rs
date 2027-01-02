@@ -624,7 +624,7 @@ impl SessionConfiguration {
             )?;
             Arc::make_mut(&mut next_configuration.step_settings).approvals_reviewer = reviewer;
         }
-        next_configuration.update_active_team(self)?; // [ag]
+        next_configuration.update_active_team(self, updates)?; // [ag]
         Ok(next_configuration)
     }
 }
