@@ -236,6 +236,17 @@ pub(crate) fn thread_entries_to_transcript_cells(
             cells.push(Arc::new(cell));
             continue;
         }
+        if let Some(cell) = crate::multi_agents::CollabHistoryCell::timed_wait(
+            &item,
+            entry.started_at_ms,
+            entry.completed_at_ms,
+            false,
+            |_| Default::default(),
+        ) {
+            PendingActivity::flush(&mut pending, &mut cells);
+            cells.push(Arc::new(cell));
+            continue;
+        }
         match item {
             item @ ThreadItemPayload::McpToolCall { .. } => {
                 if let Some(tasks) = crate::automation_cards::tasks(&item) {

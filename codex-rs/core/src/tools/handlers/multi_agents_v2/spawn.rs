@@ -146,6 +146,7 @@ async fn handle_spawn_agent(
         &cancellation_token,
     )
     .await?;
+    let display_message = super::fork::display_message(&message); // [ag]
     let spawned = crate::thread_spawn::spawn(
         &owner,
         &owner_step,
@@ -199,6 +200,7 @@ async fn handle_spawn_agent(
         &session,
         turn,
         SubAgentActivityItem {
+            message: display_message,
             model: Some(agent_snapshot.model.clone()),
             reasoning_effort: agent_snapshot.reasoning_effort.clone(),
             id: call_id.into(),

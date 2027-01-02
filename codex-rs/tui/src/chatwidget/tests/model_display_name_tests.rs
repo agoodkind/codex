@@ -39,6 +39,7 @@ async fn ag_replay_keeps_each_subagent_model_on_later_rows() {
     {
         chat.replay_thread_item(
             ThreadItemPayload::SubAgentActivity {
+                message: None,
                 id: index.to_string(),
                 kind,
                 agent_thread_id: thread.to_string(),

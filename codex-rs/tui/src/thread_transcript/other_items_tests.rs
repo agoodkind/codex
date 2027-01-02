@@ -148,6 +148,7 @@ fn tool_and_notice_projection_uses_normal_transcript_presentation() {
             ..image
         }),
         ThreadItemPayload::SubAgentActivity {
+            message: None,
             model: None,
             reasoning_effort: None,
             id: "agent-1".to_string(),
@@ -178,7 +179,7 @@ fn tool_and_notice_projection_uses_normal_transcript_presentation() {
     • Generated Image:
       └ A diagram of the history pages
     • Image generation · in_progress
-    • Completed `/root/reviewer`
+    • Completed Reviewer
     << Code review finished: No findings >>
     • Context compacted
     ");

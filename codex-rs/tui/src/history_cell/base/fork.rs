@@ -57,6 +57,7 @@ impl<C: HistoryCell> LabeledToolCell<C> {
                 pending: *status == McpToolCallStatus::InProgress,
             },
             ThreadItemPayload::CollabAgentToolCall {
+                tool,
                 status,
                 receiver_thread_ids,
                 prompt,
@@ -64,7 +65,12 @@ impl<C: HistoryCell> LabeledToolCell<C> {
                 ..
             } => ToolSource::Agent {
                 prompt: prompt.clone(),
-                replies: AgentMessages::new(status, receiver_thread_ids, agents_states, metadata),
+                replies: AgentMessages::new(status, receiver_thread_ids, agents_states, metadata)
+                    .with_wait_target(
+                        *tool == codex_app_server_protocol::CollabAgentTool::Wait
+                            && receiver_thread_ids.is_empty()
+                            && agents_states.is_empty(),
+                    ),
             },
             _ => return self,
         }));

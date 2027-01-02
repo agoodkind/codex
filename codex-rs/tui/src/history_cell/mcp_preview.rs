@@ -50,7 +50,7 @@ impl McpToolCallCell {
             ),
         };
         if let Some(heading) = &self.message_heading {
-            return vec![clipped_line(heading.title().line, width)];
+            return vec![clipped_line(heading.title.line.clone(), width)];
         }
         let mut lines = vec![clipped_line(
             Line::from(vec![

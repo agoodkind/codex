@@ -197,7 +197,7 @@ impl TranscriptView {
                 Rect::new(
                     area.x + columns.start,
                     area.y,
-                    columns.end - columns.start,
+                    layout.disclosure_highlight_width(columns.end - columns.start),
                     /*height*/ 1,
                 ),
                 Style::default()
@@ -218,7 +218,10 @@ impl TranscriptView {
     }
 
     pub(crate) fn disclosure_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
-        self.disclosure_at(point).map(|(_, area)| area)
+        self.disclosure_at(point).map(|(visible, mut area)| {
+            area.width = visible.layout.disclosure_highlight_width(area.width);
+            area
+        })
     }
 
     fn disclosure_at(&self, point: ratatui::layout::Position) -> Option<(&VisibleRow, Rect)> {

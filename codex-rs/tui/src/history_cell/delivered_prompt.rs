@@ -55,12 +55,14 @@ impl DeliveredPromptCell {
                 let (_, fields) = text.split_once("</source_thread_id>")?;
                 let (relation, _) =
                     codex_protocol::chat_relation::split_source_chat(fields.trim_start());
-                let message = super::thread_message::Message {
-                    id: sender,
-                    action: "Received message from",
-                    label: relation.map_or_else(|| peer.clone(), |role| format!("{peer} ({role})")),
-                    body: prompt.clone(),
-                };
+                let label =
+                    relation.map_or_else(|| peer.clone(), |role| format!("{peer} ({role})"));
+                let message = super::thread_message::Message::chat(
+                    sender,
+                    "Received message from",
+                    label,
+                    prompt.clone(),
+                );
                 return Some(Self {
                     heading: message.heading(),
                     message_id: Some((id.clone(), message)),
@@ -93,7 +95,7 @@ impl DeliveredPromptCell {
 
         if let Some(message) = self.chat_message() {
             return crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
-                &[message.title()],
+                std::slice::from_ref(&message.title),
                 RtOptions::new(usize::from(width)),
             );
         }

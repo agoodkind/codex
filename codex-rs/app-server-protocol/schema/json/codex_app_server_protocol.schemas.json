@@ -24447,6 +24447,37 @@
         ],
         "type": "string"
       },
+      "SubAgentActivityMessage": {
+        "description": "[ag] Only plaintext content can appear in an activity dropdown.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "sent": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sent"
+            ],
+            "title": "SentSubAgentActivityMessage",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "received": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "received"
+            ],
+            "title": "ReceivedSubAgentActivityMessage",
+            "type": "object"
+          }
+        ]
+      },
       "SubAgentSource": {
         "oneOf": [
           {
@@ -26452,6 +26483,17 @@
               },
               "kind": {
                 "$ref": "#/definitions/v2/SubAgentActivityKind"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/v2/SubAgentActivityMessage"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "[ag] Display plaintext messages when the sender provides them."
               },
               "model": {
                 "description": "Resolved model at sub-agent creation; absent from older records and other activities.",

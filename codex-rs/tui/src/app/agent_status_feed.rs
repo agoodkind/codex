@@ -174,9 +174,12 @@ fn activity_summary(item: &ThreadItemPayload) -> Option<String> {
             return Some(action.to_string());
         }
         ThreadItemPayload::SubAgentActivity {
-            kind, agent_path, ..
+            kind,
+            agent_path,
+            message,
+            ..
         } => {
-            let action = crate::multi_agents::identity::action(kind);
+            let action = crate::multi_agents::identity::action(kind, message.as_ref());
             let task = crate::multi_agents::identity::job(agent_path);
             return bounded_summary(&format!("{action} {task}"));
         }

@@ -40,6 +40,7 @@ fn idle_preserves_explicit_outcome_until_new_work() {
     };
     let activity = |kind| {
         completed_item(ThreadItemPayload::SubAgentActivity {
+            message: None,
             model: None,
             reasoning_effort: None,
             id: "activity".into(),
@@ -243,6 +244,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
             ]
             .into_iter()
             .map(move |kind| ThreadItemPayload::SubAgentActivity {
+                message: None,
                 id: format!("completed-{id}"),
                 kind,
                 agent_thread_id: id.to_string(),
@@ -402,6 +404,7 @@ async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes
             "reconnected-turn",
             TurnStatus::Completed,
             vec![ThreadItemPayload::SubAgentActivity {
+                message: None,
                 id: "completed-while-disconnected".into(),
                 kind: SubAgentActivityKind::Completed,
                 agent_thread_id: idle.to_string(),
@@ -568,6 +571,7 @@ async fn agent_transcript_scenario() -> color_eyre::Result<()> {
     // Model the first request taking its snapshot before either agent was spawned.
     result.as_mut().expect("initial discovery").threads.clear();
     let activity = ThreadItemPayload::SubAgentActivity {
+        message: None,
         id: "started".into(),
         agent_thread_id: child.to_string(),
         kind: SubAgentActivityKind::Started,
@@ -917,6 +921,7 @@ async fn agent_transcript_scenario() -> color_eyre::Result<()> {
     assert!(app.sidebar().unwrap().focus_document_request.is_none());
     let cell = crate::multi_agents::sub_agent_activity_history_cell(
         &ThreadItemPayload::SubAgentActivity {
+            message: None,
             id: "nested-started".into(),
             agent_thread_id: nested.to_string(),
             kind: SubAgentActivityKind::Started,

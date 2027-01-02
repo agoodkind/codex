@@ -431,10 +431,10 @@ impl TextLayout {
             .rposition(|row| row.source.end <= source_offset)
             .map_or(/*default*/ 0, |row| row + 1);
         let indent = match anchor {
-            DisclosureAnchor::Activity(_)
-            | DisclosureAnchor::Chat
-            | DisclosureAnchor::Outcome
-            | DisclosureAnchor::Block => usize::from(disclosure_indent(self.width)),
+            DisclosureAnchor::Chat => 0,
+            DisclosureAnchor::Activity(_) | DisclosureAnchor::Outcome | DisclosureAnchor::Block => {
+                usize::from(disclosure_indent(self.width))
+            }
             DisclosureAnchor::Turn => {
                 self.insert_presentation_row(
                     control_row,
@@ -969,6 +969,18 @@ impl TextLayout {
         self.disclosure_control
             .as_ref()
             .is_some_and(|c| (c.row..c.row + c.height).contains(&row))
+    }
+
+    pub(super) fn disclosure_highlight_width(&self, width: u16) -> u16 {
+        if self
+            .disclosure_control
+            .as_ref()
+            .is_some_and(|control| control.anchor == DisclosureAnchor::Chat)
+        {
+            width.min(1)
+        } else {
+            width
+        }
     }
 
     pub(super) fn disclosure_columns(&self, index: usize) -> Range<u16> {

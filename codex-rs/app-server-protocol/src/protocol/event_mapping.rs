@@ -187,6 +187,7 @@ pub fn item_event_to_server_notification(
         }
         EventMsg::SubAgentActivity(activity) => {
             let item = ThreadItemPayload::SubAgentActivity {
+                message: activity.message,
                 model: activity.model,
                 reasoning_effort: activity.reasoning_effort,
                 id: activity.event_id,

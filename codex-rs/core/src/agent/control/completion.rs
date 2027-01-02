@@ -78,6 +78,14 @@ impl LocalAgentControl {
                         initiating_thread_id,
                         parent_turn_id,
                         SubAgentActivityItem {
+                            message: match &status {
+                                AgentStatus::Completed(Some(text)) => {
+                                    Some(codex_protocol::items::SubAgentActivityMessage::Received(
+                                        text.clone(),
+                                    ))
+                                }
+                                _ => None,
+                            },
                             model: None,
                             reasoning_effort: None,
                             id: format!("subagent-completed-{}", outcome.turn_id),

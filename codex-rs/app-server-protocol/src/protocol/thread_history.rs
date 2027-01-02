@@ -1145,6 +1145,7 @@ impl ThreadHistoryBuilder {
         payload: &codex_protocol::protocol::SubAgentActivityEvent,
     ) {
         let item = ThreadItemPayload::SubAgentActivity {
+            message: payload.message.clone(),
             model: payload.model.clone(),
             reasoning_effort: payload.reasoning_effort.clone(),
             id: payload.event_id.clone(),

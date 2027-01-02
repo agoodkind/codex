@@ -78,6 +78,7 @@ pub(super) async fn handle_agent_message(
             "The main chat uses another provider. Use a shared task for that provider.".into(),
         ));
     }
+    let display_message = super::fork::display_message(&message); // [ag]
     let receipt = owner
         .services
         .agent_control
@@ -113,6 +114,7 @@ pub(super) async fn handle_agent_message(
         &session,
         &turn,
         SubAgentActivityItem {
+            message: display_message,
             model: None,
             reasoning_effort: None,
             id: call_id.into(),

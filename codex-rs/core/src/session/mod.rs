@@ -5693,6 +5693,8 @@ impl Session {
             write.confirm();
         }
         drop(boundary);
+        self.show_received_message(turn_context, &communication)
+            .await; // [ag]
         let [item] = items;
         self.send_event(
             turn_context,
